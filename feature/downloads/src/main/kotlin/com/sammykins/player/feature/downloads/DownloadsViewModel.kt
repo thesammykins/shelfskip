@@ -1,0 +1,260 @@
+package com.sammykins.player.feature.downloads
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.NavDestination
+import com.sammykins.player.core.downloads.Download
+import com.sammykins.player.core.downloads.DownloadFailure
+import com.sammykins.player.core.downloads.DownloadState
+import com.sammykins.player.core.downloads.DownloadVolume
+import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.core.downloads.OfflineTitle
+import com.sammykins.player.core.downloads.offlineTitle
+import com.sammykins.player.playback.PlaybackProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class DownloadsViewModel(
+    private val downloads: Downloads,
+    context: Context,
+) : ViewModel() {
+    private val armed = MutableStateFlow<Int?>(null)
+    private val posters = mutableMapOf<Int, ImageBitmap?>()
+    private val progress = mutableMapOf<String, PlaybackProgress>()
+    private val openProgress =
+        context.applicationContext.let { app ->
+            { server: String -> PlaybackProgress(app, server) }
+        }
+    private val refresh = MutableStateFlow(0)
+
+    val state: StateFlow<DownloadsState> =
+        combine(downloads.all, online(context.applicationContext), armed, refresh) { list, online, armed, _ ->
+            DownloadsState.Ready(
+                rows = list.map { it.toRow() }.grouped(),
+                storage = storage(list),
+                offline = !online,
+                armed = armed?.takeIf { id -> list.any { it.id == id } },
+            )
+        }.flowOn(Dispatchers.IO) // Progress is read from disk the first time.
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState.Loading)
+
+    /** Reads viewing progress again, such as on returning from the player. */
+    fun refresh() {
+        refresh.value++
+    }
+
+    /** The first OK arms delete, the second deletes. */
+    fun onDeleteClick(id: Int) {
+        if (armed.value != id) {
+            armed.value = id
+            return
+        }
+        armed.value = null
+        viewModelScope.launch { downloads.delete(id) }
+    }
+
+    fun onDeleteBlur(id: Int) {
+        armed.compareAndSet(id, null)
+    }
+
+    fun retry(id: Int) {
+        viewModelScope.launch { downloads.retry(id) }
+    }
+
+    fun allowMetered(id: Int) {
+        viewModelScope.launch { downloads.allowMetered(id) }
+    }
+
+    private suspend fun storage(list: List<Download>): Storage? {
+        val space = downloads.space(DownloadVolume.Internal) ?: return null
+        val taken =
+            list.filter { it.volume == DownloadVolume.Internal }.sumOf {
+                when (val state = it.state) {
+                    is DownloadState.Ready -> it.size
+                    is DownloadState.Downloading -> state.bytes
+                    is DownloadState.WaitingForUnmetered -> state.bytes
+                    else -> 0
+                }
+            }
+        val used = space.totalBytes - space.freeBytes
+        return Storage(
+            name = "Internal storage",
+            downloadsBytes = taken.coerceAtMost(used),
+            otherBytes = (used - taken).coerceAtLeast(0),
+            freeBytes = space.freeBytes,
+        )
+    }
+
+    private suspend fun Download.toRow(): DownloadRow {
+        val poster =
+            posters.getOrPut(id) {
+                snapshot.poster?.let { bytes ->
+                    withContext(Dispatchers.Default) {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }
+                }
+            }
+        val saved = offlineTitle()
+        val episode = saved.episode?.let { EpisodeOf(it.showId, it.show, it.season, it.episode) }
+        return DownloadRow(
+            id,
+            snapshot.title,
+            size,
+            state.toStatus(size),
+            poster,
+            part.quality,
+            episode,
+            viewing(saved),
+        )
+    }
+
+    // This box's own progress wins, else Plex's from when it was saved. Read on each refresh, so a
+    // title just played shows where it was left.
+    private fun Download.viewing(saved: OfflineTitle): Viewing {
+        val progress = progress.getOrPut(part.serverId) { openProgress(part.serverId) }
+        val finished = progress.finished(saved.titleId)
+        val offset = if (finished == null) saved.offsetMs else progress.resumePosition(saved.titleId, saved.offsetMs)
+        val duration = saved.durationMs
+        return when {
+            finished ?: saved.watched -> {
+                Viewing.Watched
+            }
+
+            duration > 0 && offset in 1 until duration -> {
+                Viewing.InProgress(
+                    offset.toFloat() / duration,
+                    duration - offset,
+                )
+            }
+
+            else -> {
+                Viewing.Unwatched
+            }
+        }
+    }
+}
+
+/**
+ * Keeps films and shows in the order they were first downloaded, and puts each show's episodes
+ * together by season and number. Specials come after the numbered seasons, and an episode saved
+ * before numbers were kept comes after the numbered ones.
+ */
+internal fun List<DownloadRow>.grouped(): List<DownloadRow> {
+    val first = mutableMapOf<String, Int>()
+    forEachIndexed { index, row -> row.episode?.let { first.putIfAbsent(it.showId, index) } }
+    return withIndex()
+        .sortedWith(
+            compareBy<IndexedValue<DownloadRow>> { (index, row) ->
+                row.episode?.let { first.getValue(it.showId) }
+                    ?: index
+            }.thenBy { (_, row) -> row.episode?.season?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+                .thenBy { (_, row) -> row.episode?.number ?: Int.MAX_VALUE }
+                .thenBy { it.index },
+        ).map { it.value }
+}
+
+private fun DownloadState.toStatus(size: Long): RowStatus =
+    when (this) {
+        DownloadState.Queued -> RowStatus.Queued
+        is DownloadState.WaitingForUnmetered -> RowStatus.WaitingForUnmetered
+        is DownloadState.Downloading -> RowStatus.Downloading((bytes.toFloat() / size).coerceIn(0f, 1f))
+        DownloadState.Verifying -> RowStatus.Verifying
+        is DownloadState.Ready -> RowStatus.Ready
+        DownloadState.Unavailable -> RowStatus.CardRemoved
+        is DownloadState.Failed -> RowStatus.Failed(reason.toReason())
+    }
+
+private fun DownloadFailure.toReason() =
+    when (this) {
+        DownloadFailure.Interrupted -> FailureReason.Interrupted
+        DownloadFailure.Network -> FailureReason.Network
+        DownloadFailure.ConversionRefused -> FailureReason.ConversionRefused
+        DownloadFailure.ServerRejected, DownloadFailure.SignInRequired -> FailureReason.ServerRejected
+        DownloadFailure.InvalidResponse -> FailureReason.InvalidResponse
+        DownloadFailure.NotEnoughSpace -> FailureReason.NotEnoughSpace
+        DownloadFailure.Storage -> FailureReason.Storage
+    }
+
+/** Whether the box has a network that reaches the internet. */
+private fun online(context: Context): Flow<Boolean> =
+    callbackFlow {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+
+        fun current() =
+            manager
+                .getNetworkCapabilities(
+                    manager.activeNetwork,
+                )?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ==
+                true
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    trySend(true)
+                }
+
+                override fun onLost(network: Network) {
+                    trySend(current())
+                }
+            }
+        trySend(current())
+        manager.registerDefaultNetworkCallback(callback)
+        awaitClose { manager.unregisterNetworkCallback(callback) }
+    }.distinctUntilChanged()
+
+/** The Downloads screen with its view model. [onPlay] opens a ready download in the player. */
+@Composable
+fun DownloadsRoute(
+    downloads: Downloads,
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onPlay: (Int) -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val model = viewModel { DownloadsViewModel(downloads, context) }
+    val state by model.state.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
+    DownloadsScreen(
+        state = state,
+        destinations = destinations,
+        selected = selected,
+        onSelect = onSelect,
+        onRowClick = { row ->
+            when (row.status) {
+                RowStatus.Ready -> onPlay(row.id)
+                is RowStatus.Failed -> model.retry(row.id)
+                else -> Unit
+            }
+        },
+        onDeleteClick = model::onDeleteClick,
+        onDeleteBlur = model::onDeleteBlur,
+        onUseMeteredData = model::allowMetered,
+    )
+}

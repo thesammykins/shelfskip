@@ -1,0 +1,173 @@
+package com.sammykins.player.feature.onboarding
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Log
+import com.sammykins.player.plex.HomeSnapshot
+import com.sammykins.player.plex.PlexAccount
+import com.sammykins.player.plex.PlexDevice
+import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexSignInRequired
+import com.sammykins.player.plex.ServerChoice
+import java.io.File
+import java.io.IOException
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.util.UUID
+
+/** The server picked at sign-in, by Plex's identifier and its name for showing while connecting. */
+internal data class SavedServer(
+    val identifier: String,
+    val name: String,
+)
+
+/**
+ * The device signing key restores the linked account. Only a switched member needs a sealed
+ * credential, protected by a separate key in Android Keystore.
+ */
+class PlexSession(
+    context: Context,
+    private val onSignOut: () -> Unit = {},
+) {
+    private val folder = File(context.filesDir, "plex").apply { mkdirs() }
+    private val identity = File(folder, "device")
+    private val server = File(folder, "server")
+    private val linked = File(folder, "linked")
+    private val homeSnapshots = File(context.noBackupFilesDir, "home-shelves")
+
+    internal val device: PlexDevice by lazy {
+        val id = if (identity.exists()) identity.readText() else UUID.randomUUID().toString().also(identity::writeText)
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val keys =
+            (
+                store.getEntry(
+                    id,
+                    null,
+                ) as? KeyStore.PrivateKeyEntry
+            )?.let { KeyPair(it.certificate.publicKey, it.privateKey) }
+                ?: KeyPairGenerator
+                    .getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+                    .apply {
+                        initialize(
+                            KeyGenParameterSpec
+                                .Builder(id, KeyProperties.PURPOSE_SIGN)
+                                .setKeySize(2048)
+                                .setDigests(KeyProperties.DIGEST_SHA256)
+                                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                                .build(),
+                        )
+                    }.generateKeyPair()
+        PlexDevice(id, keys)
+    }
+
+    internal val home = OfflineHome(context)
+    var askAtLaunch by home::askAtLaunch
+
+    fun switchUser() = home.switchUser()
+
+    private val connections = mutableMapOf<String, PlexServer>()
+    private var account: PlexAccount? = null
+
+    private fun homeFile(storageId: String) =
+        File(homeSnapshots, UUID.nameUUIDFromBytes(storageId.toByteArray()).toString())
+
+    internal fun cachedHome(storageId: String): HomeSnapshot? {
+        val file = homeFile(storageId)
+        val snapshot = HomeSnapshot.read(file, storageId)
+        if (Log.isLoggable("PlayerMonitor", Log.DEBUG)) {
+            val modified = file.lastModified()
+            if (snapshot == null || snapshot.hubs.isEmpty() || modified <= 0) {
+                Log.d("PlayerMonitor", "home-snapshot-miss")
+            } else {
+                val age = (System.currentTimeMillis() - modified).coerceAtLeast(0) / 1000
+                Log.d("PlayerMonitor", "home-snapshot-hit $age")
+            }
+        }
+        return snapshot
+    }
+
+    @Synchronized
+    fun saveHome(
+        connected: PlexServer,
+        snapshot: HomeSnapshot,
+    ) {
+        if (connections[connected.storageId] === connected) {
+            homeSnapshots.mkdirs()
+            snapshot.save(homeFile(connected.storageId))
+        }
+    }
+
+    @Synchronized
+    internal fun account(): PlexAccount? {
+        if (!linked.exists() && !server.exists()) return null
+        return account ?: device.refresh().also { account = it }
+    }
+
+    @Synchronized
+    internal fun remember(account: PlexAccount) {
+        linked.createNewFile()
+        this.account = account
+    }
+
+    /**
+     * The server with [identifier], connected from the stored sign-in. Blocking, so call it off the
+     * main thread. It works in a fresh process, such as one the system starts to resume a download,
+     * and reuses the connection sign-in or an earlier call made.
+     */
+    @Synchronized
+    fun server(identifier: String): PlexServer {
+        connections[identifier]?.let { return it }
+        val machine = saved()?.identifier ?: throw PlexSignInRequired()
+        val owner = account() ?: throw PlexSignInRequired()
+        val users = home.users()
+        val account =
+            if (users.isEmpty() && machine == identifier) {
+                owner
+            } else {
+                val member =
+                    users.singleOrNull { home.storageId(machine, it) == identifier }
+                        ?: throw PlexSignInRequired()
+                home.restore(member, owner)
+                    ?: if (member.requiresPin) {
+                        throw PlexSignInRequired()
+                    } else {
+                        owner.switchUser(member, null)
+                            ?: throw PlexSignInRequired()
+                    }
+            }
+        val choice =
+            account.servers().firstOrNull { it.identifier == machine }
+                ?: throw IOException("This Plex account no longer has that server")
+        return choice.connect(identifier).also { connections[identifier] = it }
+    }
+
+    internal fun saved(): SavedServer? =
+        server
+            .takeIf { it.exists() }
+            ?.readLines()
+            ?.takeIf { it.size == 2 }
+            ?.let { SavedServer(it[0], it[1]) }
+
+    @Synchronized
+    internal fun save(
+        choice: ServerChoice,
+        connected: PlexServer,
+    ) {
+        server.writeText("${choice.identifier}\n${choice.name}")
+        connections[connected.storageId] = connected
+    }
+
+    /** Forgets the account and server. The device keeps its identity and offline files. */
+    @Synchronized
+    fun signOut() {
+        linked.delete()
+        server.delete()
+        account = null
+        connections.clear()
+        home.forget()
+        homeSnapshots.deleteRecursively()
+        onSignOut()
+    }
+}

@@ -1,0 +1,43 @@
+package com.sammykins.player.core.downloads
+
+import kotlinx.coroutines.flow.Flow
+
+internal data class StoredDownload(
+    val id: Int,
+    val part: OriginalPart,
+    val volume: DownloadVolume,
+    val snapshot: OfflineSnapshot,
+    val failure: DownloadFailure?,
+    val batch: Boolean = false,
+    val convertedBytes: Long? = null,
+)
+
+internal interface DownloadStore {
+    suspend fun insert(row: StoredDownload): Int
+
+    suspend fun get(id: Int): StoredDownload?
+
+    fun rows(): Flow<List<StoredDownload>>
+
+    suspend fun replace(
+        id: Int,
+        replacement: Replacement,
+    )
+
+    suspend fun converted(
+        id: Int,
+        bytes: Long,
+    )
+
+    suspend fun failure(
+        id: Int,
+        reason: DownloadFailure?,
+    )
+
+    suspend fun batch(
+        id: Int,
+        member: Boolean,
+    )
+
+    suspend fun delete(id: Int)
+}

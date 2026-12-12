@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <application
+        android:name=".ProbeApplication"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:label="@string/probe_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Started over adb only; see tools/probe/AGENTS.md. -->
+        <activity android:name=".PlayOriginalActivity" android:exported="true" android:permission="android.permission.DUMP" />
+        <activity
+            android:name=".ProbeActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+
+</manifest>

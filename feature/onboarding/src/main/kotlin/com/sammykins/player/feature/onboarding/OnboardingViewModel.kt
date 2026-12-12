@@ -1,0 +1,264 @@
+package com.sammykins.player.feature.onboarding
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sammykins.player.plex.HomeSnapshot
+import com.sammykins.player.plex.HomeUser
+import com.sammykins.player.plex.PlexAccount
+import com.sammykins.player.plex.PlexHttpException
+import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexSignInRequired
+import com.sammykins.player.plex.ServerChoice
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.Instant
+
+private const val POLL_MILLIS = 2_000L
+private const val TAG = "Onboarding"
+
+private fun monitor(event: String) {
+    val tag = "PlayerMonitor"
+    if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, event)
+}
+
+private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+/** Links this box to a Plex account, picks a server and connects; on later launches it only connects. */
+internal class OnboardingViewModel(
+    private val session: PlexSession,
+) : ViewModel() {
+    private val mutableState = MutableStateFlow<OnboardingState>(OnboardingState.Starting)
+    val state: StateFlow<OnboardingState> = mutableState
+
+    private val connections = Channel<Pair<PlexServer, String>>(Channel.CONFLATED)
+    val connected = connections.receiveAsFlow()
+    private val offline = Channel<String>(Channel.CONFLATED)
+    val downloads = offline.receiveAsFlow()
+    val cachedHome = MutableStateFlow<HomeSnapshot?>(null)
+
+    private var users = OnboardingState.Users(emptyList(), false)
+    private var pin = ""
+    private lateinit var selected: HomeUser
+    private lateinit var viewer: PlexAccount
+
+    private var choices: List<ServerChoice> = emptyList()
+    private var job: Job? = null
+
+    init {
+        retry()
+    }
+
+    fun retry() =
+        step {
+            val saved = session.saved()
+            if (saved == null && choices.isNotEmpty()) {
+                showChoices()
+                return@step
+            }
+            mutableState.value = saved?.let { OnboardingState.Connecting(it.name) } ?: OnboardingState.Starting
+            try {
+                restoreAccount()
+            } catch (error: PlexHttpException) {
+                // Only retry a saved session. Never repeat a link or PIN submission.
+                if (saved == null || (error.status !in 500..599 && error.status != 408)) throw error
+                monitor("plex-reconnect-${error.status}")
+                delay(1_000)
+                restoreAccount()
+            }
+        }
+
+    private suspend fun restoreAccount() {
+        monitor("plex-account-start")
+        val account = io { session.account() }
+        monitor("plex-account-end")
+        if (account == null) link() else home(account)
+    }
+
+    fun signInAgain() =
+        step {
+            io { session.signOut() }
+            choices = emptyList()
+            users = OnboardingState.Users(emptyList(), false)
+            link()
+        }
+
+    fun pick(identifier: String) {
+        val choice = choices.firstOrNull { it.identifier == identifier } ?: return
+        step { connect(choice) }
+    }
+
+    /** Runs one step of sign-in, replacing any step still running. */
+    private fun step(block: suspend () -> Unit) {
+        job?.cancel()
+        job =
+            viewModelScope.launch {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: PlexSignInRequired) {
+                    mutableState.value = OnboardingState.SignInRequired(canOpenDownloads = offlineServerName() != null)
+                } catch (e: Exception) {
+                    cachedHome.value = null
+                    val reason = if (e is PlexHttpException) "HTTP ${e.status}" else e.javaClass.simpleName
+                    Log.w(TAG, "Sign-in step failed: $reason")
+                    mutableState.value = OnboardingState.Unreachable(offlineServerName())
+                }
+            }
+    }
+
+    private fun offlineServerName(): String? = session.saved()?.name?.takeIf { session.home.users().isNotEmpty() }
+
+    private suspend fun home(account: PlexAccount) {
+        val members = io { session.home.load(account) }
+        users = OnboardingState.Users(members, false)
+        val last = session.home.last() ?: return showUsers()
+        val restored = io { session.home.restore(last, account) } ?: return showUsers()
+        selected = last
+        try {
+            choose(restored, session.saved()?.identifier)
+        } catch (error: PlexSignInRequired) {
+            if (restored === account) throw error
+            session.switchUser()
+            showUsers()
+        }
+    }
+
+    fun offlineUsers() {
+        users = OnboardingState.Users(session.home.users(), true)
+        showUsers()
+        val last = session.home.last() ?: return
+        val machine = session.saved()?.identifier ?: return
+        offline.trySend(session.home.storageId(machine, last))
+    }
+
+    fun showUsers() {
+        pin = ""
+        choices = emptyList()
+        mutableState.value = users
+    }
+
+    fun pickUser(user: HomeUser) {
+        if (state.value !is OnboardingState.Users) return
+        selected = user
+        if (user.requiresPin) mutableState.value = OnboardingState.Pin(user) else unlock(null)
+    }
+
+    fun key(key: Char) {
+        if (state.value !is OnboardingState.Pin) return
+        pin = if (key == '⌫') pin.dropLast(1) else pin + key
+        if (pin.length == 4) unlock(pin) else mutableState.value = OnboardingState.Pin(selected, pin.length)
+    }
+
+    private fun unlock(code: String?) {
+        pin = ""
+        mutableState.value = OnboardingState.Starting
+        step {
+            val saved = session.saved()
+            if (users.offline) {
+                if (io { session.home.accepts(selected, code) }) {
+                    val storage = session.home.storageId(checkNotNull(saved).identifier, selected)
+                    showUsers()
+                    offline.send(storage)
+                    return@step
+                }
+            } else {
+                val member = io { checkNotNull(session.account()).switchUser(selected, code) }
+                if (member != null) {
+                    io { session.home.record(selected, code) }
+                    choose(member, saved?.identifier)
+                    return@step
+                }
+            }
+            mutableState.value = OnboardingState.Pin(selected, wrong = true)
+        }
+    }
+
+    private suspend fun link() {
+        mutableState.value = OnboardingState.Starting
+        val device = session.device
+        while (true) {
+            val code = io { device.beginLink() }
+            mutableState.value = OnboardingState.Linking(code.code, code.link.toString())
+            Log.i(TAG, "Showing a link code until ${code.expiresAt}")
+            while (Instant.now().isBefore(code.expiresAt)) {
+                delay(POLL_MILLIS)
+                // A dropped poll is retried on the next tick; only the code's expiry starts over.
+                val account =
+                    try {
+                        io { device.poll(code) }
+                    } catch (e: IOException) {
+                        Log.w(TAG, "Link poll failed: ${e.message}")
+                        null
+                    }
+                if (account != null) {
+                    io { session.remember(account) }
+                    return home(account)
+                }
+            }
+        }
+    }
+
+    private suspend fun choose(
+        account: PlexAccount,
+        preferred: String?,
+    ) {
+        viewer = account
+        monitor("plex-discovery-start")
+        choices = io { account.servers() }
+        monitor("plex-discovery-end")
+        val choice =
+            choices.firstOrNull { it.identifier == preferred }
+                ?: choices.singleOrNull()?.takeIf { preferred == null }
+        when {
+            choice != null -> {
+                connect(choice)
+            }
+
+            preferred != null -> {
+                mutableState.value = OnboardingState.NoAccess
+            }
+
+            choices.isEmpty() -> {
+                mutableState.value = OnboardingState.NoServers
+            }
+
+            else -> {
+                showChoices()
+            }
+        }
+    }
+
+    val switchServer: (() -> Unit)?
+        get() = if (choices.size > 1) ::showChoices else null
+
+    private fun showChoices() {
+        mutableState.value = OnboardingState.ChoosingServer(choices.map { ServerOption(it.identifier, it.name) })
+    }
+
+    private suspend fun connect(choice: ServerChoice) {
+        mutableState.value = OnboardingState.Connecting(choice.name)
+        val storageId = session.home.storageId(choice.identifier, selected)
+        cachedHome.value = io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() }
+        val server =
+            io {
+                monitor("plex-identity-start")
+                choice.connect(storageId).also {
+                    monitor("plex-identity-matched")
+                    session.home.save(selected, viewer)
+                    session.save(choice, it)
+                }
+            }
+        connections.send(server to selected.title)
+    }
+}

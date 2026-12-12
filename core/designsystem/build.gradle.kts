@@ -1,0 +1,15 @@
+plugins {
+    alias(libs.plugins.player.android.library)
+    alias(libs.plugins.player.android.compose)
+}
+
+dependencies {
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.tv.material)
+    implementation(libs.materialkolor)
+    implementation(libs.haze)
+    implementation(libs.coil.compose)
+    implementation(libs.androidx.window)
+    implementation(libs.zxing.core)
+}

@@ -1,0 +1,335 @@
+package com.sammykins.player.model
+
+data class Title(
+    val id: String,
+    val name: String,
+    val durationMs: Long,
+    val offsetMs: Long,
+    val kind: TitleKind = TitleKind.Other,
+    val summary: String? = null,
+    val poster: Artwork? = null,
+    val backdrop: Artwork? = null,
+    /** An episode's own frame; movies and shows have none. */
+    val still: Artwork? = null,
+    val watched: Boolean = false,
+    val lastViewedAtMs: Long? = null,
+    val guid: String? = null,
+)
+
+sealed interface TitleKind {
+    data class Movie(
+        val year: Int?,
+    ) : TitleKind
+
+    data class Show(
+        val year: Int?,
+    ) : TitleKind
+
+    data class Episode(
+        val show: String,
+        val season: Int?,
+        val episode: Int?,
+        val showId: String? = null,
+    ) : TitleKind
+
+    /** A season, which opens as its show: [showTitleId] is the show's title id. */
+    data class Season(
+        val show: String,
+        val index: Int?,
+        val showTitleId: String,
+    ) : TitleKind
+
+    /** A Plex collection of [size] titles. It opens as a [TitleGroup]. */
+    data class Collection(
+        val size: Int,
+    ) : TitleKind
+
+    /** A video playlist of [size] titles, played in order. It opens as a [TitleGroup]. */
+    data class Playlist(
+        val size: Int,
+    ) : TitleKind
+
+    data object Other : TitleKind
+}
+
+/** The screen a title opens: Details for a title, or the collection and playlist screen for a group. */
+sealed interface Destination {
+    /** [season] is the season number to open a show on, when a season card was chosen. */
+    data class Details(
+        val titleId: String,
+        val season: Int? = null,
+    ) : Destination
+
+    data class Group(
+        val groupId: String,
+    ) : Destination
+}
+
+/** Where selecting this title goes. A season opens its show; a title of an unknown kind opens nothing. */
+val Title.destination: Destination?
+    get() =
+        when (val kind = kind) {
+            is TitleKind.Movie, is TitleKind.Show, is TitleKind.Episode -> Destination.Details(id)
+            is TitleKind.Season -> Destination.Details(kind.showTitleId, kind.index)
+            is TitleKind.Collection, is TitleKind.Playlist -> Destination.Group(id)
+            TitleKind.Other -> null
+        }
+
+/** A collection or playlist and its titles, in the server's order. */
+data class TitleGroup(
+    val title: Title,
+    val items: List<Title>,
+) {
+    init {
+        require(title.kind is TitleKind.Collection || title.kind is TitleKind.Playlist)
+    }
+
+    /** The titles Play can start straight away: movies and episodes. Shows and seasons only open. */
+    val playable: List<Title> get() = items.filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Episode }
+}
+
+/** An image on the server. Only `core:plex` turns it into a URL. */
+@JvmInline
+value class Artwork(
+    val path: String,
+)
+
+/** A row the server suggests, such as Continue Watching or Recently Added Movies. */
+data class Hub(
+    val id: String,
+    val name: String,
+    val titles: List<Title>,
+)
+
+/** A trailer or other short video Plex keeps with a title. It always plays from the start and keeps no place. */
+data class Extra(
+    val id: String,
+    val name: String,
+    val kind: ExtraKind,
+    val durationMs: Long,
+    val thumb: Artwork?,
+)
+
+/** In the order Details lists them: trailers first, as in Plex and Infuse. */
+enum class ExtraKind { Trailer, BehindTheScenes, DeletedScene, Featurette, Interview, Scene, Short, Other }
+
+/** A library, or the server's collections or video playlists, which Library lists beside its libraries. */
+enum class SectionKind { Movies, Shows, Collections, Playlists, Other }
+
+data class LibrarySection(
+    val id: String,
+    val name: String,
+    val kind: SectionKind,
+)
+
+enum class Resolution { UHD, FULL_HD, HD, SD, UNKNOWN }
+
+data class PlaybackQuality(
+    val lowest: Resolution = Resolution.SD,
+    val highest: Resolution = Resolution.UHD,
+) {
+    init {
+        require(lowest != Resolution.UNKNOWN && highest.ordinal <= lowest.ordinal)
+    }
+
+    fun preferred(versions: List<MediaVersion>): MediaPart? =
+        versions.mapNotNull { it.parts.singleOrNull() }.firstOrNull { part ->
+            val resolution =
+                part.tracks
+                    .filterIsInstance<Track.Video>()
+                    .firstOrNull()
+                    ?.format
+                    ?.resolution ?: Resolution.UNKNOWN
+            resolution.ordinal in highest.ordinal..lowest.ordinal ||
+                (resolution == Resolution.UNKNOWN && this == PlaybackQuality())
+        }
+}
+
+sealed interface DynamicRange {
+    data object Sdr : DynamicRange
+
+    data object Hdr10 : DynamicRange
+
+    data object Hlg : DynamicRange
+
+    data class DolbyVision(
+        val profile: Int?,
+    ) : DynamicRange
+}
+
+data class VideoFormat(
+    val width: Int,
+    val height: Int,
+    val bitDepth: Int?,
+    val range: DynamicRange,
+) {
+    val resolution: Resolution get() =
+        when {
+            width >= 3840 || height >= 2160 -> Resolution.UHD
+            width >= 1920 || height >= 1080 -> Resolution.FULL_HD
+            width >= 1280 || height >= 720 -> Resolution.HD
+            width > 0 || height > 0 -> Resolution.SD
+            else -> Resolution.UNKNOWN
+        }
+}
+
+data class AudioFormat(
+    val codec: String?,
+    val channels: Int?,
+    val atmos: Boolean,
+)
+
+sealed interface Track {
+    val id: Long
+    val label: String?
+    val language: String?
+
+    data class Video(
+        override val id: Long,
+        override val label: String?,
+        override val language: String?,
+        val codec: String?,
+        val format: VideoFormat,
+    ) : Track
+
+    data class Audio(
+        override val id: Long,
+        override val label: String?,
+        override val language: String?,
+        val format: AudioFormat,
+    ) : Track
+
+    data class Subtitle(
+        override val id: Long,
+        override val label: String?,
+        override val language: String?,
+        val codec: String?,
+        val forced: Boolean,
+    ) : Track
+}
+
+/** Embedded tracks only. A null channel count denotes a subtitle, never unknown audio. */
+data class TrackSignature(
+    val language: String,
+    val title: String?,
+    val channels: Int?,
+)
+
+data class TrackRoles(
+    val commentary: Boolean,
+    val sdh: Boolean,
+)
+
+data class MediaPart(
+    val id: String,
+    val key: String,
+    val size: Long?,
+    val tracks: List<Track>,
+    val titleId: String? = null,
+    /** Whether the server has made preview frames for this file, for scrubbing. */
+    val previews: Boolean = false,
+    val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
+    val edition: String? = null,
+) {
+    /** Only substitute a single original with the same edition and video and audio formats. */
+    val rendition: String?
+        get() {
+            val video = tracks.filterIsInstance<Track.Video>().firstOrNull() ?: return null
+            if (video.format.resolution == Resolution.UNKNOWN) return null
+            val audio = tracks.filterIsInstance<Track.Audio>().map { it.language to it.format }
+            return listOf(edition, video.codec, video.format, audio).toString()
+        }
+}
+
+data class MediaVersion(
+    val id: Long,
+    val container: String?,
+    val parts: List<MediaPart>,
+    val library: String? = null,
+    /** The file's chapters in order. Empty when it has none. */
+    val chapters: List<Chapter> = emptyList(),
+    /** Marked stretches of the file in order, such as its opening titles. Empty when it has none. */
+    val markers: List<Marker> = emptyList(),
+)
+
+/** A stretch of a file that a viewer may skip. */
+sealed interface Marker {
+    val startMs: Long
+    val endMs: Long
+
+    data class Intro(
+        override val startMs: Long,
+        override val endMs: Long,
+    ) : Marker {
+        init {
+            require(startMs in 0..<endMs)
+        }
+    }
+
+    /** Closing credits. [final] when nothing but credits follows them, so the story is over at [startMs]. */
+    data class Credits(
+        override val startMs: Long,
+        override val endMs: Long,
+        val final: Boolean,
+    ) : Marker {
+        init {
+            require(startMs in 0..<endMs)
+        }
+    }
+}
+
+/** A chapter of a file: where it starts, its name when the file gives one, and a frame from it. */
+data class Chapter(
+    val startMs: Long,
+    val name: String?,
+    val image: Artwork?,
+) {
+    init {
+        require(startMs >= 0)
+    }
+}
+
+data class TitleDetails(
+    val title: Title,
+    val versions: List<MediaVersion>,
+    val year: Int? = null,
+    val contentRating: String? = null,
+    val genres: List<String> = emptyList(),
+    val studios: List<String> = emptyList(),
+    val credits: List<Credit> = emptyList(),
+    val ratings: List<TitleRating> = emptyList(),
+    val watchlistId: WatchlistId? = null,
+)
+
+@JvmInline
+value class WatchlistId(
+    val value: String,
+)
+
+data class Credit(
+    val name: String,
+    val role: String,
+    val photo: Artwork?,
+    val job: Job,
+    val id: Long?,
+) {
+    enum class Job { Actor, Director, Writer, Producer }
+}
+
+data class TitleRating(
+    val source: String,
+    val value: Double,
+    val audience: Boolean = false,
+    val reviews: ReviewPage? = null,
+)
+
+sealed interface ReviewPage {
+    data class Direct(
+        val url: String,
+    ) : ReviewPage
+
+    data class RottenTomatoes(
+        val imdbId: String,
+        val show: Boolean,
+    ) : ReviewPage
+}

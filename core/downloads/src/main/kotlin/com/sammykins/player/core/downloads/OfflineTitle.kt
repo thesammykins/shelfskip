@@ -1,0 +1,203 @@
+package com.sammykins.player.core.downloads
+
+import com.sammykins.player.model.DownloadQuality
+import com.sammykins.player.model.Marker
+import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.TrackRoles
+import com.sammykins.player.model.TrackSignature
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** What a download's snapshot records about its title, read back without a network. */
+data class OfflineTitle(
+    val titleId: String,
+    val durationMs: Long,
+    /** Plex's bookmark when it was saved. */
+    val offsetMs: Long,
+    /** Whether Plex counted it watched when it was saved. */
+    val watched: Boolean,
+    val episode: OfflineEpisode?,
+    /** The saved version's intro and credits. Empty when it has none or was saved before markers were kept. */
+    val markers: List<Marker>,
+)
+
+data class OfflineEpisode(
+    val showId: String,
+    val show: String,
+    val season: Int?,
+    /** Null when it was saved before episode numbers were kept. */
+    val episode: Int?,
+    /** The episode Plex put after this one when it was saved. Null for a last episode or an older download. */
+    val next: EpisodeRef?,
+)
+
+/** An episode by its title ID and numbers, so a merged copy in another library still matches. */
+data class EpisodeRef(
+    val titleId: String,
+    val season: Int?,
+    val episode: Int?,
+)
+
+/**
+ * The snapshot metadata for [title], whose part belongs to [titleId]. It must hold no credentials.
+ * [next] is the episode after it in its show, and [markers] the saved version's.
+ */
+fun offlineMetadata(
+    title: Title,
+    titleId: String,
+    markers: List<Marker>,
+    next: Title?,
+    part: MediaPart,
+): String {
+    val episode = title.kind as? TitleKind.Episode
+    val following = (next?.kind as? TitleKind.Episode)
+    return JSONObject()
+        .put("titleId", titleId)
+        .put("guid", title.guid)
+        .put("rendition", part.rendition)
+        .put("source", part.sourceStamp())
+        .put("durationMs", title.durationMs)
+        .put("offsetMs", title.offsetMs)
+        .put("watched", title.watched)
+        .put("showId", episode?.showId)
+        .put("show", episode?.show)
+        .put("season", episode?.season)
+        .put("episode", episode?.episode)
+        .put(
+            "roles",
+            JSONArray(
+                part.roles.map { (key, flags) ->
+                    JSONObject()
+                        .put("language", key.language)
+                        .put("title", key.title)
+                        .put("channels", key.channels ?: 0)
+                        .put("commentary", flags.commentary)
+                        .put("sdh", flags.sdh)
+                },
+            ),
+        ).put(
+            "next",
+            next?.takeIf { episode != null }?.let {
+                JSONObject().put("titleId", it.id).put("season", following?.season).put("episode", following?.episode)
+            },
+        ).put(
+            "markers",
+            JSONArray(
+                markers.map { marker ->
+                    JSONObject()
+                        .put("kind", if (marker is Marker.Intro) "intro" else "credits")
+                        .put("startMs", marker.startMs)
+                        .put("endMs", marker.endMs)
+                        .put("final", (marker as? Marker.Credits)?.final == true)
+                },
+            ),
+        ).toString()
+}
+
+fun MediaPart.sourceStamp(): String =
+    java.security.MessageDigest
+        .getInstance("SHA-256")
+        .digest(key.toByteArray())
+        .toHexString()
+
+private fun Download.metadata() =
+    try {
+        JSONObject(snapshot.metadataJson)
+    } catch (_: JSONException) {
+        JSONObject()
+    }
+
+/** Older ready downloads have no stamp and remain playable. A known rewrite stays in Downloads only. */
+fun Download.matchesSource(current: MediaPart): Boolean =
+    (current.size == null || current.size == part.size) &&
+        (metadata().opt("source") as? String)?.let { it == current.sourceStamp() } != false
+
+/** Converted copies can have different tracks. Only use source roles for the exact original. */
+fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {
+    if (part.quality != DownloadQuality.Original) return emptyMap()
+    val roles = metadata().optJSONArray("roles") ?: return emptyMap()
+    return buildMap {
+        for (i in 0 until roles.length()) {
+            val role = roles.optJSONObject(i) ?: continue
+            val language = role.opt("language") as? String ?: continue
+            val channels = role.optInt("channels", -1)
+            if (channels < 0 || language.isBlank()) continue
+            val key = TrackSignature(language, role.opt("title") as? String, channels.takeIf { it > 0 })
+            put(key, TrackRoles(role.optBoolean("commentary"), channels == 0 && role.optBoolean("sdh")))
+        }
+    }
+}
+
+/** Reads the snapshot back. Keys an older download lacks come back empty or null, never as an error. */
+fun Download.offlineTitle(): OfflineTitle {
+    val json = metadata()
+
+    fun JSONObject.int(key: String) = if (has(key) && !isNull(key)) optInt(key) else null
+
+    fun JSONObject.text(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
+    val episode =
+        json.text("showId")?.let { showId ->
+            OfflineEpisode(
+                showId,
+                json.optString("show"),
+                json.int("season"),
+                json.int("episode"),
+                json.optJSONObject("next")?.let { next ->
+                    next.text("titleId")?.let { EpisodeRef(it, next.int("season"), next.int("episode")) }
+                },
+            )
+        }
+    val markers = json.optJSONArray("markers") ?: JSONArray()
+    return OfflineTitle(
+        titleId = part.titleAndPart.first,
+        durationMs = json.optLong("durationMs"),
+        offsetMs = json.optLong("offsetMs"),
+        watched = json.optBoolean("watched"),
+        episode = episode,
+        markers =
+            (0 until markers.length()).mapNotNull { index ->
+                val row = markers.optJSONObject(index) ?: return@mapNotNull null
+                val start = row.optLong("startMs", -1)
+                val end = row.optLong("endMs", -1)
+                if (start < 0 || end <= start) return@mapNotNull null
+                when (row.optString("kind")) {
+                    "intro" -> Marker.Intro(start, end)
+                    "credits" -> Marker.Credits(start, end, row.optBoolean("final"))
+                    else -> null
+                }
+            },
+    )
+}
+
+/**
+ * The saved episode that plays after [current]: the one its snapshot named, ready on the same server.
+ * A missing episode in between gives null, so a series never skips ahead. The same quality comes first,
+ * then the original, then any other conversion.
+ */
+fun List<Download>.nextEpisode(current: Download): Download? {
+    val episode = current.offlineTitle().episode ?: return null
+    val next = episode.next ?: return null
+    return filter { row ->
+        row.id != current.id &&
+            row.part.serverId == current.part.serverId &&
+            row.state is DownloadState.Ready &&
+            row.offlineTitle().let { saved ->
+                saved.titleId == next.titleId ||
+                    (
+                        next.episode != null &&
+                            saved.episode?.showId == episode.showId &&
+                            saved.episode.season == next.season &&
+                            saved.episode.episode == next.episode
+                    )
+            }
+    }.minByOrNull {
+        when (it.part.quality) {
+            current.part.quality -> 0
+            DownloadQuality.Original -> 1
+            else -> 2
+        }
+    }
+}

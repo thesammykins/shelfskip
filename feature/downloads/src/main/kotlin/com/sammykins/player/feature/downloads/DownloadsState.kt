@@ -1,0 +1,99 @@
+package com.sammykins.player.feature.downloads
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import com.sammykins.player.model.DownloadQuality
+
+/** What the Downloads screen shows. */
+@Immutable
+sealed interface DownloadsState {
+    data object Loading : DownloadsState
+
+    /**
+     * The downloads, oldest first, with each show's episodes together by season and number. [storage] is null when the volume can't be read. [armed] is the
+     * download whose delete is waiting for its second OK.
+     */
+    data class Ready(
+        val rows: List<DownloadRow>,
+        val storage: Storage?,
+        val offline: Boolean,
+        val armed: Int? = null,
+    ) : DownloadsState
+}
+
+@Immutable
+data class DownloadRow(
+    val id: Int,
+    val title: String,
+    val sizeBytes: Long,
+    val status: RowStatus,
+    val poster: ImageBitmap?,
+    val quality: DownloadQuality = DownloadQuality.Original,
+    /** The show and season it files under, or null for a film. */
+    val episode: EpisodeOf? = null,
+    val viewing: Viewing = Viewing.Unwatched,
+)
+
+/** Where an episode files: [season] 0 is Specials. Older downloads may lack the numbers. */
+@Immutable
+data class EpisodeOf(
+    val showId: String,
+    val show: String,
+    val season: Int?,
+    val number: Int?,
+)
+
+/** How far the title has been watched, kept apart from how far it has downloaded. */
+@Immutable
+sealed interface Viewing {
+    data object Unwatched : Viewing
+
+    data class InProgress(
+        val fraction: Float,
+        val leftMs: Long,
+    ) : Viewing
+
+    data object Watched : Viewing
+}
+
+/** A download's state as the screen words it. */
+@Immutable
+sealed interface RowStatus {
+    data object Ready : RowStatus
+
+    data object Queued : RowStatus
+
+    data object WaitingForUnmetered : RowStatus
+
+    data class Downloading(
+        val progress: Float,
+    ) : RowStatus
+
+    data object Verifying : RowStatus
+
+    data class Failed(
+        val reason: FailureReason,
+    ) : RowStatus
+
+    /** On a microSD card that is out. */
+    data object CardRemoved : RowStatus
+}
+
+enum class FailureReason {
+    Interrupted,
+    Network,
+    ServerRejected,
+    InvalidResponse,
+    NotEnoughSpace,
+    Storage,
+    ConversionRefused,
+}
+
+/** The volume downloads are on: what they take, what everything else takes, and what is free. */
+@Immutable
+data class Storage(
+    val name: String,
+    val downloadsBytes: Long,
+    val otherBytes: Long,
+    val freeBytes: Long,
+)

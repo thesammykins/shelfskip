@@ -1,0 +1,12 @@
+# Compiled ahead of time on install. The box runs every frame through this code, and in the
+# interpreter it was about a third slower. Measured on the box with dumpsys gfxinfo.
+HSPLcom/sammykins/player/**->**(**)**
+Lcom/sammykins/player/**;
+HSPLandroidx/compose/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/tv/**->**(**)**
+Landroidx/tv/**;
+HSPLcom/materialkolor/**->**(**)**
+Lcom/materialkolor/**;
+HSPLcoil3/**->**(**)**
+Lcoil3/**;

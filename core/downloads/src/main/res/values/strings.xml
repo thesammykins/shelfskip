@@ -1,0 +1,4 @@
+<resources>
+    <string name="download_job_channel">Downloads</string>
+    <string name="download_job_title">Downloading original file</string>
+</resources>

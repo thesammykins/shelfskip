@@ -1,0 +1,301 @@
+package com.sammykins.player.plex
+
+import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.AudioFormat
+import com.sammykins.player.model.Chapter
+import com.sammykins.player.model.Credit
+import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.Extra
+import com.sammykins.player.model.ExtraKind
+import com.sammykins.player.model.Marker
+import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.MediaVersion
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleDetails
+import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.Track
+import com.sammykins.player.model.TrackRoles
+import com.sammykins.player.model.TrackSignature
+import com.sammykins.player.model.VideoFormat
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+internal fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
+
+internal fun JsonObject.rows(name: String) = get(name)?.jsonArray.orEmpty().map { it.jsonObject }
+
+private fun JsonObject.number(name: String) = text(name)?.toIntOrNull()
+
+private fun JsonObject.flag(name: String) = text(name).let { it == "1" || it == "true" }
+
+private fun JsonObject.required(name: String) = requireNotNull(text(name)) { "Missing Plex field: $name" }
+
+private fun JsonObject.artwork(vararg names: String) =
+    names
+        .firstNotNullOfOrNull { name ->
+            text(name)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
+        }?.let(::Artwork)
+
+internal fun JsonObject.title(): Title {
+    val episode = text("type") == "episode"
+    val leaves = number("leafCount") ?: 0
+    return Title(
+        id = required("ratingKey"),
+        name = required("title"),
+        guid = text("guid")?.takeIf { it.startsWith("plex://") },
+        durationMs = text("duration")?.toLong() ?: 0,
+        offsetMs = text("viewOffset")?.toLong() ?: 0,
+        kind =
+            when (text("type")) {
+                "movie" -> {
+                    TitleKind.Movie(number("year"))
+                }
+
+                "show" -> {
+                    TitleKind.Show(number("year"))
+                }
+
+                "episode" -> {
+                    TitleKind.Episode(
+                        text("grandparentTitle").orEmpty(),
+                        number("parentIndex"),
+                        number("index"),
+                        // Matched copies in different libraries share the show's Plex GUID.
+                        text("grandparentGuid")?.takeIf { it.startsWith("plex://show/") && it.length > 12 }
+                            ?: text("grandparentRatingKey")?.takeIf(String::isNotBlank),
+                    )
+                }
+
+                "season" -> {
+                    text("parentRatingKey")?.takeIf(String::isNotBlank)?.let {
+                        TitleKind.Season(text("parentTitle").orEmpty(), number("index"), it)
+                    } ?: TitleKind.Other
+                }
+
+                "collection" -> {
+                    TitleKind.Collection(number("childCount") ?: 0)
+                }
+
+                // Music and photo playlists are left as Other, which no screen shows.
+                "playlist" -> {
+                    if (text("playlistType") == "video") TitleKind.Playlist(leaves) else TitleKind.Other
+                }
+
+                else -> {
+                    TitleKind.Other
+                }
+            },
+        summary = text("summary")?.takeIf { it.isNotBlank() },
+        // A playlist without its own poster has a composite of its first titles.
+        poster = if (episode) artwork("grandparentThumb", "parentThumb") else artwork("thumb", "composite"),
+        backdrop = if (episode) artwork("grandparentArt", "art") else artwork("art"),
+        still = if (episode) artwork("thumb") else null,
+        watched = if (leaves > 0) number("viewedLeafCount") == leaves else (number("viewCount") ?: 0) > 0,
+        lastViewedAtMs = text("lastViewedAt")?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000),
+    )
+}
+
+internal fun JsonObject.extra() =
+    Extra(
+        id = required("ratingKey"),
+        name = required("title"),
+        kind =
+            when (text("subtype")) {
+                "trailer" -> ExtraKind.Trailer
+                "behindTheScenes" -> ExtraKind.BehindTheScenes
+                "deletedScene" -> ExtraKind.DeletedScene
+                "featurette" -> ExtraKind.Featurette
+                "interview" -> ExtraKind.Interview
+                "sceneOrSample" -> ExtraKind.Scene
+                "short" -> ExtraKind.Short
+                else -> ExtraKind.Other
+            },
+        durationMs = text("duration")?.toLongOrNull() ?: 0,
+        thumb = artwork("thumb"),
+    )
+
+internal fun JsonObject.details(copies: List<JsonObject>) =
+    TitleDetails(
+        title = copies.mergedTitle(),
+        watchlistId = watchlistId(),
+        versions = copies.flatMap { it.versions() }.sortedWith(versionOrder),
+        year = number("year"),
+        contentRating = text("contentRating"),
+        genres = rows("Genre").mapNotNull { it.text("tag") },
+        studios = (listOfNotNull(text("studio")) + rows("Studio").mapNotNull { it.text("tag") }).distinct(),
+        credits =
+            Credit.Job.entries.flatMap { job ->
+                val actor = job == Credit.Job.Actor
+                rows(if (actor) "Role" else job.name).mapNotNull { person ->
+                    person.text("tag")?.takeIf(String::isNotBlank)?.let { name ->
+                        val remotePhoto = person.text("thumb")?.takeIf { it.startsWith("https://") }
+                        val photo = person.artwork("thumb") ?: remotePhoto?.let(::Artwork)
+                        val role = person.text("role")?.takeIf(String::isNotBlank) ?: if (actor) "Cast" else job.name
+                        Credit(name, role, photo, job, person.text("id")?.toLongOrNull()?.takeIf { it > 0 })
+                    }
+                }
+            },
+        ratings = ratings(),
+    )
+
+private val versionOrder =
+    compareByDescending<MediaVersion> { it.parts.size == 1 }.thenByDescending { version ->
+        version.parts
+            .firstOrNull()
+            ?.tracks
+            ?.firstNotNullOfOrNull { (it as? Track.Video)?.format?.width } ?: 0
+    }
+
+// Plex lists chapters on the title, not on each file; a copy in another library is its own title.
+private fun JsonObject.versions(): List<MediaVersion> {
+    val media = rows("Media")
+    if (media.isEmpty()) return emptyList()
+    val chapters = chapters()
+    val markers = markers()
+    return media.map {
+        it.version(required("ratingKey"), text("librarySectionTitle"), chapters, markers, text("editionTitle"))
+    }
+}
+
+private fun JsonObject.chapters(): List<Chapter> =
+    rows("Chapter")
+        .mapNotNull { chapter ->
+            chapter.text("startTimeOffset")?.toLongOrNull()?.takeIf { it >= 0 }?.let {
+                Chapter(it, chapter.text("tag")?.takeIf(String::isNotBlank), chapter.artwork("thumb"))
+            }
+        }.sortedBy { it.startMs }
+
+private val creditsChapter =
+    Regex("""\b(end )?credits\b|\bend titles\b|^\s*(ending( theme| song)?|ed)\s*$""", RegexOption.IGNORE_CASE)
+
+private val introChapter = Regex("""intro|opening( credits| titles)?|op|title sequence""", RegexOption.IGNORE_CASE)
+
+/**
+ * Plex's intro and credits markers. Detection is off or incomplete on many servers, so a chapter
+ * stands in for a missing marker: one named like an intro in the first third of the file, or one
+ * named like credits in its second half.
+ */
+private fun JsonObject.markers(): List<Marker> {
+    val marked =
+        rows("Marker").mapNotNull { marker ->
+            val start = marker.text("startTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
+            val end = marker.text("endTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
+            if (start !in 0..<end) return@mapNotNull null
+            when (marker.text("type")) {
+                "intro" -> Marker.Intro(start, end)
+                "credits" -> Marker.Credits(start, end, marker.flag("final"))
+                else -> null
+            }
+        }
+    val duration = text("duration")?.toLongOrNull() ?: return marked
+    val chapters = rows("Chapter")
+    val span = { chapter: JsonObject ->
+        val start = chapter.text("startTimeOffset")?.toLongOrNull()
+        val end = chapter.text("endTimeOffset")?.toLongOrNull() ?: duration
+        start?.takeIf { it in 0..<end }?.let { it to end }
+    }
+    val intro =
+        chapters
+            .firstOrNull { it.text("tag")?.trim()?.matches(introChapter) == true }
+            ?.let(span)
+            ?.takeIf { (start, _) -> start < duration / 3 }
+            ?.let { (start, end) -> Marker.Intro(start, end) }
+            .takeIf { marked.none { it is Marker.Intro } }
+    val credits =
+        chapters
+            .withIndex()
+            .lastOrNull { (_, chapter) -> chapter.text("tag")?.contains(creditsChapter) == true }
+            ?.let { (index, chapter) -> span(chapter)?.let { index to it } }
+            ?.takeIf { (_, span) -> span.first > duration / 2 }
+            ?.let { (index, span) -> Marker.Credits(span.first, span.second, final = index == chapters.lastIndex) }
+            .takeIf { marked.none { it is Marker.Credits } }
+    return (marked + listOfNotNull(intro, credits)).sortedBy { it.startMs }
+}
+
+private fun JsonObject.version(
+    titleId: String,
+    library: String?,
+    chapters: List<Chapter>,
+    markers: List<Marker>,
+    edition: String?,
+): MediaVersion {
+    val parts =
+        rows("Part").map { part ->
+            val streams = part.rows("Stream")
+            val tracks = streams.mapNotNull { it.track(this) }
+            MediaPart(
+                part.required("id"),
+                part.required("key"),
+                part.text("size")?.toLong(),
+                tracks,
+                titleId,
+                // A file has preview frames only once the server has generated its index.
+                previews = part.text("indexes")?.split(',')?.contains("sd") == true,
+                roles = streams.trackRoles(),
+                edition = edition,
+            )
+        }
+    return MediaVersion(required("id").toLong(), text("container"), parts, library, chapters, markers)
+}
+
+// Plex's stream index isn't a Matroska TrackNumber. Include unflagged siblings in the
+// uniqueness check so a second English track never inherits the first one's flags.
+private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
+    if (none { it.flag("comment") || it.flag("hearingImpaired") }) return emptyMap()
+    val roles = mutableMapOf<TrackSignature, TrackRoles?>()
+    for (stream in this) {
+        if (stream.number("index") == null) continue
+        val channels =
+            when (stream.number("streamType")) {
+                2 -> stream.number("channels")?.takeIf { it > 0 } ?: continue
+                3 -> null
+                else -> continue
+            }
+        val language = stream.text("languageTag")?.substringBefore('-') ?: continue
+        if (language.isBlank() || language == "und") continue
+        val key = TrackSignature(language, stream.text("title")?.takeIf(String::isNotBlank), channels)
+        val comment = stream.flag("comment")
+        val sdh = channels == null && stream.flag("hearingImpaired")
+        roles[key] = if (key in roles || (!comment && !sdh)) null else TrackRoles(comment, sdh)
+    }
+    return roles.mapNotNull { (key, flags) -> flags?.let { key to it } }.toMap()
+}
+
+private fun JsonObject.track(media: JsonObject): Track? {
+    val id = required("id").toLong()
+    val title = text("title")
+    val label = text("displayTitle") ?: title
+    val language = text("languageCode") ?: text("language")
+    val codec = text("codec")
+    return when (number("streamType")) {
+        1 -> {
+            val profile = number("DOVIProfile")
+            val range =
+                when {
+                    flag("DOVIPresent") || profile != null -> DynamicRange.DolbyVision(profile)
+                    text("colorTrc") == "smpte2084" -> DynamicRange.Hdr10
+                    text("colorTrc") == "arib-std-b67" -> DynamicRange.Hlg
+                    else -> DynamicRange.Sdr
+                }
+            val width = number("width") ?: media.number("width") ?: 0
+            val height = number("height") ?: media.number("height") ?: 0
+            Track.Video(id, label, language, codec, VideoFormat(width, height, number("bitDepth"), range))
+        }
+
+        2 -> {
+            val atmos = listOfNotNull(title, label, text("extendedDisplayTitle")).any { it.contains("Atmos", true) }
+            Track.Audio(id, label, language, AudioFormat(codec, number("channels"), atmos))
+        }
+
+        3 -> {
+            Track.Subtitle(id, label, language, codec, flag("forced"))
+        }
+
+        else -> {
+            null
+        }
+    }
+}

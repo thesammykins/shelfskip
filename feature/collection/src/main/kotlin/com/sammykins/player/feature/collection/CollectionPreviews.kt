@@ -1,0 +1,94 @@
+package com.sammykins.player.feature.collection
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
+import com.sammykins.player.core.designsystem.DisplayProfile
+import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleGroup
+import com.sammykins.player.model.TitleKind
+
+private val films =
+    listOf("The Last Transit", "After the Signal", "Night Current", "A Map of the Coast", "The Second Orbit")
+        .mapIndexed { index, name ->
+            Title("$index", name, 6_600_000, 0, TitleKind.Movie(2018 + index), watched = index == 0)
+        }
+
+private val collection =
+    TitleGroup(
+        Title(
+            "c",
+            "The Transit Saga",
+            0,
+            0,
+            TitleKind.Collection(films.size),
+            summary = "Five films following one crew across the outer colonies.",
+        ),
+        films,
+    )
+
+private val shows =
+    TitleGroup(
+        Title("s", "Comfort Shows", 0, 0, TitleKind.Collection(3)),
+        listOf("Quiet Hours", "The Far Shore", "Harbour Lights").mapIndexed { index, name ->
+            Title("s$index", name, 0, 0, TitleKind.Show(2010 + index))
+        },
+    )
+
+private val playlist =
+    TitleGroup(
+        Title("p", "Rainy Sunday", 0, 0, TitleKind.Playlist(3)),
+        listOf(
+            Title("e1", "Pilot", 2_700_000, 900_000, TitleKind.Episode("Quiet Hours", 1, 1)),
+            films[2],
+            films[3],
+        ),
+    )
+
+@Composable
+private fun CollectionPreview(
+    state: CollectionState,
+    profile: DisplayProfile = DisplayProfile.Tv,
+) {
+    PlayerTheme(profile = profile) {
+        CollectionScreen(state, restore = null, onRetry = {}, onPlay = {}, artwork = { _, _, _ -> null }, onOpen = {})
+    }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionFilmsPreview() = CollectionPreview(CollectionState.Ready(collection))
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionShowsPreview() = CollectionPreview(CollectionState.Ready(shows))
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionPlaylistPreview() = CollectionPreview(CollectionState.Ready(playlist))
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionEmptyPreview() =
+    CollectionPreview(CollectionState.Ready(TitleGroup(Title("x", "Empty", 0, 0, TitleKind.Playlist(0)), emptyList())))
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionStartingPreview() = CollectionPreview(CollectionState.Ready(collection, starting = true))
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionLoadingPreview() = CollectionPreview(CollectionState.Loading)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionErrorPreview() = CollectionPreview(CollectionState.Error)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionProjectorPreview() =
+    CollectionPreview(CollectionState.Ready(collection), DisplayProfile.Projector)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CollectionGlassesPreview() = CollectionPreview(CollectionState.Ready(collection), DisplayProfile.Glasses)

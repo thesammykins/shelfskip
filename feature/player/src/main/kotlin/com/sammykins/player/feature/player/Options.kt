@@ -1,0 +1,277 @@
+package com.sammykins.player.feature.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.sammykins.player.core.designsystem.ChoiceRow
+import com.sammykins.player.core.designsystem.FilterChip
+import com.sammykins.player.core.designsystem.PlayerIcons
+import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ToolbarButton
+import com.sammykins.player.core.designsystem.WideRow
+import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.playback.PlaybackSpeed
+import com.sammykins.player.playback.PlaybackTrack
+import com.sammykins.player.playback.SubtitleStyle
+
+internal data class Options(
+    val speed: PlaybackSpeed = PlaybackSpeed.Normal,
+    val audio: Long = 0,
+    val subtitles: Long = 0,
+    val style: SubtitleStyle = SubtitleStyle(),
+    val sleep: SleepTimer = SleepTimer.Off,
+    val passthrough: Boolean = false,
+    val fixedColours: String? = null,
+    val episode: Boolean = false,
+)
+
+@Composable
+internal fun OptionsRoute(
+    model: PlayerModel,
+    tracks: List<PlaybackTrack>,
+    episode: Boolean,
+    close: () -> Unit,
+) {
+    val engine = model.engine
+    val passthrough by engine.passthrough.collectAsState()
+    val sleep by model.sleepTimer.collectAsState()
+    val fixed =
+        when (tracks.firstOrNull { it.selected && it.mime?.startsWith("audio/") != true }?.mime) {
+            "text/x-ssa" -> "Set by ASS"
+            "application/pgs", "application/vobsub", "application/dvbsubs" -> "Image subtitles"
+            else -> null
+        }
+    var current by remember(engine, passthrough) {
+        mutableStateOf(
+            Options(
+                engine.speed,
+                engine.audioDelayMs,
+                engine.subtitleDelayMs,
+                engine.subtitleStyle,
+                passthrough = passthrough,
+                episode = episode,
+            ),
+        )
+    }
+    OptionsSheet(current.copy(sleep = sleep, fixedColours = fixed), { next ->
+        if (next.speed != current.speed) engine.changeSpeed(next.speed)
+        if (next.audio != current.audio) engine.audioDelayMs = next.audio
+        if (next.subtitles != current.subtitles) engine.subtitleDelayMs = next.subtitles
+        if (next.style != current.style) engine.subtitleStyle = next.style
+        if (next.sleep != sleep) model.setSleepTimer(next.sleep)
+        current = next
+    }, close)
+}
+
+private enum class Setting(
+    val label: String,
+) {
+    Speed("Speed"),
+    Sleep("Sleep timer"),
+    Size("Subtitle size"),
+    Colour("Colour"),
+    Background("Background"),
+    Position("Position"),
+}
+
+@Composable
+internal fun OptionsSheet(
+    value: Options,
+    change: (Options) -> Unit,
+    close: () -> Unit,
+) {
+    val first = if (value.passthrough) Setting.Sleep else Setting.Speed
+    var selected by remember(value.passthrough, value.fixedColours) { mutableStateOf(first) }
+    var choosing by remember(value.passthrough, value.fixedColours) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val back = { if (choosing) choosing = false else close() }
+    BackHandler(enabled = choosing && !touch()) { choosing = false }
+    PlayerPanel(header = {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            PlayerText(
+                if (choosing) selected.label else "Playback",
+                Modifier.weight(1f),
+                style = PlayerTheme.type.title,
+            )
+            ToolbarButton(PlayerIcons.ClosePlayer, null, back, Modifier.semantics { contentDescription = "Back" })
+        }
+    }) {
+        val style = value.style
+        val timers =
+            listOf(SleepTimer.Off, SleepTimer.EndOfTitle) + listOf(15, 30, 45, 60, 90).map { SleepTimer.Minutes(it) }
+        val styleChange = { updated: SubtitleStyle -> change(value.copy(style = updated)) }
+
+        @Composable
+        fun <T> Option(
+            setting: Setting,
+            choices: List<T>,
+            current: T,
+            label: (T) -> String,
+            apply: (T) -> Unit,
+        ) {
+            if (choosing) {
+                if (selected != setting) return
+                choices.forEach { item ->
+                    ChoiceRow(label(item), null, item == current, {
+                        apply(item)
+                        choosing = false
+                    }, if (item == current) Modifier.focusRequester(focus) else Modifier)
+                }
+                return
+            }
+            val modifier = if (selected == setting) Modifier.focusRequester(focus) else Modifier
+            WideRow(
+                {
+                    selected = setting
+                    choosing = true
+                },
+                modifier.adjust { direction ->
+                    apply(choices[(choices.indexOf(current) + direction).coerceIn(choices.indices)])
+                },
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PlayerText(setting.label, Modifier.weight(1f), style = PlayerTheme.type.label)
+                    PlayerText(label(current), style = PlayerTheme.type.caption)
+                }
+            }
+        }
+        if (value.passthrough) {
+            if (!choosing) Locked("Speed", "Passthrough · 1×")
+        } else {
+            Option(Setting.Speed, PlaybackSpeed.entries, value.speed, {
+                "${it.rate.toString().removeSuffix(".0")}×"
+            }) { change(value.copy(speed = it)) }
+        }
+        Option(Setting.Sleep, timers, value.sleep, {
+            when (it) {
+                SleepTimer.Off -> "Off"
+                SleepTimer.EndOfTitle -> if (value.episode) "End of episode" else "End of film"
+                is SleepTimer.Minutes -> "${it.count} min"
+            }
+        }) { change(value.copy(sleep = it)) }
+        if (!choosing) {
+            if (value.passthrough) {
+                Locked(
+                    "Audio delay",
+                    "Passthrough",
+                )
+            } else {
+                DelayRow("Audio delay", value.audio, 1000) {
+                    change(value.copy(audio = it))
+                }
+            }
+            DelayRow("Subtitle delay", value.subtitles, 30000) { change(value.copy(subtitles = it)) }
+            if (value.audio != 0L || value.subtitles != 0L) {
+                WideRow({
+                    focus.requestFocus()
+                    change(value.copy(audio = 0, subtitles = 0))
+                }) { PlayerText("Reset timing", Modifier.fillMaxWidth(), style = PlayerTheme.type.label) }
+            }
+        }
+        Option(Setting.Size, SubtitleStyle.Size.entries, style.size, {
+            if (it ==
+                SubtitleStyle.Size.ExtraLarge
+            ) {
+                "Extra large"
+            } else {
+                it.name
+            }
+        }) { styleChange(style.copy(size = it)) }
+        if (value.fixedColours == null) {
+            Option(
+                Setting.Colour,
+                SubtitleStyle.Colour.entries,
+                style.colour,
+                { it.name },
+            ) { styleChange(style.copy(colour = it)) }
+            Option(Setting.Background, SubtitleStyle.Background.entries, style.background, {
+                it.name
+            }) { styleChange(style.copy(background = it)) }
+        } else if (!choosing) {
+            Locked("Colour", value.fixedColours)
+            Locked("Background", value.fixedColours)
+        }
+        Option(Setting.Position, SubtitleStyle.Position.entries, style.position, {
+            it.name
+        }) { styleChange(style.copy(position = it)) }
+    }
+    LaunchedEffect(choosing, first, value.fixedColours) { focus.requestFocus() }
+}
+
+private fun Modifier.adjust(step: (Int) -> Unit) =
+    onPreviewKeyEvent {
+        val direction =
+            when (it.key) {
+                Key.DirectionLeft -> -1
+                Key.DirectionRight -> 1
+                else -> return@onPreviewKeyEvent false
+            }
+        if (it.type == KeyEventType.KeyDown) step(direction)
+        true
+    }
+
+@Composable
+private fun Locked(
+    label: String,
+    reason: String,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlayerText(
+            label,
+            Modifier.weight(1f),
+            style = PlayerTheme.type.label,
+            color = PlayerTheme.colors.onSurfaceVariant,
+        )
+        PlayerText(reason, style = PlayerTheme.type.caption, color = PlayerTheme.colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DelayRow(
+    label: String,
+    ms: Long,
+    limit: Long,
+    change: (Long) -> Unit,
+) {
+    val step = { direction: Int -> change((ms + direction * 50L).coerceIn(-limit, limit)) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 20.dp, end = 8.dp)
+            .adjust(step),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.label)
+        FilterChip("−", false, { step(-1) }, Modifier.semantics { contentDescription = "$label earlier" })
+        PlayerText(if (ms > 0) "+$ms ms" else "$ms ms", style = PlayerTheme.type.label)
+        FilterChip("+", false, { step(1) }, Modifier.semantics { contentDescription = "$label later" })
+    }
+}

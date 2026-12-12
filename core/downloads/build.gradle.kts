@@ -1,0 +1,16 @@
+plugins {
+    alias(libs.plugins.player.android.library)
+    alias(libs.plugins.ksp)
+}
+
+dependencies {
+    api(projects.core.model)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
+    ksp(libs.androidx.room.compiler)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}

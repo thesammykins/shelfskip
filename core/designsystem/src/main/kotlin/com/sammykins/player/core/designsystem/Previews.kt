@@ -1,0 +1,386 @@
+package com.sammykins.player.core.designsystem
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import androidx.compose.ui.unit.dp
+
+// One focus owner per scene, as on the D-pad.
+
+private const val TV = "id:tv_1080p"
+
+/** Stand-in poster colours: warm, cool and green, so the scheme visibly follows the seed. */
+private val PreviewSeeds = listOf(Color(0xFFC4572A), Color(0xFF2A6FC4), Color(0xFF3E8E4F))
+
+private class ProfileProvider : PreviewParameterProvider<DisplayProfile> {
+    override val values = DisplayProfile.entries.asSequence()
+}
+
+private data class PreviewLook(
+    val profile: DisplayProfile,
+    val theme: PanelTheme,
+)
+
+private class LookProvider : PreviewParameterProvider<PreviewLook> {
+    override val values =
+        DisplayProfile.entries.asSequence().flatMap { profile ->
+            PanelTheme.entries.map { PreviewLook(profile, it) }
+        }
+}
+
+@Preview(widthDp = 360, heightDp = 88)
+@Composable
+private fun RatingFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        val focus = remember { FocusRequester() }
+        Row(Modifier.fillMaxSize().background(PlayerTheme.colors.surface).padding(20.dp)) {
+            RatingButton(ButtonAction("7.8", {}, PlayerIcons.Info))
+            RatingButton(ButtonAction("91%", {}, PlayerIcons.Info), Modifier.focusRequester(focus))
+            RatingButton(ButtonAction("Fans 85%", {}, PlayerIcons.Info))
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+private data class ShellScene(
+    val look: PreviewLook,
+    val layout: Layout,
+)
+
+private class ShellProvider : PreviewParameterProvider<ShellScene> {
+    override val values = LookProvider().values.flatMap { look -> Layout.entries.map { ShellScene(look, it) } }
+}
+
+/** The same sharp artwork crosses each panel. The video example never registers a blur source. */
+@Preview(widthDp = 680, heightDp = 260)
+@Composable
+private fun PanelFinishPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) {
+    Row(
+        Modifier.fillMaxSize().background(Color(0xff141419)).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf("Material", "Glass", "Tinted", "Solid").forEach { finish ->
+            val theme = if (finish == "Material") PanelTheme.Material else PanelTheme.Glass
+            val over = if (finish == "Tinted" || finish == "Solid") PanelOver.Video else PanelOver.Artwork
+            PlayerTheme(
+                profile = profile,
+                panelTheme = theme,
+                reduceTransparency = finish == "Solid",
+            ) {
+                val layer = rememberGraphicsLayer()
+                val source = if (finish == "Glass") remember(layer) { GlassSource.Still(layer) } else null
+                CompositionLocalProvider(LocalGlassSource provides source) {
+                    Box(Modifier.weight(1f).fillMaxSize()) {
+                        Box(
+                            Modifier.fillMaxSize().artworkSource().background(
+                                Brush.linearGradient(
+                                    0f to Color(0xff203a58),
+                                    0.48f to Color(0xffebb087),
+                                    0.481f to Color(0xff294259),
+                                    0.55f to Color(0xff608898),
+                                    0.551f to Color(0xffc18d77),
+                                    1f to Color(0xff423756),
+                                ),
+                            ),
+                        )
+                        Panel(
+                            Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 8.dp),
+                            over = over,
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                PlayerText(finish, style = PlayerTheme.type.title)
+                                PlayerText("Resume", style = PlayerTheme.type.body)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FakeArtwork(seed: Color) {
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.linearGradient(listOf(seed, seed.copy(red = seed.blue, blue = seed.red), Color(0xFF101014))),
+        ),
+    )
+}
+
+private val Destinations =
+    listOf(
+        NavDestination("Home", PlayerIcons.Home),
+        NavDestination("Library", PlayerIcons.Library),
+        NavDestination("Search", PlayerIcons.Search),
+        NavDestination("Downloads", PlayerIcons.Download),
+    )
+
+@Composable
+private fun DetailActions(focus: FocusRequester) {
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ButtonGroup(
+            listOf(
+                ButtonAction("Resume", {}, PlayerIcons.Play, primary = true),
+                ButtonAction("Start over", {}),
+                ButtonAction("Download", {}, PlayerIcons.Download),
+                ButtonAction("More", {}),
+            ),
+            Modifier.focusRequester(focus),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip("Unwatched", selected = true, onClick = {})
+            FilterChip("Downloaded", selected = false, onClick = {})
+        }
+    }
+}
+
+@Preview(device = TV)
+@Composable
+private fun ComponentsPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    val profile = look.profile
+    PlayerTheme(profile = profile, panelTheme = look.theme) {
+        PosterTheme(seed = PreviewSeeds[0]) {
+            PlayerBackground {
+                val focus = remember { FocusRequester() }
+                Row(
+                    Modifier.padding(horizontal = profile.safeHorizontal, vertical = profile.safeVertical),
+                    horizontalArrangement = Arrangement.spacedBy(40.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        PlayerText("Components", style = PlayerTheme.type.headline)
+                        DetailActions(focus)
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            PlayToggle(playing = false, onToggle = {})
+                            PlayToggle(playing = true, onToggle = {})
+                            Loading()
+                            Avatar("S")
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Panel(Modifier.width(300.dp)) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                PlayerText("Downloading · 4.2 of 61 GB", style = PlayerTheme.type.title)
+                                DownloadProgress({ 0.42f })
+                                DownloadProgress({ 0.7f }, dense = true)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            PreviewSeeds.forEach { seed ->
+                                MediaCard(onClick = {}, Modifier.width(72.dp)) { FakeArtwork(seed) }
+                            }
+                        }
+                        WideRow(onClick = {}, Modifier.width(300.dp)) { PlayerText("Episode 1 · Pilot") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every format's badge, as Details shows them under a title. */
+@Preview(widthDp = 960, heightDp = 180)
+@Composable
+private fun FormatBadgesPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(profile = look.profile, panelTheme = look.theme) {
+        PosterTheme(seed = PreviewSeeds[0]) {
+            PlayerBackground {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    listOf(FormatLogo.entries.take(8), FormatLogo.entries.drop(8)).forEach { logos ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            logos.forEach { FormatBadge(it) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FormatBadge(FormatLogo.Uhd)
+                        FormatBadge(FormatLogo.DolbyVision)
+                        FormatBadge(FormatLogo.DolbyAtmos)
+                        FormatBadge("AAC")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Focus on a card and a row, which the components preview leaves unfocused. */
+@Preview(device = TV)
+@Composable
+private fun CardFocusPreview() {
+    PlayerTheme {
+        PosterTheme(seed = PreviewSeeds[1]) {
+            PlayerBackground {
+                val card = remember { FocusRequester() }
+                LaunchedEffect(Unit) { card.requestFocus() }
+                Row(Modifier.padding(64.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                    MediaCard(
+                        onClick = {},
+                        Modifier.width(160.dp).focusRequester(card),
+                    ) { FakeArtwork(PreviewSeeds[1]) }
+                    MediaCard(onClick = {}, Modifier.width(160.dp)) { FakeArtwork(PreviewSeeds[2]) }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        WideRow(onClick = {}, Modifier.width(360.dp)) { PlayerText("Episode 1 · Pilot") }
+                        PlayToggle(playing = true, onToggle = {})
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One scheme per poster: the same panel and buttons under three seeds. */
+@Preview(device = TV)
+@Composable
+private fun PosterSchemesPreview() {
+    PlayerTheme {
+        PlayerBackground {
+            Row(Modifier.padding(48.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                PreviewSeeds.forEach { seed ->
+                    PosterTheme(seed = seed) {
+                        Panel(Modifier.width(260.dp)) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                PlayerText("Title", style = PlayerTheme.type.headline)
+                                PlayerText("Body text on the panel", color = PlayerTheme.colors.onSurfaceVariant)
+                                PlayerButton(ButtonAction("Play", {}, PlayerIcons.Play, primary = true))
+                                FilterChip("Unwatched", selected = true, onClick = {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Preview(device = TV)
+@Composable
+private fun HomeShellPreview(
+    @PreviewParameter(ShellProvider::class) scene: ShellScene,
+) {
+    PlayerTheme(profile = scene.look.profile, layout = scene.layout, panelTheme = scene.look.theme) {
+        PosterTheme(seed = PreviewSeeds[0]) {
+            val focus = remember { FocusRequester() }
+            ScreenShell(
+                destinations = Destinations,
+                selected = 0,
+                onSelect = {},
+                artwork = { FakeArtwork(PreviewSeeds[0]) },
+                hero = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayerText("A Title", style = PlayerTheme.type.hero)
+                        PlayerText("2024 · 2 h 14 min · 4K · Dolby Vision · Dolby Atmos")
+                        DetailActions(focus)
+                    }
+                },
+                rows = {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        repeat(
+                            6,
+                        ) { MediaCard(onClick = {}, Modifier.width(72.dp)) { FakeArtwork(PreviewSeeds[it % 3]) } }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Preview(device = TV)
+@Composable
+private fun PlayerShellPreview(
+    @PreviewParameter(ShellProvider::class) scene: ShellScene,
+) {
+    PlayerTheme(profile = scene.look.profile, layout = scene.layout, panelTheme = scene.look.theme) {
+        PosterTheme(seed = PreviewSeeds[1]) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            PlayerShell(
+                dockVisible = true,
+                video = { FakeArtwork(PreviewSeeds[1]) },
+                dock = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayerText("A Title", style = PlayerTheme.type.headline)
+                        Timeline(
+                            0.35f,
+                            0.35f,
+                            playing = true,
+                            marks = listOf(0.2f, 0.5f, 0.8f),
+                            onClick = {},
+                            Modifier.fillMaxWidth(),
+                        )
+                        PlayerToolbar(Modifier.align(Alignment.CenterHorizontally)) {
+                            PlayToggle(playing = true, onToggle = {}, Modifier.focusRequester(focus).size(64.dp, 48.dp))
+                            ToolbarButton(PlayerIcons.Audio, "English · TrueHD", {})
+                            ToolbarButton(PlayerIcons.Subtitles, "Off", {})
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+private data class RailScene(
+    val look: PreviewLook,
+    val layout: Layout,
+)
+
+private class RailProvider : PreviewParameterProvider<RailScene> {
+    override val values =
+        LookProvider().values.flatMap { look -> listOf(Layout.TonalRail, Layout.Floating).map { RailScene(look, it) } }
+}
+
+/** The thin rail with focus in it: icons only, and the focused destination named beside the rail. */
+@Preview(device = TV)
+@Composable
+private fun RailFocusedPreview(
+    @PreviewParameter(RailProvider::class) scene: RailScene,
+) {
+    PlayerTheme(
+        profile = scene.look.profile,
+        layout = scene.layout,
+        panelTheme = scene.look.theme,
+        allowLiveBlur = true,
+    ) {
+        PosterTheme(seed = PreviewSeeds[2]) {
+            // Nothing else can take focus, so launch focus lands in the rail.
+            ScreenShell(
+                destinations = Destinations,
+                selected = 1,
+                onSelect = {},
+                artwork = { FakeArtwork(PreviewSeeds[2]) },
+                hero = { PlayerText("Library", style = PlayerTheme.type.hero) },
+                rows = {},
+            )
+        }
+    }
+}

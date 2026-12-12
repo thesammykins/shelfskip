@@ -1,0 +1,83 @@
+package com.sammykins.player.playback
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+
+/** Applied when an original opens. Passthrough always requires support from the current route. */
+data class PlaybackOutput(
+    val matchFrameRate: Boolean = true,
+    val audioPassthrough: Boolean = true,
+    val speed: PlaybackSpeed = PlaybackSpeed.Normal,
+    val subtitles: SubtitleStyle = SubtitleStyle(),
+)
+
+enum class PlaybackSpeed(
+    val rate: Float,
+) {
+    Half(0.5f),
+    ThreeQuarter(0.75f),
+    Normal(1f),
+    SlightlyFaster(1.1f),
+    QuarterFaster(1.25f),
+    HalfFaster(1.5f),
+    Double(2f),
+}
+
+@OptIn(UnstableApi::class)
+internal class OutputRenderers(
+    context: Context,
+    private val output: PlaybackOutput,
+) : NextRenderersFactory(context) {
+    @Volatile
+    var audioDelayMs = 0L
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParameters: Boolean,
+    ): AudioSink? {
+        val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParameters) ?: return null
+        return object : ForwardingAudioSink(sink) {
+            private var pcm = false
+
+            override fun configure(config: AudioSink.AudioSinkConfig) {
+                super.configure(config)
+                pcm = config.format.sampleMimeType == MimeTypes.AUDIO_RAW
+            }
+
+            // Audio drives the media clock. Advancing the picture and captions together
+            // makes sound later without editing buffers or moving the source position.
+            override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+                val position = super.getCurrentPositionUs(sourceEnded)
+                if (!pcm || position == AudioSink.CURRENT_POSITION_NOT_SET) return position
+                return position + audioDelayMs * 1000
+            }
+
+            override fun supportsFormat(format: Format) =
+                (output.audioPassthrough || format.sampleMimeType == MimeTypes.AUDIO_RAW) && sink.supportsFormat(format)
+
+            override fun getFormatSupport(format: Format) =
+                if (output.audioPassthrough || format.sampleMimeType == MimeTypes.AUDIO_RAW) {
+                    sink.getFormatSupport(format)
+                } else {
+                    AudioSink.SINK_FORMAT_UNSUPPORTED
+                }
+
+            override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
+                if (output.audioPassthrough) {
+                    sink.getFormatOffloadSupport(
+                        format,
+                    )
+                } else {
+                    AudioOffloadSupport.DEFAULT_UNSUPPORTED
+                }
+        }
+    }
+}

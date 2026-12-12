@@ -1,0 +1,307 @@
+@file:Suppress("ktlint:compose:compositionlocal-allowlist")
+
+package com.sammykins.player.core.designsystem
+
+import android.os.Build
+import android.util.LruCache
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.materialkolor.PaletteStyle
+import com.materialkolor.material3.dynamicColorScheme
+import com.materialkolor.material3.ktx.animateColorScheme
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Shapes as TvShapes
+import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
+
+/** The seed used until a screen supplies a poster's colour. */
+internal val DefaultSeed = Color(0xFF5B6CB2)
+
+/** Google Sans Flex with width, roundness and slant fixed at their defaults (see GOOGLE-SANS-FLEX-OFL.txt). */
+private val GoogleSansFlex =
+    FontFamily(
+        listOf(400, 500, 600, 700, 800).map { weight ->
+            Font(
+                resId = R.font.google_sans_flex,
+                weight = FontWeight(weight),
+                variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+            )
+        },
+    )
+
+private val MaterialTypography = Typography(fontFamily = GoogleSansFlex)
+
+internal val LocalDisplayProfile = staticCompositionLocalOf { DisplayProfile.Tv }
+internal val LocalLayout = staticCompositionLocalOf { Layout.Backdrop }
+internal val LocalGlass = staticCompositionLocalOf { false }
+internal val LocalLiveBlur = staticCompositionLocalOf { false }
+internal val LocalRowBleed = staticCompositionLocalOf { 0.dp }
+
+enum class PanelTheme { Material, Glass }
+
+private val LocalPlayerColors = staticCompositionLocalOf { schemeFor(DefaultSeed).toPlayerColors() }
+
+/**
+ * The app's root theme. `app` resolves the display profile and layout from Settings and the
+ * attached display, and the [input] from the device, and passes them here; features never read them.
+ */
+@Composable
+fun PlayerTheme(
+    profile: DisplayProfile = DisplayProfile.Tv,
+    layout: Layout = Layout.Backdrop,
+    panelTheme: PanelTheme = PanelTheme.Material,
+    reduceTransparency: Boolean = false,
+    allowLiveBlur: Boolean = false,
+    input: Input = Input.Remote,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalInput provides input,
+        LocalDisplayProfile provides profile,
+        LocalLayout provides layout,
+        LocalGlass provides (panelTheme == PanelTheme.Glass && !reduceTransparency && Build.VERSION.SDK_INT >= 31),
+        LocalLiveBlur provides allowLiveBlur,
+    ) {
+        PosterTheme(seed = null, content = content)
+    }
+}
+
+/**
+ * Re-colours [content] from a poster's colour, which [rememberPosterSeed] reads from its artwork.
+ * Every role keeps Material's tested contrast; changing [seed] animates the whole scheme.
+ */
+@Composable
+fun PosterTheme(
+    seed: Color?,
+    content: @Composable () -> Unit,
+) {
+    val target = remember(seed) { schemeFor(seed ?: DefaultSeed) }
+    // With system animations off there are no intermediate colours to present.
+    val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val scheme = if (duration?.scaleFactor == 0f) target else animateColorScheme(target)
+    MaterialExpressiveTheme(
+        colorScheme = scheme,
+        motionScheme = MotionScheme.expressive(),
+        typography = MaterialTypography,
+    ) {
+        // TV focus comes from tv-material surfaces, which read their own theme: fill it from the same tokens.
+        val shapes = MaterialTheme.shapes
+        TvMaterialTheme(
+            colorScheme = remember(scheme) { scheme.toTv() },
+            shapes =
+                remember(
+                    shapes,
+                ) { TvShapes(shapes.extraSmall, shapes.small, shapes.medium, shapes.large, shapes.extraLarge) },
+        ) {
+            CompositionLocalProvider(
+                LocalPlayerColors provides remember(scheme) { scheme.toPlayerColors() },
+                content = content,
+            )
+        }
+    }
+}
+
+// Content keeps the poster's hue in primary, which is what Material recommends for image-based colour.
+private val posterSchemes =
+    object : LruCache<Color, ColorScheme>(16) {
+        override fun create(key: Color) =
+            dynamicColorScheme(seedColor = key, isDark = true, style = PaletteStyle.Content)
+    }
+
+internal fun schemeFor(seed: Color): ColorScheme = checkNotNull(posterSchemes.get(seed))
+
+private fun ColorScheme.toTv() =
+    tvDarkColorScheme(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        inversePrimary = inversePrimary,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        inverseSurface = inverseSurface,
+        inverseOnSurface = inverseOnSurface,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = onErrorContainer,
+        border = outline,
+        borderVariant = outlineVariant,
+        scrim = scrim,
+    )
+
+/** The colour roles features may use. They come from the current poster's scheme. */
+@Immutable
+class PlayerColors internal constructor(
+    val primary: Color,
+    val onPrimary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val surface: Color,
+    val onSurface: Color,
+    val onSurfaceVariant: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val outline: Color,
+    val outlineVariant: Color,
+    val error: Color,
+)
+
+private fun ColorScheme.toPlayerColors() =
+    PlayerColors(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        surface = surface,
+        onSurface = onSurface,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceContainerLow = surfaceContainerLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceContainerHigh,
+        outline = outline,
+        outlineVariant = outlineVariant,
+        error = error,
+    )
+
+/** Text roles. Titles and primary actions use Material's emphasised styles. */
+@Immutable
+class PlayerType internal constructor(
+    val hero: TextStyle,
+    val headline: TextStyle,
+    val title: TextStyle,
+    val bodyLarge: TextStyle,
+    val body: TextStyle,
+    val label: TextStyle,
+    val caption: TextStyle,
+)
+
+private val PlayerTypeScale =
+    with(MaterialTypography) {
+        PlayerType(
+            hero = displaySmallEmphasized,
+            headline = headlineSmallEmphasized,
+            title = titleMediumEmphasized,
+            bodyLarge = bodyLarge,
+            body = bodyMedium,
+            label = labelLargeEmphasized,
+            caption = labelMedium,
+        )
+    }
+
+/** Read-only access to the theme for features, which never import Material. */
+object PlayerTheme {
+    val colors: PlayerColors
+        @Composable @ReadOnlyComposable
+        get() = LocalPlayerColors.current
+
+    val type: PlayerType get() = PlayerTypeScale
+
+    /** Fast spatial spring: focus and shape changes. */
+    @Composable
+    fun <T> fastSpatial(): FiniteAnimationSpec<T> = MaterialTheme.motionScheme.fastSpatialSpec()
+
+    /** Default spatial spring: rails and panels moving or resizing. */
+    @Composable
+    fun <T> defaultSpatial(): FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultSpatialSpec()
+
+    /** Effects spring: colour and opacity, which never overshoot. */
+    @Composable
+    fun <T> effects(): FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultEffectsSpec()
+}
+
+/**
+ * Text in the theme's font. Its colour follows the surface it sits on unless [color] is given.
+ * With [marquee] on, one line that doesn't fit scrolls slowly round instead of ending in an ellipsis.
+ */
+@Composable
+fun PlayerText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = PlayerTheme.type.body,
+    color: Color = Color.Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    marquee: Boolean = false,
+) {
+    Text(
+        text = text,
+        modifier =
+            if (marquee) {
+                modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    initialDelayMillis = 1_000,
+                    repeatDelayMillis = 1_500,
+                    spacing = MarqueeSpacing.fractionOfContainer(1f / 4),
+                    velocity = 40.dp,
+                )
+            } else {
+                modifier
+            },
+        style = style,
+        color = color.takeOrElse { LocalContentColor.current },
+        maxLines = if (marquee) 1 else maxLines,
+        overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+    )
+}
+
+private inline fun Color.takeOrElse(block: () -> Color) = if (this == Color.Unspecified) block() else this
+
+/** Fills the screen with the theme's background. */
+@Composable
+fun PlayerBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit = {},
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
+    }
+}

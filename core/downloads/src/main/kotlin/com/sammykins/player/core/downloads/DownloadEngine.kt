@@ -1,0 +1,339 @@
+package com.sammykins.player.core.downloads
+
+import com.sammykins.player.model.DownloadQuality
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import kotlin.coroutines.coroutineContext
+
+class DownloadEngine internal constructor(
+    private val store: DownloadStore,
+    private val source: OriginalSource,
+    private val directory: (DownloadVolume) -> Path?,
+) {
+    private val transferLock = Mutex()
+
+    @Volatile
+    private var active: Pair<Int, DownloadState>? = null
+
+    suspend fun enqueue(
+        part: OriginalPart,
+        volume: DownloadVolume,
+        snapshot: OfflineSnapshot,
+        batch: Boolean = false,
+    ): Int = store.insert(StoredDownload(0, part, volume, snapshot, null, batch))
+
+    suspend fun get(id: Int): Download? = withContext(Dispatchers.IO) { store.get(id)?.let(::snapshot) }
+
+    suspend fun list(): List<Download> = withContext(Dispatchers.IO) { store.rows().first().map(::snapshot) }
+
+    internal fun partialBytes(row: Download): Long =
+        directory(row.volume)?.resolve("${row.id}.part")?.sizeIfPresent() ?: 0L
+
+    // Room reloads posters only on table changes. Mounts and transfer progress can change without one.
+    private val ticks =
+        flow {
+            while (true) {
+                emit(Unit)
+                delay(1_000)
+            }
+        }
+    internal val updates = store.rows().combine(ticks) { rows, _ -> rows.map(::snapshot) }
+
+    internal suspend fun recordFailure(
+        id: Int,
+        reason: DownloadFailure?,
+    ) = store.failure(id, reason)
+
+    internal suspend fun batch(
+        id: Int,
+        member: Boolean,
+    ) = store.batch(id, member)
+
+    /**
+     * Transfers the batch's members one at a time, oldest first. A member leaves the batch once it
+     * is ready or fails for a reason the user must act on. Stops at a network failure, which its job
+     * retries, at a lost sign-in, which every member would hit, or when the volume is gone. Returns
+     * that state, or null once no member is left.
+     */
+    internal suspend fun drainBatch(source: OriginalSource?): DownloadState? {
+        while (true) {
+            val next = withContext(Dispatchers.IO) { store.rows().first() }.firstOrNull { it.batch } ?: return null
+            when (val state = transfer(next.id, source)) {
+                DownloadState.Failed(DownloadFailure.Network),
+                DownloadState.Failed(DownloadFailure.SignInRequired),
+                DownloadState.Unavailable,
+                -> return state
+
+                else -> store.batch(next.id, false)
+            }
+        }
+    }
+
+    /** Removes only app-owned files. If the card is out, leave the record so deletion can be retried. */
+    suspend fun delete(id: Int): Boolean =
+        transferLock.withLock {
+            withContext(Dispatchers.IO) {
+                val row = store.get(id) ?: return@withContext true
+                val root = directory(row.volume) ?: return@withContext false
+                try {
+                    val final = root.resolve("$id.original")
+                    Files.deleteIfExists(root.resolve("$id.part"))
+                    Files.deleteIfExists(final)
+                    if (!final.deleteChapters()) return@withContext false
+                    if (directory(row.volume) != root) return@withContext false
+                } catch (_: IOException) {
+                    return@withContext false
+                }
+                store.delete(id)
+                true
+            }
+        }
+
+    /** Runs or resumes one transfer. The on-disk partial length is the resume offset. */
+    suspend fun transfer(id: Int): DownloadState? = transfer(id, null)
+
+    internal suspend fun transfer(
+        id: Int,
+        source: OriginalSource?,
+    ): DownloadState? =
+        transferLock.withLock {
+            withContext(Dispatchers.IO) {
+                val row = store.get(id) ?: return@withContext null
+                val root = directory(row.volume) ?: return@withContext DownloadState.Unavailable
+                try {
+                    val final = root.resolve("$id.original")
+                    if (!row.complete(final)) {
+                        active = id to DownloadState.Downloading(0)
+                        if (row.failure != null) recordFailure(id, null)
+                        Files.createDirectories(root)
+                        transfer(row, root, final, source ?: this@DownloadEngine.source)
+                        return@withContext ready(store.get(id) ?: return@withContext null, root, final)
+                    }
+                    ready(row, root, final)
+                } catch (error: IOException) {
+                    ensureActive()
+                    if (directory(row.volume) != root) {
+                        DownloadState.Unavailable
+                    } else {
+                        val reason = (error as? TransferError)?.reason ?: DownloadFailure.Storage
+                        recordFailure(id, reason)
+                        DownloadState.Failed(reason)
+                    }
+                } finally {
+                    active = null
+                }
+            }
+        }
+
+    private suspend fun transfer(
+        row: StoredDownload,
+        root: Path,
+        final: Path,
+        source: OriginalSource,
+    ) {
+        val partial = root.resolve("${row.id}.part")
+        val converting = row.part.quality != DownloadQuality.Original
+        var size = row.part.size
+        var offset = partial.sizeIfPresent() ?: 0
+        // A fresh encode may differ byte for byte. Never splice it onto an older one.
+        if (offset >= size || (converting && offset > 0)) {
+            Files.delete(partial)
+            offset = 0
+        }
+        active = row.id to DownloadState.Downloading(offset)
+        val response = network { source.open(row.part, offset, row.snapshot) }
+        try {
+            response.replacement?.let {
+                if (it.part.serverId != row.part.serverId ||
+                    it.part.quality != row.part.quality
+                ) {
+                    fail(DownloadFailure.InvalidResponse)
+                }
+                offset = 0
+                size = it.part.size
+            }
+            if (converting) {
+                size = response.contentLength?.takeIf { it > 0 } ?: fail(DownloadFailure.InvalidResponse)
+            }
+            if (response.status != 200 && response.status != 206) {
+                fail(if (response.status in 500..599) DownloadFailure.Network else DownloadFailure.ServerRejected)
+            }
+            if (response.contentEncoding?.equals("identity", ignoreCase = true) ==
+                false
+            ) {
+                fail(DownloadFailure.InvalidResponse)
+            }
+            if (response.status == 200) {
+                // A server that ignores Range sent a fresh original, so replace the partial.
+                if (response.contentRange != null) fail(DownloadFailure.InvalidResponse)
+                offset = 0
+            } else {
+                validateRange(response.contentRange, offset, size)
+            }
+            if (response.contentLength != null &&
+                response.contentLength != size - offset
+            ) {
+                fail(DownloadFailure.InvalidResponse)
+            }
+            if (directory(row.volume) != root) fail(DownloadFailure.Storage)
+            response.replacement?.let {
+                // Never persist a new identity while old bytes could still be resumed after a crash.
+                Files.deleteIfExists(partial)
+                store.replace(row.id, it)
+                active = row.id to DownloadState.Downloading(0)
+            }
+            val buffer = ByteArray(128 * 1024)
+            try {
+                FileOutputStream(partial.toFile(), offset != 0L).use { out ->
+                    checkSpace(root, size - offset)
+                    while (offset < size) {
+                        coroutineContext.ensureActive()
+                        val count =
+                            network {
+                                response.body.read(
+                                    buffer,
+                                    0,
+                                    minOf(buffer.size.toLong(), size - offset).toInt(),
+                                )
+                            }
+                        if (count < 0) fail(DownloadFailure.Network)
+                        coroutineContext.ensureActive()
+                        out.write(buffer, 0, count)
+                        offset += count
+                        active = row.id to DownloadState.Downloading(offset)
+                    }
+                    active = row.id to DownloadState.Verifying
+                    if (network { response.body.read() } != -1) fail(DownloadFailure.InvalidResponse)
+                    out.fd.sync()
+                }
+            } catch (error: IOException) {
+                if (error !is TransferError && root.usableBytes() < size - offset) {
+                    fail(DownloadFailure.NotEnoughSpace)
+                }
+                throw error
+            }
+        } finally {
+            // The HTTP body has no remaining work after EOF; a close error must not mask the outcome.
+            try {
+                response.close()
+            } catch (_: IOException) {
+            }
+        }
+        coroutineContext.ensureActive()
+        if (directory(row.volume) != root || !partial.matchesSize(size)) fail(DownloadFailure.Storage)
+        if (converting) {
+            if (response.verifyConversion?.invoke(partial) != true) fail(DownloadFailure.InvalidResponse)
+            store.converted(row.id, size)
+        }
+        val context = coroutineContext
+        final.saveChapters(response.chapters.onEach { context.ensureActive() })
+        context.ensureActive()
+        if (directory(row.volume) != root) fail(DownloadFailure.Storage)
+        Files.move(partial, final, ATOMIC_MOVE)
+    }
+
+    private fun snapshot(row: StoredDownload): Download {
+        val root = directory(row.volume)
+        val state =
+            if (root == null) {
+                DownloadState.Unavailable
+            } else {
+                active?.takeIf { it.first == row.id }?.second ?: ready(row, root, root.resolve("${row.id}.original"))
+            }
+        return Download(
+            row.id,
+            row.part,
+            row.volume,
+            row.snapshot,
+            state,
+            row.batch,
+            row.convertedBytes ?: row.part.size,
+        )
+    }
+
+    private fun StoredDownload.complete(file: Path): Boolean =
+        if (part.quality ==
+            DownloadQuality.Original
+        ) {
+            file.matchesSize(part.size)
+        } else {
+            convertedBytes?.let { file.matchesSize(it) } ==
+                true
+        }
+
+    private fun ready(
+        row: StoredDownload,
+        root: Path,
+        final: Path,
+    ): DownloadState {
+        val complete = row.complete(final)
+        return when {
+            directory(row.volume) != root -> DownloadState.Unavailable
+            complete -> DownloadState.Ready(final)
+            row.failure != null -> DownloadState.Failed(row.failure)
+            else -> DownloadState.Queued
+        }
+    }
+}
+
+private fun Path.sizeIfPresent(): Long? =
+    try {
+        Files.size(this)
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+private fun Path.matchesSize(size: Long): Boolean = Files.isRegularFile(this) && toFile().length() == size
+
+private fun checkSpace(
+    root: Path,
+    remaining: Long,
+) {
+    if (root.usableBytes() < remaining) fail(DownloadFailure.NotEnoughSpace)
+}
+
+// Use actual free space without asking Android to evict other caches. Android blocks getFileStore.
+@Suppress("UsableSpace")
+private fun Path.usableBytes(): Long = toFile().usableSpace
+
+private val byteRange = Regex("bytes (\\d+)-(\\d+)/(\\d+)", RegexOption.IGNORE_CASE)
+
+private fun validateRange(
+    header: String?,
+    offset: Long,
+    size: Long,
+) {
+    val match = header?.let(byteRange::matchEntire) ?: fail(DownloadFailure.InvalidResponse)
+    val (start, end, total) = match.destructured
+    if (start.toLongOrNull() != offset || end.toLongOrNull() != size - 1 || total.toLongOrNull() != size) {
+        fail(DownloadFailure.InvalidResponse)
+    }
+}
+
+private class TransferError(
+    val reason: DownloadFailure,
+) : IOException()
+
+private fun fail(reason: DownloadFailure): Nothing = throw TransferError(reason)
+
+private inline fun <T> network(block: () -> T): T =
+    try {
+        block()
+    } catch (error: DownloadSourceFailure) {
+        fail(error.reason)
+    } catch (_: IOException) {
+        fail(DownloadFailure.Network)
+    }
