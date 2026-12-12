@@ -105,7 +105,7 @@ class Downloads(
             require(items.all { it.first.serverId == storageId })
             val rows = engine.list()
             val scheduled = scheduler.allPendingJobs.mapTo(mutableSetOf()) { it.id }
-            for ((part, snapshot) in items) {
+            for ((part, snapshot) in items.distinctBy { it.first }) {
                 val existing = rows.lastOrNull { it.part == part }
                 when {
                     existing == null -> {

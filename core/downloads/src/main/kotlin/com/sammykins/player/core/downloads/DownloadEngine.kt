@@ -64,20 +64,36 @@ class DownloadEngine internal constructor(
 
     /**
      * Transfers the batch's members one at a time, oldest first. A member leaves the batch once it
-     * is ready or fails for a reason the user must act on. Stops at a network failure, which its job
-     * retries, at a lost sign-in, which every member would hit, or when the volume is gone. Returns
-     * that state, or null once no member is left.
+     * is ready or fails for a reason the user must act on. A lost sign-in or missing card must
+     * not prevent other viewers or volumes from making progress.
      */
     internal suspend fun drainBatch(source: OriginalSource?): DownloadState? {
+        val signedOut = mutableSetOf<String>()
+        val missing = mutableSetOf<DownloadVolume>()
+        var blocked: DownloadState? = null
         while (true) {
-            val next = withContext(Dispatchers.IO) { store.rows().first() }.firstOrNull { it.batch } ?: return null
+            val next =
+                withContext(Dispatchers.IO) { store.rows().first() }.firstOrNull {
+                    it.batch && it.part.serverId !in signedOut && it.volume !in missing
+                } ?: return blocked
             when (val state = transfer(next.id, source)) {
-                DownloadState.Failed(DownloadFailure.Network),
-                DownloadState.Failed(DownloadFailure.SignInRequired),
-                DownloadState.Unavailable,
-                -> return state
+                DownloadState.Failed(DownloadFailure.Network) -> {
+                    return state
+                }
 
-                else -> store.batch(next.id, false)
+                DownloadState.Failed(DownloadFailure.SignInRequired) -> {
+                    signedOut += next.part.serverId
+                    blocked = state
+                }
+
+                DownloadState.Unavailable -> {
+                    missing += next.volume
+                    blocked = state
+                }
+
+                else -> {
+                    store.batch(next.id, false)
+                }
             }
         }
     }
@@ -89,18 +105,24 @@ class DownloadEngine internal constructor(
                 val row = store.get(id) ?: return@withContext true
                 val root = directory(row.volume) ?: return@withContext false
                 try {
-                    val final = root.resolve("$id.original")
-                    Files.deleteIfExists(root.resolve("$id.part"))
-                    Files.deleteIfExists(final)
-                    if (!final.deleteChapters()) return@withContext false
-                    if (directory(row.volume) != root) return@withContext false
+                    remove(row, root)
+                    true
                 } catch (_: IOException) {
-                    return@withContext false
+                    false
                 }
-                store.delete(id)
-                true
             }
         }
+
+    private suspend fun remove(
+        row: StoredDownload,
+        root: Path,
+    ) {
+        val final = root.resolve("${row.id}.original")
+        Files.deleteIfExists(root.resolve("${row.id}.part"))
+        Files.deleteIfExists(final)
+        if (!final.deleteChapters() || directory(row.volume) != root) fail(DownloadFailure.Storage)
+        store.delete(row.id)
+    }
 
     /** Runs or resumes one transfer. The on-disk partial length is the resume offset. */
     suspend fun transfer(id: Int): DownloadState? = transfer(id, null)
@@ -116,11 +138,12 @@ class DownloadEngine internal constructor(
                 try {
                     val final = root.resolve("$id.original")
                     if (!row.complete(final)) {
+                        // A temporarily inaccessible completed download isn't a disposable partial.
+                        if (Files.exists(final) && !Files.isReadable(final)) fail(DownloadFailure.Storage)
                         active = id to DownloadState.Downloading(0)
                         if (row.failure != null) recordFailure(id, null)
                         Files.createDirectories(root)
-                        transfer(row, root, final, source ?: this@DownloadEngine.source)
-                        return@withContext ready(store.get(id) ?: return@withContext null, root, final)
+                        return@withContext transfer(row, root, final, source ?: this@DownloadEngine.source)
                     }
                     ready(row, root, final)
                 } catch (error: IOException) {
@@ -143,7 +166,7 @@ class DownloadEngine internal constructor(
         root: Path,
         final: Path,
         source: OriginalSource,
-    ) {
+    ): DownloadState? {
         val partial = root.resolve("${row.id}.part")
         val converting = row.part.quality != DownloadQuality.Original
         var size = row.part.size
@@ -189,9 +212,19 @@ class DownloadEngine internal constructor(
                 fail(DownloadFailure.InvalidResponse)
             }
             if (directory(row.volume) != root) fail(DownloadFailure.Storage)
+            // Either job may finish first when a replacement and its target are both queued.
+            val target = response.replacement?.part ?: row.part
+            val metadata = response.replacement?.snapshot ?: row.snapshot
+            for (copy in store.otherCopies(row.id, target)) {
+                if (!copy.snapshot.sameVersion(metadata, target.titleAndPart.first)) continue
+                val saved = snapshot(copy).state as? DownloadState.Ready ?: continue
+                remove(row, root)
+                return saved
+            }
             response.replacement?.let {
                 // Never persist a new identity while old bytes could still be resumed after a crash.
                 Files.deleteIfExists(partial)
+                Files.deleteIfExists(final)
                 store.replace(row.id, it)
                 active = row.id to DownloadState.Downloading(0)
             }
@@ -243,6 +276,7 @@ class DownloadEngine internal constructor(
         context.ensureActive()
         if (directory(row.volume) != root) fail(DownloadFailure.Storage)
         Files.move(partial, final, ATOMIC_MOVE)
+        return ready(store.get(row.id) ?: return null, root, final)
     }
 
     private fun snapshot(row: StoredDownload): Download {
@@ -296,7 +330,8 @@ private fun Path.sizeIfPresent(): Long? =
         null
     }
 
-private fun Path.matchesSize(size: Long): Boolean = Files.isRegularFile(this) && toFile().length() == size
+private fun Path.matchesSize(size: Long): Boolean =
+    size > 0 && Files.isRegularFile(this) && Files.isReadable(this) && toFile().length() == size
 
 private fun checkSpace(
     root: Path,

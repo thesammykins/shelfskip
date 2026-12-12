@@ -14,6 +14,7 @@ import org.json.JSONObject
 /** What a download's snapshot records about its title, read back without a network. */
 data class OfflineTitle(
     val titleId: String,
+    val guid: String?,
     val durationMs: Long,
     /** Plex's bookmark when it was saved. */
     val offsetMs: Long,
@@ -103,22 +104,33 @@ fun MediaPart.sourceStamp(): String =
         .digest(key.toByteArray())
         .toHexString()
 
-private fun Download.metadata() =
+private fun OfflineSnapshot.metadata() =
     try {
-        JSONObject(snapshot.metadataJson)
+        JSONObject(metadataJson)
     } catch (_: JSONException) {
         JSONObject()
     }
 
+/** Part IDs can survive a rewrite. Bookmarks and cues, on the other hand, may change between saves. */
+internal fun OfflineSnapshot.sameVersion(
+    other: OfflineSnapshot,
+    titleId: String,
+): Boolean {
+    val saved = metadata()
+    val requested = other.metadata()
+    return saved.opt("titleId") == titleId && requested.opt("titleId") == titleId &&
+        listOf("guid", "showId", "season", "episode", "rendition", "source").all { saved.opt(it) == requested.opt(it) }
+}
+
 /** Older ready downloads have no stamp and remain playable. A known rewrite stays in Downloads only. */
 fun Download.matchesSource(current: MediaPart): Boolean =
     (current.size == null || current.size == part.size) &&
-        (metadata().opt("source") as? String)?.let { it == current.sourceStamp() } != false
+        (snapshot.metadata().opt("source") as? String)?.let { it == current.sourceStamp() } != false
 
 /** Converted copies can have different tracks. Only use source roles for the exact original. */
 fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {
     if (part.quality != DownloadQuality.Original) return emptyMap()
-    val roles = metadata().optJSONArray("roles") ?: return emptyMap()
+    val roles = snapshot.metadata().optJSONArray("roles") ?: return emptyMap()
     return buildMap {
         for (i in 0 until roles.length()) {
             val role = roles.optJSONObject(i) ?: continue
@@ -133,7 +145,7 @@ fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {
 
 /** Reads the snapshot back. Keys an older download lacks come back empty or null, never as an error. */
 fun Download.offlineTitle(): OfflineTitle {
-    val json = metadata()
+    val json = snapshot.metadata()
 
     fun JSONObject.int(key: String) = if (has(key) && !isNull(key)) optInt(key) else null
 
@@ -153,6 +165,7 @@ fun Download.offlineTitle(): OfflineTitle {
     val markers = json.optJSONArray("markers") ?: JSONArray()
     return OfflineTitle(
         titleId = part.titleAndPart.first,
+        guid = json.text("guid"),
         durationMs = json.optLong("durationMs"),
         offsetMs = json.optLong("offsetMs"),
         watched = json.optBoolean("watched"),

@@ -14,6 +14,15 @@ data class Title(
     val watched: Boolean = false,
     val lastViewedAtMs: Long? = null,
     val guid: String? = null,
+    val resumePart: ResumePart? = null,
+)
+
+/** The single original identified by Continue Watching, without its playable URL. */
+data class ResumePart(
+    val id: String,
+    val size: Long,
+    val stamp: String,
+    val resolution: Resolution,
 )
 
 sealed interface TitleKind {
@@ -140,9 +149,12 @@ data class PlaybackQuality(
                     .firstOrNull()
                     ?.format
                     ?.resolution ?: Resolution.UNKNOWN
-            resolution.ordinal in highest.ordinal..lowest.ordinal ||
-                (resolution == Resolution.UNKNOWN && this == PlaybackQuality())
+            accepts(resolution)
         }
+
+    fun accepts(resolution: Resolution): Boolean =
+        resolution.ordinal in highest.ordinal..lowest.ordinal ||
+            (resolution == Resolution.UNKNOWN && this == PlaybackQuality())
 }
 
 sealed interface DynamicRange {

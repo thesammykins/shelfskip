@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.PlaybackRemote
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.model.TitleDetails
@@ -19,12 +20,11 @@ internal sealed class Video {
     val remote = PlaybackRemote()
 
     class Stream(
-        val server: PlexServer,
+        val server: PlexServer?,
         val id: String,
         val start: PlayerStart? = null,
         val details: TitleDetails? = null,
-        val resumeGuid: String? = null,
-        val resumeOffset: Long = 0,
+        val home: HomeResume? = null,
         val group: String? = null,
     ) : Video()
 

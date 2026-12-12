@@ -235,6 +235,9 @@ class PlexAccount internal constructor(
             }
 }
 
+/** All secure addresses timed out or were unreachable, without a conflicting identity or access denial. */
+class ServerUnreachable internal constructor() : IOException("No secure connection reached the selected Plex server")
+
 internal class ServerAccess(
     val token: String,
 )
@@ -255,6 +258,7 @@ class ServerChoice internal constructor(
 
     private class ProbeResult(
         val address: HttpUrl?,
+        val rejected: Boolean,
     )
 
     // Give local, then direct remote, a head start. Keep slow candidates in the race
@@ -269,6 +273,7 @@ class ServerChoice internal constructor(
         val pending = mutableListOf<Call>()
         val results = LinkedBlockingQueue<ProbeResult>()
         var remaining = 0
+        var rejected = false
         try {
             for (group in groups) {
                 for (connection in group) {
@@ -282,11 +287,13 @@ class ServerChoice internal constructor(
                     val result = results.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
                     remaining--
                     result.address?.let { return it }
+                    rejected = rejected || result.rejected
                 }
             }
         } finally {
             pending.forEach(Call::cancel)
         }
+        if (pending.isNotEmpty() && !rejected) throw ServerUnreachable()
         throw IOException("No secure connection reached the selected Plex server")
     }
 
@@ -307,14 +314,15 @@ class ServerChoice internal constructor(
                     call: Call,
                     e: IOException,
                 ) {
-                    results.add(ProbeResult(null))
+                    results.add(ProbeResult(null, e is javax.net.ssl.SSLException))
                 }
 
                 override fun onResponse(
                     call: Call,
                     response: Response,
                 ) {
-                    results.add(ProbeResult(url.takeIf { matches(response) }))
+                    val address = url.takeIf { matches(response) }
+                    results.add(ProbeResult(address, response.code != 404 && response.code < 500))
                 }
             },
         )
@@ -388,7 +396,15 @@ class PlexServer internal constructor(
                     response
                 } else {
                     response.close()
-                    chain.proceed(withAccess(renew(attempted)))
+                    val renewed =
+                        try {
+                            renew(attempted)
+                        } catch (error: IOException) {
+                            // A failed credential refresh must not look like a missing or offline title.
+                            if (error is PlexSignInRequired) throw error
+                            throw PlexHttpException(response.code).apply { initCause(error) }
+                        }
+                    chain.proceed(withAccess(renewed))
                 }
             }.build()
 
@@ -609,12 +625,10 @@ class PlexServer internal constructor(
         return if (download) url.newBuilder().addQueryParameter("download", "1").build() else url
     }
 
-    private fun container(url: HttpUrl) =
-        http
-            .read(Request.Builder().url(url).build())
-            .jsonObject
-            .getValue("MediaContainer")
-            .jsonObject
+    private fun container(url: HttpUrl): JsonObject {
+        val response = http.read(Request.Builder().url(url).build()) as? JsonObject
+        return response?.get("MediaContainer") as? JsonObject ?: throw IOException("Missing Plex media container")
+    }
 
     private fun continueWatchingRows(): List<JsonObject> {
         val page = container(requireNotNull(base.resolve("/hubs/continueWatching?includeGuids=1")))
@@ -629,14 +643,33 @@ class PlexServer internal constructor(
     fun continueWatching(): List<Title> = continueWatchingRows().copyGroups().map { it.mergedTitle() }
 
     /** Fetch a complete snapshot, reporting Continue Watching before fetching the promoted hubs. */
-    suspend fun homeSnapshot(onContinueWatching: (Hub) -> Unit = {}): HomeSnapshot {
+    suspend fun homeSnapshot(
+        previous: HomeSnapshot? = null,
+        onContinueWatching: (Hub) -> Unit = {},
+    ): HomeSnapshot {
         val (continuing, hub) =
             withContext(Dispatchers.IO) {
                 val rows = continueWatchingRows()
-                rows to Hub("continueWatching", "Continue Watching", rows.copyGroups().map { it.mergedTitle() })
+                rows to
+                    Hub(
+                        "continueWatching",
+                        "Continue Watching",
+                        HomeSnapshot.continuingTitles(rows.map(HomeSnapshot::resumeCard)),
+                    )
             }
         onContinueWatching(hub)
-        return withContext(Dispatchers.IO) { homeSnapshot(continuing) }
+        return withContext(Dispatchers.IO) {
+            try {
+                homeSnapshot(continuing)
+            } catch (error: IOException) {
+                if (previous?.storageId != storageId || error is PlexSignInRequired ||
+                    (error is PlexHttpException && error.status !in 500..599)
+                ) {
+                    throw error
+                }
+                previous.withContinuing(continuing.map(HomeSnapshot::resumeCard))
+            }
+        }
     }
 
     private fun homeSnapshot(continuing: List<JsonObject>): HomeSnapshot =
@@ -1256,17 +1289,20 @@ class PlexServer internal constructor(
         id: String,
         guid: String?,
     ): TitleDetails {
-        try {
-            val current = details(id)
-            if (guid == null || current.title.guid == guid) return current
-        } catch (error: PlexHttpException) {
-            if (error.status != 404 || guid == null) throw error
-        }
+        val reusedKey =
+            try {
+                val current = details(id)
+                if (guid == null || current.title.guid == guid) return current
+                true
+            } catch (error: PlexHttpException) {
+                if (error.status != 404 || guid == null || error.conflictingTitle) throw error
+                false
+            }
         val type =
             when (guid.substringBeforeLast('/')) {
                 "plex://movie" -> "1"
                 "plex://episode" -> "4"
-                else -> throw PlexHttpException(404)
+                else -> throw PlexHttpException(404, conflictingTitle = true)
             }
         val url =
             requireNotNull(base.resolve("/library/all"))
@@ -1275,13 +1311,36 @@ class PlexServer internal constructor(
                 .addQueryParameter("guid", guid)
                 .addQueryParameter("X-Plex-Container-Size", "2")
                 .build()
-        val match = container(url).rows("Metadata").singleOrNull()?.takeIf { it.text("guid") == guid }
-        val key = match?.text("ratingKey") ?: throw PlexHttpException(404)
-        return details(key).takeIf { it.title.guid == guid } ?: throw PlexHttpException(404)
+        // Once Plex has identified a different title at this key, a later failure cannot make the old key safe.
+        try {
+            val matches = container(url).rows("Metadata")
+            val match = matches.singleOrNull()?.takeIf { it.text("guid") == guid }
+            val key = match?.text("ratingKey") ?: throw PlexHttpException(404, conflictingTitle = matches.isNotEmpty())
+            return details(key).takeIf { it.title.guid == guid }
+                ?: throw PlexHttpException(404, conflictingTitle = true)
+        } catch (error: IOException) {
+            if (!reusedKey || error is PlexSignInRequired) throw error
+            val status = (error as? PlexHttpException)?.status ?: 404
+            throw PlexHttpException(status, conflictingTitle = true).apply { initCause(error) }
+        }
     }
 
     fun details(id: String): TitleDetails {
-        val row = metadata(id).singleOrNull() ?: throw PlexHttpException(404)
+        try {
+            val records = metadata(id)
+            val row = records.singleOrNull() ?: throw PlexHttpException(404, conflictingTitle = records.isNotEmpty())
+            val key = row.text("ratingKey") ?: throw IOException("Missing Plex title identifier")
+            if (key != id) throw PlexHttpException(404, conflictingTitle = true)
+            return row.details(currentCopies(row))
+        } catch (_: IllegalArgumentException) {
+            // Missing fields and invalid numbers in a successful response are server failures too.
+            throw IOException("Invalid Plex title metadata")
+        }
+    }
+
+    // An index entry can outlive a rescan. Recheck identities before merging files or writing progress.
+    private fun currentCopies(row: JsonObject): List<JsonObject> {
+        val id = requireNotNull(row.text("ratingKey"))
         val rows =
             listOf(row) +
                 copies(row).filter { it != id }.flatMap {
@@ -1293,7 +1352,10 @@ class PlexServer internal constructor(
                         emptyList()
                     }
                 }
-        return row.details(rows)
+        if (rows.size == 1) return rows
+        val matches = rows.copyGroups().first()
+        if (matches.size != rows.size) copyIndexes.clear()
+        return matches
     }
 
     fun report(
@@ -1305,9 +1367,14 @@ class PlexServer internal constructor(
         require(positionMs in 0..title.durationMs)
         if (state != PlayState.PLAYING) {
             val row = metadata(title.id).single()
-            for (key in copies(row).filter { it != title.id }) {
-                val copy = metadata(key).single().title()
-                sendTimeline(copy, positionMs.coerceAtMost(copy.durationMs), state, "$sessionId-$key")
+            if (title.guid != null &&
+                title.guid != row.text("guid")
+            ) {
+                throw IOException("Title changed before reporting progress")
+            }
+            for (other in currentCopies(row).drop(1)) {
+                val copy = other.title()
+                sendTimeline(copy, positionMs.coerceAtMost(copy.durationMs), state, "$sessionId-${copy.id}")
             }
         }
         sendTimeline(title, positionMs, state, sessionId)
@@ -1322,7 +1389,13 @@ class PlexServer internal constructor(
         title: Title,
         watched: Boolean,
     ): List<String> {
-        val keys = copies(metadata(title.id).single())
+        val row = metadata(title.id).single()
+        if (title.guid != null &&
+            title.guid != row.text("guid")
+        ) {
+            throw IOException("Title changed before updating watched state")
+        }
+        val keys = currentCopies(row).map { requireNotNull(it.text("ratingKey")) }
         val affected =
             when (title.kind) {
                 is TitleKind.Show, is TitleKind.Season -> {

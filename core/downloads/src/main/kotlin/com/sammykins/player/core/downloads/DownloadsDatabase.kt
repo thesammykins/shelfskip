@@ -78,6 +78,17 @@ internal interface DownloadsDao {
     fun rows(): Flow<List<DownloadRow>>
 
     @Query(
+        "SELECT * FROM downloads WHERE id != :id AND serverId = :server AND partId = :part AND size = :size AND quality = :quality",
+    )
+    suspend fun otherCopies(
+        id: Int,
+        server: String,
+        part: String,
+        size: Long,
+        quality: DownloadQuality,
+    ): List<DownloadRow>
+
+    @Query(
         "UPDATE downloads SET partId = :partId, size = :size, title = :title, metadataJson = :metadata, convertedBytes = NULL WHERE id = :id",
     )
     suspend fun replace(
@@ -135,6 +146,12 @@ private class RoomDownloadStore(
     override suspend fun get(id: Int): StoredDownload? = dao.get(id)?.toStored()
 
     override fun rows(): Flow<List<StoredDownload>> = dao.rows().map { rows -> rows.map(DownloadRow::toStored) }
+
+    override suspend fun otherCopies(
+        id: Int,
+        part: OriginalPart,
+    ): List<StoredDownload> =
+        dao.otherCopies(id, part.serverId, part.partId, part.size, part.quality).map(DownloadRow::toStored)
 
     override suspend fun replace(
         id: Int,

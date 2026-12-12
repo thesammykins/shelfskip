@@ -19,6 +19,11 @@ internal interface DownloadStore {
 
     fun rows(): Flow<List<StoredDownload>>
 
+    suspend fun otherCopies(
+        id: Int,
+        part: OriginalPart,
+    ): List<StoredDownload>
+
     suspend fun replace(
         id: Int,
         replacement: Replacement,

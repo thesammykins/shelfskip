@@ -48,6 +48,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.shared.HomeActions
 import com.sammykins.quest.spatial.NowPlaying
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -120,7 +121,7 @@ class LibraryActivity : ComponentActivity() {
         var switchServer by remember { mutableStateOf<(() -> Unit)?>(null) }
         var storageId by remember { mutableStateOf("") }
         var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
-        var pending by remember { mutableStateOf<((PlexServer) -> Unit)?>(null) }
+        val actions = remember { HomeActions() }
         val back = remember { mutableStateListOf<Any>(Home()) }
         val downloads = app.downloads(storageId)
         val homePreferences = rememberHomePreferences(cached?.storageId ?: storageId)
@@ -152,7 +153,7 @@ class LibraryActivity : ComponentActivity() {
             storageId = ""
             userName = ""
             cached = null
-            pending = null
+            actions.finish()
         }
         val open: (Destination) -> Unit = {
             when (it) {
@@ -160,14 +161,11 @@ class LibraryActivity : ComponentActivity() {
                 is Destination.Group -> back.add(Group(it.groupId))
             }
         }
-        val whenConnected: ((PlexServer) -> Unit) -> Unit = { action ->
-            if (server == null) pending = action else action(server)
-        }
         val select: (Int) -> Unit = { index ->
             if (server == null && back.last() == Downloads) {
                 if (index != 3) back.removeAt(back.lastIndex)
             } else {
-                whenConnected {
+                actions.whenConnected(server) {
                     if (back.size > 1) back.removeAt(back.lastIndex)
                     when (index) {
                         1 -> back.add(Library)
@@ -210,17 +208,16 @@ class LibraryActivity : ComponentActivity() {
                                     app.artworkServer = active
                                     connected = active
                                     lifecycleScope.launch { syncBookmarks(applicationContext, active) }
-                                    pending?.invoke(active)
-                                    pending = null
+                                    actions.finish(active)
                                     cached = null
                                 },
                                 onDownloads = {
                                     storageId = it
                                     back.add(Downloads)
                                 },
-                                onCachedHome = {
-                                    cached = it
-                                    if (it == null) pending = null
+                                onCachedHome = { snapshot, offlineId ->
+                                    cached = snapshot
+                                    if (snapshot == null) actions.finish(offlineId = offlineId)
                                 },
                                 show = cached == null,
                             )
@@ -231,17 +228,10 @@ class LibraryActivity : ComponentActivity() {
                                 tabs,
                                 0,
                                 select,
-                                onOpen = { destination -> whenConnected { open(destination) } },
+                                onOpen = { destination -> actions.whenConnected(server) { open(destination) } },
                                 onResume = { title ->
-                                    whenConnected {
-                                        play(
-                                            Video.Stream(
-                                                it,
-                                                title.id,
-                                                resumeGuid = title.guid,
-                                                resumeOffset = title.offsetMs,
-                                            ),
-                                        )
+                                    actions.resume(server, cached, title) { active, request ->
+                                        play(Video.Stream(active, request.titleId, home = request))
                                     }
                                 },
                                 cached = cached,

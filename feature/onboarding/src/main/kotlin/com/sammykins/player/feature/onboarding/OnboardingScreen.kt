@@ -50,7 +50,7 @@ fun OnboardingRoute(
     onConnect: (PlexServer, String, switchServer: (() -> Unit)?) -> Unit,
     onDownloads: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onCachedHome: (HomeSnapshot?) -> Unit = {},
+    onCachedHome: (HomeSnapshot?, offlineId: String?) -> Unit = { _, _ -> },
     show: Boolean = true,
 ) {
     val model = viewModel { OnboardingViewModel(session) }
@@ -59,11 +59,11 @@ fun OnboardingRoute(
         model.connected.collect { (server, name) ->
             onConnect(server, name, model.switchServer)
             // The sign-in model stays on the Home back stack after this route leaves composition.
-            model.cachedHome.value = null
+            model.cachedHome.value = OnboardingViewModel.CachedHome()
         }
     }
     LaunchedEffect(model, onDownloads) { model.downloads.collect(onDownloads) }
-    LaunchedEffect(model, onCachedHome) { model.cachedHome.collect(onCachedHome) }
+    LaunchedEffect(model, onCachedHome) { model.cachedHome.collect { onCachedHome(it.snapshot, it.offlineId) } }
     if (!show) return
     BackHandler(state is OnboardingState.Pin || state is OnboardingState.NoAccess, model::showUsers)
     BackHandler((state as? OnboardingState.Users)?.offline == true, model::retry)

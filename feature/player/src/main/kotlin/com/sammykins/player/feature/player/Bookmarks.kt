@@ -39,7 +39,7 @@ internal fun PlexServer.sync(
         val sent =
             journal.sync(titleId, {
                 title = details(titleId).title
-                RemoteProgress(title.offsetMs, title.lastViewedAtMs)
+                RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
             }) {
                 when (it) {
                     is Unsent.Watched -> setWatched(title, true)

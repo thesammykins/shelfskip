@@ -1,15 +1,22 @@
 package com.sammykins.player.plex
 
 import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.ResumePart
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.VideoFormat
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.security.MessageDigest
 
 /** A complete last-good Home response, with no credentials or playable URLs. */
 class HomeSnapshot private constructor(
@@ -33,11 +40,23 @@ class HomeSnapshot private constructor(
 
     val hubs: List<Hub> =
         data.rows.mapNotNull { row ->
-            val titles = row.titles.copyGroups().map { it.mergedTitle() }
+            val titles =
+                if (row.id ==
+                    "continueWatching"
+                ) {
+                    continuingTitles(row.titles)
+                } else {
+                    row.titles.copyGroups().map { it.mergedTitle() }
+                }
             Hub(row.id, row.name, titles).takeIf { titles.isNotEmpty() }
         }
 
     private val artworkScope = artworkScope(storageId)
+
+    internal fun withContinuing(cards: List<JsonObject>): HomeSnapshot {
+        val updated = Row("continueWatching", "Continue Watching", cards)
+        return HomeSnapshot(data.copy(rows = listOf(updated) + data.rows.filterNot { it.id == updated.id }))
+    }
 
     fun artworkUrl(
         artwork: Artwork,
@@ -101,13 +120,13 @@ class HomeSnapshot private constructor(
             promoted: List<JsonObject>,
         ): HomeSnapshot {
             val shelves =
-                listOf(Row("continueWatching", "Continue Watching", continuing)) +
+                listOf(Row("continueWatching", "Continue Watching", continuing.map(::resumeCard))) +
                     promoted.mapNotNull {
                         val id = it.text("hubIdentifier") ?: it.text("key").orEmpty()
                         if ("continue" in id.lowercase() || "ondeck" in id.lowercase()) {
                             null
                         } else {
-                            Row(id, it.text("title").orEmpty(), it.rows("Metadata"))
+                            Row(id, it.text("title").orEmpty(), it.rows("Metadata").map(::cardFields))
                         }
                     }
             val origin =
@@ -120,7 +139,7 @@ class HomeSnapshot private constructor(
                     .fragment(null)
                     .build()
             return HomeSnapshot(
-                Stored(storageId, origin.toString(), shelves.map { it.copy(titles = it.titles.map(::cardFields)) }),
+                Stored(storageId, origin.toString(), shelves),
             )
         }
 
@@ -157,6 +176,42 @@ class HomeSnapshot private constructor(
             )
 
         private fun cardFields(row: JsonObject): JsonObject = JsonObject(row.filterKeys { it in fields })
+
+        /** Strip the part URL before either publishing the early shelf or persisting it. */
+        internal fun resumeCard(row: JsonObject): JsonObject {
+            val card = cardFields(row)
+            val media = (row["Media"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return card
+            val part = (media["Part"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return card
+            val key = part.text("key")?.takeIf { it.isNotBlank() } ?: return card
+            return JsonObject(
+                card +
+                    mapOf(
+                        "partId" to JsonPrimitive(part.text("id")),
+                        "size" to JsonPrimitive(part.text("size")),
+                        "stamp" to
+                            JsonPrimitive(MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).toHexString()),
+                        "width" to JsonPrimitive(media.text("width")),
+                        "height" to JsonPrimitive(media.text("height")),
+                    ),
+            )
+        }
+
+        internal fun continuingTitles(cards: List<JsonObject>): List<Title> {
+            // copyGroups coalesces repeated keys, even if those rows list different parts.
+            val counts = cards.groupingBy { it.text("ratingKey") }.eachCount()
+            return cards.copyGroups().map { group ->
+                val title = group.mergedTitle()
+                if (counts[title.id] != 1) return@map title
+                val card = group.singleOrNull() ?: return@map title
+                val id = card.text("partId")?.takeIf { it.isNotBlank() } ?: return@map title
+                val size = card.text("size")?.toLongOrNull()?.takeIf { it > 0 } ?: return@map title
+                val stamp = card.text("stamp")?.takeIf { it.length == 64 } ?: return@map title
+                val width = card.text("width")?.toIntOrNull() ?: 0
+                val height = card.text("height")?.toIntOrNull() ?: 0
+                val resolution = VideoFormat(width, height, null, DynamicRange.Sdr).resolution
+                title.copy(resumePart = ResumePart(id, size, stamp, resolution))
+            }
+        }
     }
 }
 

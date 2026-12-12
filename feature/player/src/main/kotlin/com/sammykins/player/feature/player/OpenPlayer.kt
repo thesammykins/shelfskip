@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,11 +43,13 @@ import com.sammykins.player.model.Track
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
+import com.sammykins.player.playback.RemoteProgress
 import com.sammykins.player.plex.ExtraStream
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -54,13 +57,13 @@ private fun Download.localTitle(): Title {
     val saved = offlineTitle()
     val kind =
         saved.episode?.let { TitleKind.Episode(it.show, it.season, it.episode, it.showId) } ?: TitleKind.Other
-    return Title(saved.titleId, snapshot.title, saved.durationMs, saved.offsetMs, kind)
+    return Title(saved.titleId, snapshot.title, saved.durationMs, saved.offsetMs, kind, guid = saved.guid)
 }
 
 /** The next saved episode as the player offers it, starting where this box or Plex last left it. */
 private fun Download.asNext(context: Context): NextEpisode {
     val title = localTitle()
-    val start = PlaybackProgress(context, part.serverId).resumePosition(title.id, title.offsetMs)
+    val start = PlaybackProgress(context, part.serverId).resumePosition(title.id, title.offsetMs, title.guid)
     return NextEpisode(title, title.id, part.titleAndPart.second, start.coerceIn(0, title.durationMs.coerceAtLeast(0)))
 }
 
@@ -123,11 +126,31 @@ fun OpenDownload(
      */
     onNext: ((Int) -> Unit)? = null,
 ) {
-    var saved by remember(id) { mutableStateOf<Download?>(null) }
-    var savedChapters by remember(id) { mutableStateOf(emptyList<SavedChapter>()) }
-    var loading by remember(id) { mutableStateOf(true) }
-    LaunchedEffect(id) {
-        val row = downloads.get(id)
+    key(downloads, id) {
+        OpenSaved(downloads, server, onExit, output, pip, remote, cues, onNext, null, modifier) { downloads.get(id) }
+    }
+}
+
+@Composable
+private fun OpenSaved(
+    downloads: Downloads,
+    server: PlexServer?,
+    onExit: () -> Unit,
+    output: PlaybackOutput,
+    pip: PlayerPictureInPicture?,
+    remote: PlaybackRemote?,
+    cues: PlaybackCues,
+    onNext: ((Int) -> Unit)?,
+    homeOffset: Long?,
+    modifier: Modifier = Modifier,
+    load: suspend () -> Download?,
+) {
+    var saved by remember { mutableStateOf<Download?>(null) }
+    var savedChapters by remember { mutableStateOf(emptyList<SavedChapter>()) }
+    var loading by remember { mutableStateOf(true) }
+    val loadRow by rememberUpdatedState(load)
+    LaunchedEffect(Unit) {
+        val row = withContext(Dispatchers.IO) { loadRow() }
         savedChapters = withContext(Dispatchers.IO) { (row?.state as? DownloadState.Ready)?.chapters().orEmpty() }
         saved = row
         loading = false
@@ -148,9 +171,15 @@ fun OpenDownload(
                 val context = LocalContext.current
                 val title = remember(row) { row.localTitle() }
                 val start =
-                    remember(
-                        row,
-                    ) { PlaybackProgress(context, row.part.serverId).resumePosition(title.id, title.offsetMs) }
+                    remember(row) {
+                        val position =
+                            PlaybackProgress(context, row.part.serverId).resumePosition(
+                                title.id,
+                                homeOffset ?: title.offsetMs,
+                                title.guid,
+                            )
+                        if (homeOffset == null || position in 1 until title.durationMs) position else 0L
+                    }
                 val original = remember(row) { Original.Download(ready.file.toFile(), row.trackRoles()) }
                 var nextId by remember(row) { mutableStateOf<Int?>(null) }
                 PlayerRoute(
@@ -207,7 +236,7 @@ private data class Source(
 /** Without an explicit [start], resolve the current bookmark and version together from Plex. */
 @Composable
 fun OpenPlayer(
-    server: PlexServer,
+    server: PlexServer?,
     titleId: String,
     start: PlayerStart?,
     downloads: Downloads,
@@ -228,9 +257,18 @@ fun OpenPlayer(
      * the selected part, so a changed version is read again.
      */
     resolved: TitleDetails? = null,
-    resumeGuid: String? = null,
-    resumeOffset: Long = 0,
+    home: HomeResume? = null,
+    onNextDownload: ((Int) -> Unit)? = null,
 ) {
+    var offline by remember(server, home) { mutableStateOf(false) }
+    if (server == null || offline) {
+        key(downloads, home) {
+            OpenSaved(downloads, null, onExit, output, pip, remote, cues, onNextDownload, home?.offsetMs, modifier) {
+                home?.takeIf { it.titleId == titleId && start == null }?.local(downloads, quality)
+            }
+        }
+        return
+    }
     val partId = start?.partId
     var source by remember(server, titleId, start) { mutableStateOf<Source?>(null) }
     var chapters by remember(server, titleId, partId) { mutableStateOf(emptyList<Chapter>()) }
@@ -242,24 +280,40 @@ fun OpenPlayer(
     var failed by remember(server, titleId, partId) { mutableStateOf(false) }
     val chooseVersion by rememberUpdatedState(onOtherVersion)
     var nextDetails by remember(server, titleId, start) { mutableStateOf<TitleDetails?>(null) }
+    val context = LocalContext.current.applicationContext
     LaunchedEffect(server, titleId, start) {
         try {
             val resume: TitleDetails?
             val owner: String
             val selection: PlayerStart
             if (start == null) {
-                resume = withContext(Dispatchers.IO) { server.resolveTitle(titleId, resumeGuid) }
+                resume =
+                    try {
+                        withContext(Dispatchers.IO) { server.resolveTitle(titleId, home?.guid) }
+                    } catch (error: IOException) {
+                        if (home?.storageId != server.storageId || !error.allowsOfflineResume()) throw error
+                        offline = true
+                        return@LaunchedEffect
+                    }
                 val part = quality.preferred(resume.versions) ?: return@LaunchedEffect chooseVersion()
                 owner = part.titleId ?: titleId
                 val title = resume.title
-                val offset =
-                    if (title.id != titleId && title.lastViewedAtMs == null && title.offsetMs == 0L &&
-                        !title.watched
-                    ) {
-                        resumeOffset
-                    } else {
-                        title.offsetMs
+                val pending =
+                    withContext(Dispatchers.IO) {
+                        PlaybackProgress(context, server.storageId).pendingPosition(
+                            owner,
+                            RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid),
+                        )
                     }
+                val offset =
+                    pending
+                        ?: if (title.id != titleId && title.lastViewedAtMs == null && title.offsetMs == 0L &&
+                            !title.watched
+                        ) {
+                            home?.offsetMs ?: 0L
+                        } else {
+                            title.offsetMs
+                        }
                 selection = PlayerStart(part.id, offset.takeIf { it in 1 until title.durationMs } ?: 0L)
             } else {
                 resume = null
@@ -278,7 +332,8 @@ fun OpenPlayer(
                             it.part.serverId == server.storageId &&
                                 it.part.quality == DownloadQuality.Original &&
                                 it.part.titleAndPart == (owner to selectedId) &&
-                                it.state is DownloadState.Ready && (known == null || it.matchesSource(known))
+                                it.state is DownloadState.Ready && known != null && it.matchesSource(known) &&
+                                it.offlineTitle().guid == (resume ?: resolved)?.title?.guid
                         }
                     val tag = "PlayerFocus"
                     if (Log.isLoggable(tag, Log.DEBUG)) {

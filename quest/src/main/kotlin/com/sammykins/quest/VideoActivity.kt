@@ -63,19 +63,20 @@ class VideoActivity : ComponentActivity() {
     ) {
         when (video) {
             is Video.Stream -> {
+                val storageId = video.server?.storageId ?: requireNotNull(video.home).storageId
                 OpenPlayer(
                     video.server,
                     video.id,
                     video.start,
-                    app.downloads(video.server.storageId),
+                    app.downloads(storageId),
                     close,
                     quality = settings.quality,
                     output = settings.playback,
                     cues = settings.cues,
                     remote = video.remote,
                     resolved = video.details,
-                    resumeGuid = video.resumeGuid,
-                    resumeOffset = video.resumeOffset,
+                    home = video.home,
+                    onNextDownload = { id -> app.video = Video.Download(storageId, id, null) },
                     onOtherVersion = {
                         app.chooseVersion = video.id
                         close()

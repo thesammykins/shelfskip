@@ -1,6 +1,8 @@
 package com.sammykins.player.playback
 
 import android.content.Context
+import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /** Progress this box holds that Plex hasn't received, recorded at [atMs] on the box's clock. */
@@ -22,6 +24,7 @@ sealed interface Unsent {
 data class RemoteProgress(
     val offsetMs: Long,
     val lastViewedAtMs: Long?,
+    val guid: String? = null,
 )
 
 /**
@@ -34,6 +37,7 @@ class PlaybackProgress(
 ) {
     private val store = context.getSharedPreferences("playback-progress", Context.MODE_PRIVATE)
     private val prefix = "${serverId.length}:$serverId"
+    private val syncLock = syncLocks.computeIfAbsent(prefix) { Any() }
 
     init {
         // The first journal kept ":pending" and ":known" offsets without a time, so any viewing on Plex wins.
@@ -54,7 +58,7 @@ class PlaybackProgress(
                     }
                     edit.remove(key)
                 }
-                check(edit.commit())
+                if (!edit.commit()) Log.w("Bookmarks", "Could not persist migrated progress")
             }
         }
     }
@@ -63,20 +67,58 @@ class PlaybackProgress(
     fun resumePosition(
         titleId: String,
         fallback: Long,
+        guid: String? = null,
     ): Long =
-        when (val position = store.getLong("$prefix$titleId$POSITION", -2)) {
+        when (val position = localPosition(titleId, guid)) {
             -2L -> fallback
             WATCHED -> 0
             else -> position
         }
 
     /** Whether this box last left [titleId] finished, or null when it never played it. */
-    fun finished(titleId: String): Boolean? =
-        when (store.getLong("$prefix$titleId$POSITION", -2)) {
+    fun finished(
+        titleId: String,
+        guid: String? = null,
+    ): Boolean? =
+        when (localPosition(titleId, guid)) {
             -2L -> null
             WATCHED -> true
             else -> false
         }
+
+    private fun localPosition(
+        titleId: String,
+        guid: String?,
+    ): Long =
+        synchronized(LOCK) {
+            val key = "$prefix$titleId"
+            val saved = store.getString("$key$GUID", null)
+            if (saved != guid && !store.contains("$key$MANUAL")) -2L else store.getLong("$key$POSITION", -2)
+        }
+
+    /** A fresh online read must not rewind an offline pause that is still being sent. */
+    fun pendingPosition(
+        titleId: String,
+        remote: RemoteProgress,
+    ): Long? =
+        synchronized(LOCK) {
+            val key = "$prefix$titleId"
+            val at = store.getLong("$key$AT", -1)
+            if (at < 0 || store.getString("$key$GUID", null) != remote.guid || newer(key, remote, at)) return null
+            store.getLong("$key$POSITION", 0).coerceAtLeast(0)
+        }
+
+    private fun newer(
+        key: String,
+        remote: RemoteProgress,
+        at: Long,
+    ): Boolean {
+        val stamp = remote.lastViewedAtMs ?: return false
+        if (stamp <= at) return false
+        if (stamp != store.getLong("$key$SEEN", -1)) return true
+        val echoes = store.getStringSet("$key$ECHO", null) ?: return false
+        return remote.offsetMs.toString() !in echoes
+    }
 
     /** Records where [titleId] stands now, for the next [sync] to send. */
     fun checkpoint(
@@ -84,6 +126,7 @@ class PlaybackProgress(
         positionMs: Long,
         durationMs: Long,
         recordedAt: Long = System.currentTimeMillis(),
+        guid: String? = null,
     ) {
         require(positionMs in 0..durationMs)
         val position = if (positionMs >= durationMs - durationMs / 10) WATCHED else positionMs
@@ -92,36 +135,45 @@ class PlaybackProgress(
             // finish, so a place within a second of what Plex already has isn't sent again.
             val key = "$prefix$titleId"
             if (recordedAt <= store.getLong("$key$MANUAL", -1)) return
+            if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
             val known = store.getLong("$key$POSITION", -2)
             val same = known == position || (known >= 0 && position >= 0 && abs(known - position) < 1_000)
-            if (same && !store.contains("$key$AT")) return
-            check(
+            val changed = store.getString("$key$GUID", null) != guid
+            if (!changed && same && !store.contains("$key$AT")) return
+            val edit =
                 store
                     .edit()
+                    .putString("$key$GUID", guid)
                     .putLong("$key$POSITION", position)
                     .putLong("$key$AT", recordedAt)
+                    .putLong("$key$LATEST", recordedAt)
                     .remove("$key$MANUAL")
-                    .commit(),
-            )
+            if (changed) edit.remove("$key$SEEN").remove("$key$ECHO")
+            if (!edit.commit()) Log.w("Bookmarks", "Could not persist playback position")
         }
     }
 
     /** Serialize the Plex write with sync. A refusal leaves the bookmark intact. The player's
      * channel may still hold an older pause, even after the player has closed. */
     fun changeWatched(write: () -> List<String>) {
-        synchronized(LOCK) {
+        synchronized(syncLock) {
             val ids = write()
-            val now = System.currentTimeMillis()
-            val edit = store.edit()
-            for (id in ids) {
-                val key = "$prefix$id"
-                edit
-                    .putLong("$key$POSITION", 0)
-                    .putLong("$key$MANUAL", now)
-                    .remove("$key$AT")
-                    .remove("$key$SEEN")
+            synchronized(LOCK) {
+                val now = System.currentTimeMillis()
+                val edit = store.edit()
+                for (id in ids) {
+                    val key = "$prefix$id"
+                    edit
+                        .putLong("$key$POSITION", 0)
+                        .putLong("$key$MANUAL", now)
+                        .remove("$key$AT")
+                        .remove("$key$LATEST")
+                        .remove("$key$SEEN")
+                        .remove("$key$GUID")
+                        .remove("$key$ECHO")
+                }
+                if (!edit.commit()) Log.w("Bookmarks", "Could not persist watched change")
             }
-            check(edit.commit())
         }
     }
 
@@ -135,22 +187,28 @@ class PlaybackProgress(
      * Sends [titleId]'s unsent progress unless someone else reported viewing it later. Plex stamps each report,
      * so a stamp other than the one after this box's last send, and later than this box's progress, wins.
      * [read] and [send] may throw; then the progress stays for the next sync. Returns whether it sent, or
-     * null when Plex already has everything.
+     * null when there is no pending change or a write is still awaiting confirmation.
      */
     fun sync(
         titleId: String,
         read: () -> RemoteProgress,
         send: (Unsent) -> Unit,
     ): Boolean? =
-        synchronized(LOCK) {
+        synchronized(syncLock) {
             val key = "$prefix$titleId"
-            if (!store.contains("$key$AT")) return null
-            val at = store.getLong("$key$AT", 0)
-            val position = store.getLong("$key$POSITION", 0)
+            val (at, position, guid) =
+                synchronized(LOCK) {
+                    if (!store.contains("$key$AT")) return null
+                    Triple(
+                        store.getLong("$key$AT", 0),
+                        store.getLong("$key$POSITION", 0),
+                        store.getString("$key$GUID", null),
+                    )
+                }
             val remote = read()
-            val seen = if (store.contains("$key$SEEN")) store.getLong("$key$SEEN", 0) else null
-            val stamp = remote.lastViewedAtMs
-            val newer = stamp != null && stamp != seen && stamp > at
+            // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
+            if (guid != remote.guid) return null
+            val newer = newer(key, remote, at)
             val after =
                 if (newer) {
                     remote
@@ -158,24 +216,46 @@ class PlaybackProgress(
                     send(if (position == WATCHED) Unsent.Watched(at) else Unsent.Position(position, at))
                     read()
                 }
-            check(
-                store
-                    .edit()
-                    .putLong("$key$POSITION", if (newer || position != WATCHED) after.offsetMs else WATCHED)
-                    .apply { after.lastViewedAtMs?.let { putLong("$key$SEEN", it) } ?: remove("$key$SEEN") }
-                    .remove("$key$AT")
-                    .commit(),
-            )
+            synchronized(LOCK) {
+                if (store.getString("$key$GUID", null) != guid || after.guid != guid) return null
+                // Plex can publish a timestamp before its offsets. Retain every delayed echo
+                // for that stamp, even across retries and a process restart.
+                val edit = store.edit()
+                val stamp = after.lastViewedAtMs
+                if (!newer && stamp != null) {
+                    val previous =
+                        if (stamp ==
+                            store.getLong("$key$SEEN", -1)
+                        ) {
+                            store.getStringSet("$key$ECHO", null).orEmpty()
+                        } else {
+                            emptySet()
+                        }
+                    val echoes = previous + position.coerceAtLeast(0).toString() + after.offsetMs.toString()
+                    edit.putLong("$key$SEEN", stamp).putStringSet("$key$ECHO", echoes)
+                }
+                val current = store.getLong("$key$AT", -1) == at && store.getLong("$key$POSITION", -2) == position
+                val confirmed = newer || position == WATCHED || after.offsetMs == position
+                if (current && confirmed) {
+                    edit.putLong("$key$POSITION", if (newer) after.offsetMs else position).remove("$key$AT")
+                }
+                if (!edit.commit()) Log.w("Bookmarks", "Could not persist progress acknowledgement")
+                if (!confirmed) return null
+            }
             !newer
         }
 
     private companion object {
         /** One journal file, written by the player and by whoever drains it on connect. */
         val LOCK = Any()
+        val syncLocks = ConcurrentHashMap<String, Any>()
+        const val LATEST = ":latest"
         const val POSITION = ":position"
         const val AT = ":at"
         const val MANUAL = ":manual"
         const val SEEN = ":seen"
+        const val GUID = ":guid"
+        const val ECHO = ":echo"
         const val WATCHED = -1L
     }
 }

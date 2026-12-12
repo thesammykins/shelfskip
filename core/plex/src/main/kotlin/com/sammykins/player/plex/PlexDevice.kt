@@ -35,6 +35,7 @@ internal fun Request.Builder.deviceHeaders(id: String) =
 class PlexHttpException internal constructor(
     val status: Int,
     internal val plexCode: Int? = null,
+    val conflictingTitle: Boolean = false,
 ) : IOException("Plex returned HTTP $status")
 
 class PlexSignInRequired : IOException("Link this device to Plex again")
@@ -64,7 +65,11 @@ internal fun OkHttpClient.read(request: Request): JsonElement =
                 }
             throw PlexHttpException(it.code, plexCode)
         }
-        json.parseToJsonElement(it.body.string())
+        try {
+            json.parseToJsonElement(it.body.string())
+        } catch (_: kotlinx.serialization.SerializationException) {
+            throw IOException("Malformed Plex response")
+        }
     }
 
 private fun ByteArray.base64() = Base64.getUrlEncoder().withoutPadding().encodeToString(this)

@@ -10,6 +10,7 @@ import com.sammykins.player.plex.PlexHttpException
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.ServerChoice
+import com.sammykins.player.plex.ServerUnreachable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +45,13 @@ internal class OnboardingViewModel(
     val connected = connections.receiveAsFlow()
     private val offline = Channel<String>(Channel.CONFLATED)
     val downloads = offline.receiveAsFlow()
-    val cachedHome = MutableStateFlow<HomeSnapshot?>(null)
+
+    data class CachedHome(
+        val snapshot: HomeSnapshot? = null,
+        val offlineId: String? = null,
+    )
+
+    val cachedHome = MutableStateFlow(CachedHome())
 
     private var users = OnboardingState.Users(emptyList(), false)
     private var pin = ""
@@ -107,9 +114,14 @@ internal class OnboardingViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: PlexSignInRequired) {
+                    cachedHome.value = CachedHome()
                     mutableState.value = OnboardingState.SignInRequired(canOpenDownloads = offlineServerName() != null)
                 } catch (e: Exception) {
-                    cachedHome.value = null
+                    val offlineId =
+                        cachedHome.value.snapshot
+                            ?.storageId
+                            ?.takeIf { e is ServerUnreachable }
+                    cachedHome.value = CachedHome(offlineId = offlineId)
                     val reason = if (e is PlexHttpException) "HTTP ${e.status}" else e.javaClass.simpleName
                     Log.w(TAG, "Sign-in step failed: $reason")
                     mutableState.value = OnboardingState.Unreachable(offlineServerName())
@@ -249,7 +261,7 @@ internal class OnboardingViewModel(
     private suspend fun connect(choice: ServerChoice) {
         mutableState.value = OnboardingState.Connecting(choice.name)
         val storageId = session.home.storageId(choice.identifier, selected)
-        cachedHome.value = io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() }
+        cachedHome.value = CachedHome(io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() })
         val server =
             io {
                 monitor("plex-identity-start")

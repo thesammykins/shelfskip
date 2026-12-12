@@ -34,6 +34,7 @@ import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -101,13 +105,29 @@ internal fun TouchScreenShell(
         val frame = modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing)
         BoxWithConstraints(frame) {
             // A taskbar or Quest's Now Playing strip can leave less room than the window reports.
-            if (maxWidth < MEDIUM_WIDTH_DP.dp || maxHeight < maxOf(480.dp, RailItemSpace * destinations.size)) {
+            val compact = maxWidth < MEDIUM_WIDTH_DP.dp || maxHeight < maxOf(480.dp, RailItemSpace * destinations.size)
+            val requesters = remember(destinations.size) { List(destinations.size) { FocusRequester() } }
+            var focused by remember { mutableStateOf<Int?>(null) }
+            // Capture focus before the old bar or rail leaves composition. The page keeps its own focus.
+            val restore = remember(compact) { focused }
+            LaunchedEffect(compact) { restore?.let { requesters.getOrNull(it)?.requestFocus() } }
+
+            fun navigationFocus(index: Int) =
+                Modifier.focusRequester(requesters[index]).onFocusChanged {
+                    if (it.isFocused) {
+                        focused = index
+                    } else if (focused == index) {
+                        focused = null
+                    }
+                }
+            if (compact) {
                 val iconsOnly = destinations.size > 5 && maxWidth < MEDIUM_WIDTH_DP.dp
                 Column(Modifier.fillMaxSize()) {
                     page(Modifier.weight(1f).fillMaxWidth())
                     ShortNavigationBar {
                         destinations.forEachIndexed { index, destination ->
                             ShortNavigationBarItem(
+                                modifier = navigationFocus(index),
                                 selected = index == selected,
                                 onClick = { onSelect(index) },
                                 icon = {
@@ -126,6 +146,7 @@ internal fun TouchScreenShell(
                     WideNavigationRail {
                         destinations.forEachIndexed { index, destination ->
                             WideNavigationRailItem(
+                                modifier = navigationFocus(index),
                                 selected = index == selected,
                                 onClick = { onSelect(index) },
                                 icon = { Icon(destination.icon, contentDescription = null) },

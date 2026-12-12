@@ -440,7 +440,43 @@ fun PlayerRoute(
         remember(engine, pip) {
             { engine.Video(onFrame = pip?.let { it::updateFrame }, subtitleRight = subtitleRight) }
         }
-    Box(modifier) {
+    Box(
+        modifier.onPreviewKeyEvent { event ->
+            if (leaving || videoOnly ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                return@onPreviewKeyEvent false
+            }
+            val key = event.key
+            if (key != Key.MediaPause && key != Key.MediaPlay &&
+                key != Key.MediaPlayPause
+            ) {
+                return@onPreviewKeyEvent false
+            }
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                when (key) {
+                    Key.MediaPause -> {
+                        engine.pause()
+                    }
+
+                    Key.MediaPlay -> {
+                        if (engine.state.value == PlaybackState.Paused) engine.play()
+                    }
+
+                    Key.MediaPlayPause -> {
+                        if (engine.state.value ==
+                            PlaybackState.Paused
+                        ) {
+                            engine.play()
+                        } else {
+                            engine.pause()
+                        }
+                    }
+                }
+            }
+            true
+        },
+    ) {
         PlayerScreen(
             state = state,
             controls = controls,

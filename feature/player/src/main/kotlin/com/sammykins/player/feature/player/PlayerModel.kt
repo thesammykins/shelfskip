@@ -150,7 +150,7 @@ internal class PlayerModel(
         val session = UUID.randomUUID().toString()
         CoroutineScope(Dispatchers.IO).launch {
             for ((position, send, title, at) in bookmarks) {
-                journal.checkpoint(title.id, position, title.durationMs, at)
+                journal.checkpoint(title.id, position, title.durationMs, at, title.guid)
                 if (send) server?.sync(journal, title.id, session)
             }
         }

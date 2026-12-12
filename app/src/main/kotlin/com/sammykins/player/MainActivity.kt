@@ -53,6 +53,7 @@ import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.person.PersonRoute
+import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
@@ -69,6 +70,7 @@ import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.shared.HomeActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -127,8 +129,7 @@ private data class Player(
     val launcherVisit: Long? = null,
     /** Started from a collection or playlist, which plays the next title when this one ends. */
     val queued: Boolean = false,
-    val resumeGuid: String? = null,
-    val resumeOffset: Long = 0,
+    val home: HomeResume? = null,
 )
 
 private val allTabs =
@@ -245,10 +246,7 @@ class MainActivity : ComponentActivity() {
                 var viewerSession by remember { mutableIntStateOf(0) }
                 var switchServer by remember(viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
                 var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
-                var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
-                val whenConnected: (() -> Unit) -> Unit = { action ->
-                    if (connected != null) action() else pending = action
-                }
+                val actions = remember(viewerSession) { HomeActions() }
                 // A title whose Details opens on its version picker, after the player couldn't show one.
                 var pickVersion by remember { mutableStateOf<String?>(null) }
                 // A collection or playlist whose queued title just ended, so it plays the next one.
@@ -308,7 +306,7 @@ class MainActivity : ComponentActivity() {
                         if (back.last() == DownloadsPage) {
                             if (key != DownloadsPage) back.removeAt(back.lastIndex)
                         } else if (key != Home) {
-                            whenConnected { back.add(key) }
+                            actions.whenConnected(connected) { back.add(key) }
                         }
                     } else if (key != back.last()) {
                         if (back.size > 1) back.removeAt(back.lastIndex)
@@ -335,15 +333,14 @@ class MainActivity : ComponentActivity() {
                                         connected = active
                                         app.tvHome.connect(active)
                                         lifecycleScope.launch { syncBookmarks(applicationContext, active) }
-                                        pending?.invoke()
-                                        pending = null
+                                        actions.finish(active)
                                         cached = null
                                     }, onDownloads = {
                                         storageId = it
                                         back.add(DownloadsPage)
-                                    }, onCachedHome = {
-                                        cached = it
-                                        if (it == null) pending = null
+                                    }, onCachedHome = { snapshot, offlineId ->
+                                        cached = snapshot
+                                        if (snapshot == null) actions.finish(offlineId = offlineId)
                                     }, show = cached == null)
                                 }
                                 if (connected != null || cached != null) {
@@ -354,7 +351,7 @@ class MainActivity : ComponentActivity() {
                                         selectCatalogTab,
                                         preferences = homePreferences,
                                         onOpen = { destination ->
-                                            whenConnected {
+                                            actions.whenConnected(connected) {
                                                 if (destination is Destination.Details) {
                                                     Log.d(
                                                         "PlayerPerf",
@@ -365,15 +362,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         onResume = { title ->
-                                            whenConnected {
+                                            actions.resume(connected, cached, title) { _, request ->
                                                 Log.d("PlayerPerf", "resume-home")
-                                                back.add(
-                                                    Player(
-                                                        title.id,
-                                                        resumeGuid = title.guid,
-                                                        resumeOffset = title.offsetMs,
-                                                    ),
-                                                )
+                                                storageId = request.storageId
+                                                back.add(Player(request.titleId, home = request))
                                             }
                                         },
                                         cached = cached,
@@ -491,18 +483,18 @@ class MainActivity : ComponentActivity() {
                                 val resolved =
                                     remember(route) {
                                         handoff
-                                            ?.takeIf { (from, player) -> from === server && player == route }
+                                            ?.takeIf { (from, player) -> from === connected && player == route }
                                             ?.third
                                             .also { handoff = null }
                                     }
                                 OpenPlayer(
-                                    server,
+                                    connected,
                                     route.titleId,
                                     route.start,
                                     downloads,
                                     { back.removeAt(back.lastIndex) },
-                                    resumeGuid = route.resumeGuid,
-                                    resumeOffset = route.resumeOffset,
+                                    home = route.home,
+                                    onNextDownload = { id -> back[back.lastIndex] = LocalPlayer(id) },
                                     output = settings.playback,
                                     pip = pip,
                                     onOtherVersion = {
@@ -559,7 +551,7 @@ class MainActivity : ComponentActivity() {
                                         pickVersion = null
                                         advance = null
                                         cached = null
-                                        pending = null
+                                        actions.finish()
                                         viewerSession++
                                         back.clear()
                                         back.add(HomeSession(viewerSession))

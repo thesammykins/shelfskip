@@ -3,6 +3,7 @@ package com.sammykins.player.feature.home
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -110,8 +112,8 @@ fun HomeRoute(
     val load = { if (server != null) model.load(server, save) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, server, lifecycle) {
-        load()
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            load()
             while (true) {
                 delay(120_000)
                 load()
@@ -142,7 +144,6 @@ fun HomeRoute(
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         resumes++
-        load()
     }
     val onCardDraw =
         remember(resumes) {
@@ -342,9 +343,18 @@ private fun Rows(
     onOpenTitle: (Title) -> Unit,
     onResume: (Title) -> Unit,
 ) {
-    // Focus starts on the first card, or on the title Details was opened from.
+    var focused by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var rowsHaveFocus by remember { mutableStateOf(false) }
+    // A narrower viewport can dispose the focused card before it can request to be revealed.
+    val window = LocalWindowInfo.current.containerSize
+    val resizeTarget = remember(window) { focused.takeIf { rowsHaveFocus } }
     val (targetHub, target) =
-        remember(hubs, restore) {
+        remember(hubs, restore, resizeTarget) {
+            if (resizeTarget != null) {
+                val (row, id) = resizeTarget
+                val index = hubs.indexOfFirst { hub -> hub.id == row && hub.titles.any { it.id == id } }
+                if (index >= 0) return@remember index to id
+            }
             if (restore != null) {
                 val index = hubs.indexOfFirst { hub -> hub.titles.any { it.id == restore } }
                 if (index >= 0) return@remember index to restore
@@ -357,14 +367,13 @@ private fun Rows(
                     .id
         }
     val requester = remember { FocusRequester() }
-    var placed by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var placed by remember(window) { mutableStateOf(focused != null && resizeTarget == null) }
     // Scroll to restore focus on entry only. Stable keys preserve scroll and focus during refresh.
     val column = rememberLazyListState(initialFirstVisibleItemIndex = targetHub)
-    LaunchedEffect(targetHub) { if (!placed) column.scrollToItem(targetHub) }
+    LaunchedEffect(targetHub, window) { if (!placed) column.scrollToItem(targetHub) }
     LazyColumn(
         state = column,
-        modifier = Modifier.rowsHeight(RowsHeight),
+        modifier = Modifier.rowsHeight(RowsHeight).onFocusChanged { rowsHaveFocus = it.hasFocus }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         itemsIndexed(hubs, key = { _, hub -> hub.id }) { hubIndex, hub ->
@@ -391,7 +400,11 @@ private fun Rows(
                 )
                 val targetIndex = if (hubIndex == targetHub) hub.titles.indexOfFirst { it.id == target } else 0
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = targetIndex)
-                if (hubIndex == targetHub) LaunchedEffect(targetIndex) { if (!placed) row.scrollToItem(targetIndex) }
+                if (hubIndex ==
+                    targetHub
+                ) {
+                    LaunchedEffect(targetIndex, window) { if (!placed) row.scrollToItem(targetIndex) }
+                }
                 val bleed = rowBleed
                 // Leave room for the wide card's 10% focus lift and border at both ends.
                 val endPadding = if (wide && focusRoom > 0.dp) 15.dp else focusRoom
@@ -451,7 +464,7 @@ private fun Rows(
                             },
                             focusModifier = if (isTarget) Modifier.focusRequester(requester) else Modifier,
                         )
-                        if (isTarget) LaunchedEffect(Unit) { if (!placed) placed = requester.requestFocus() }
+                        if (isTarget) LaunchedEffect(window) { if (!placed) placed = requester.requestFocus() }
                     }
                 }
             }

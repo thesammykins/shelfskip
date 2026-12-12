@@ -55,6 +55,7 @@ private fun <T, K> List<T>.inDisplayedOrder(
 internal class HomeViewModel(
     cached: HomeSnapshot?,
 ) : ViewModel() {
+    private var previous = cached
     private var latest = cached?.hubs?.let(::playable)
     private val mutableState =
         MutableStateFlow<HomeState>(latest?.takeIf { it.isNotEmpty() }?.let { HomeState.Hubs(it) } ?: HomeState.Loading)
@@ -71,6 +72,7 @@ internal class HomeViewModel(
     /** The title Details was opened from, so focus returns to it. */
     var returnTo: String? = null
     private var job: Job? = null
+    private var pendingRefresh: (suspend () -> Unit)? = null
 
     /** A new visit can use the latest Plex order. Refreshes on the same visit keep the displayed order. */
     fun beginVisit() {
@@ -81,35 +83,49 @@ internal class HomeViewModel(
         server: PlexServer,
         save: (PlexServer, HomeSnapshot) -> Unit,
     ) {
+        pendingRefresh = { refresh(server, save) }
         if (job?.isActive == true) return
         if (mutableState.value !is HomeState.Hubs) mutableState.value = HomeState.Loading
         job =
             viewModelScope.launch {
-                val snapshot =
-                    try {
-                        server.homeSnapshot { continuing ->
-                            if (mutableState.value !is HomeState.Hubs) {
-                                playable(listOf(continuing)).takeIf { it.isNotEmpty() }?.let {
-                                    mutableState.value = HomeState.Hubs(it)
-                                }
-                            }
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        if (mutableState.value !is HomeState.Hubs) mutableState.value = HomeState.Error
-                        return@launch
-                    }
-                val fresh = playable(snapshot.hubs)
-                latest = fresh
-                val shown = (mutableState.value as? HomeState.Hubs)?.hubs.orEmpty()
-                val old = shown.associateBy { it.id }
-                val rows =
-                    fresh.inDisplayedOrder(shown, Hub::id).map { hub ->
-                        hub.copy(titles = hub.titles.inDisplayedOrder(old[hub.id]?.titles.orEmpty()) { it.id })
-                    }
-                mutableState.value = if (rows.isEmpty()) HomeState.Empty else HomeState.Hubs(rows)
-                withContext(Dispatchers.IO) { runCatching { save(server, snapshot) } }
+                while (true) {
+                    val next = pendingRefresh ?: break
+                    pendingRefresh = null
+                    next()
+                }
             }
+    }
+
+    private suspend fun refresh(
+        server: PlexServer,
+        save: (PlexServer, HomeSnapshot) -> Unit,
+    ) {
+        val snapshot =
+            try {
+                server.homeSnapshot(previous) { continuing ->
+                    val updated =
+                        playable(listOf(continuing)) + latest.orEmpty().filterNot { it.id == continuing.id }
+                    if (updated.isNotEmpty() || !latest.isNullOrEmpty()) display(updated)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (mutableState.value == HomeState.Loading) mutableState.value = HomeState.Error
+                return
+            }
+        previous = snapshot
+        display(playable(snapshot.hubs))
+        withContext(Dispatchers.IO) { runCatching { save(server, snapshot) } }
+    }
+
+    private fun display(fresh: List<Hub>) {
+        latest = fresh
+        val shown = (mutableState.value as? HomeState.Hubs)?.hubs.orEmpty()
+        val old = shown.associateBy { it.id }
+        val rows =
+            fresh.inDisplayedOrder(shown, Hub::id).map { hub ->
+                hub.copy(titles = hub.titles.inDisplayedOrder(old[hub.id]?.titles.orEmpty()) { it.id })
+            }
+        mutableState.value = if (rows.isEmpty()) HomeState.Empty else HomeState.Hubs(rows)
     }
 }

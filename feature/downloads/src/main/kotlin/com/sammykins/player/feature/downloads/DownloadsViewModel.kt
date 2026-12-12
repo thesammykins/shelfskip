@@ -136,8 +136,8 @@ class DownloadsViewModel(
     // title just played shows where it was left.
     private fun Download.viewing(saved: OfflineTitle): Viewing {
         val progress = progress.getOrPut(part.serverId) { openProgress(part.serverId) }
-        val finished = progress.finished(saved.titleId)
-        val offset = if (finished == null) saved.offsetMs else progress.resumePosition(saved.titleId, saved.offsetMs)
+        val finished = progress.finished(saved.titleId, saved.guid)
+        val offset = progress.resumePosition(saved.titleId, saved.offsetMs, saved.guid)
         val duration = saved.durationMs
         return when {
             finished ?: saved.watched -> {
