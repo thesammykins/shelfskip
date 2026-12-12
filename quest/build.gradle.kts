@@ -8,12 +8,15 @@ android {
     defaultConfig {
         applicationId = "com.sammykins.shelfskip.quest"
         minSdk = 34
-        providers.gradleProperty("mainBuild").orNull?.let { build ->
+        // Only the TV box needs the convention plugin's 32-bit decoders.
+        ndk.abiFilters.remove("armeabi-v7a")
+    }
+    providers.gradleProperty("mainBuild").orNull?.let { build ->
+        defaultConfig {
             versionCode = build.toInt()
             versionName = "0.1.$build"
         }
-        // Only the TV box needs the convention plugin's 32-bit decoders.
-        ndk.abiFilters.remove("armeabi-v7a")
+        buildTypes.getByName("release").signingConfig = null
     }
     sourceSets.getByName("main") {
         kotlin.directories += "spatial/src/main/kotlin"
