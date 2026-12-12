@@ -68,8 +68,9 @@ class PlaybackProgress(
         titleId: String,
         fallback: Long,
         guid: String? = null,
+        downloadedAtMs: Long = 0,
     ): Long =
-        when (val position = localPosition(titleId, guid)) {
+        when (val position = localPosition(titleId, guid, downloadedAtMs)) {
             -2L -> fallback
             WATCHED -> 0
             else -> position
@@ -79,8 +80,9 @@ class PlaybackProgress(
     fun finished(
         titleId: String,
         guid: String? = null,
+        downloadedAtMs: Long = 0,
     ): Boolean? =
-        when (localPosition(titleId, guid)) {
+        when (localPosition(titleId, guid, downloadedAtMs)) {
             -2L -> null
             WATCHED -> true
             else -> false
@@ -89,11 +91,16 @@ class PlaybackProgress(
     private fun localPosition(
         titleId: String,
         guid: String?,
+        downloadedAtMs: Long,
     ): Long =
         synchronized(LOCK) {
             val key = "$prefix$titleId"
             val saved = store.getString("$key$GUID", null)
-            if (saved != guid && !store.contains("$key$MANUAL")) -2L else store.getLong("$key$POSITION", -2)
+            // Before GUIDs, a pending offline pause can only belong to an existing file, never a
+            // later replacement. Use it locally without assigning it a GUID or sending it to Plex.
+            val legacy =
+                saved == null && !store.contains("$key$LATEST") && downloadedAtMs in 1..store.getLong("$key$AT", -1)
+            if (saved != guid && !legacy && !store.contains("$key$MANUAL")) -2L else store.getLong("$key$POSITION", -2)
         }
 
     /** A fresh online read must not rewind an offline pause that is still being sent. */

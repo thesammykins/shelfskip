@@ -51,7 +51,9 @@ data class Download(
     /** Waiting in, or being transferred by, the one job that saves a batch such as a season. */
     val batch: Boolean = false,
     val size: Long = part.size,
-)
+) {
+    val downloadedAtMs get() = (state as? DownloadState.Ready)?.lastModifiedMs ?: 0L
+}
 
 sealed interface DownloadState {
     data object Queued : DownloadState
@@ -68,6 +70,7 @@ sealed interface DownloadState {
 
     data class Ready(
         val file: Path,
+        val lastModifiedMs: Long = file.toFile().lastModified(),
     ) : DownloadState
 
     data class Failed(

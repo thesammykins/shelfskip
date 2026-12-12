@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -493,8 +495,21 @@ private fun TitleCard(
     // The focus target is just the image. Reveal its lift and both caption lines as one unit.
     val reveal = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
-    if (focused && !wide) LaunchedEffect(Unit) { reveal.bringIntoView() }
-    Column(Modifier.bringIntoViewRequester(reveal).then(modifier).width(width)) {
+    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    if (focused && !wide) {
+        // The focus scale and border draw outside the poster's measured width.
+        val room = with(LocalDensity.current) { focusRoom.toPx() }
+        LaunchedEffect(bounds, room) {
+            reveal.bringIntoView(Rect(-room, 0f, bounds.width + room, bounds.height.toFloat()))
+        }
+    }
+    Column(
+        Modifier
+            .bringIntoViewRequester(reveal)
+            .onSizeChanged { bounds = it }
+            .then(modifier)
+            .width(width),
+    ) {
         MediaCard(
             onClick = onResume ?: onOpen,
             onLongClick = if (onResume != null) onOpen else null,

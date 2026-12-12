@@ -63,7 +63,11 @@ private fun Download.localTitle(): Title {
 /** The next saved episode as the player offers it, starting where this box or Plex last left it. */
 private fun Download.asNext(context: Context): NextEpisode {
     val title = localTitle()
-    val start = PlaybackProgress(context, part.serverId).resumePosition(title.id, title.offsetMs, title.guid)
+    val start =
+        PlaybackProgress(
+            context,
+            part.serverId,
+        ).resumePosition(title.id, title.offsetMs, title.guid, downloadedAtMs)
     return NextEpisode(title, title.id, part.titleAndPart.second, start.coerceIn(0, title.durationMs.coerceAtLeast(0)))
 }
 
@@ -177,6 +181,7 @@ private fun OpenSaved(
                                 title.id,
                                 homeOffset ?: title.offsetMs,
                                 title.guid,
+                                row.downloadedAtMs,
                             )
                         if (homeOffset == null || position in 1 until title.durationMs) position else 0L
                     }
