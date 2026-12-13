@@ -8,40 +8,52 @@ Watch movies and TV shows from your Plex Media Server, save a season for a trip 
 
 The Android APK runs on ARM devices with Android 10 or later, including Android XR. **Offline downloads require Android 14 or later.**
 
-![Shelfskip on Google TV, with Low Tide selected in Continue Watching and 40 minutes 20 seconds left](docs/screenshots/tv.jpg)
+![Google TV with Inside Orion selected in Continue Watching and 31 minutes left](docs/screenshots/tv.webp)
+
+*All six screenshots show a [0.1.202](https://github.com/thesammykins/shelfskip/releases/tag/build-202) demo build running on Android emulators with a fictional library and NASA artwork.*
 
 ## Find something you can finish
 
-Choose **Any length** in Continue Watching to cycle through time limits for that row. If you have 40 minutes, *Northbound* fits with 38:50 left. *Low Tide* needs another 20 seconds, so it appears at 41 minutes. Long-press the limit to clear it.
+Choose **Any length** in Continue Watching to cycle through time limits for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Long-press the limit to clear it.
 
-On a phone, navigation moves to the bottom. Unfold the screen to see the other titles in progress beside the one you’ve selected.
+## Phones, foldables and tablets
+
+On a phone, swipe through Continue Watching above the bottom navigation bar. Unfold the screen to see the other titles in progress beside the one you’ve selected.
 
 <p>
-  <img src="docs/screenshots/phone.jpg" width="31%" alt="Phone layout with bottom navigation and a horizontal Continue Watching row">
-  <img src="docs/screenshots/fold.jpg" width="66%" alt="Unfolded layout with four titles in progress beside the selected film">
+  <img src="docs/screenshots/phone.webp" width="30%" alt="Pixel 9 with navigation along the bottom">
+  <img src="docs/screenshots/fold.webp" width="65%" alt="Unfolded Pixel 9 Pro Fold with a list of unfinished films beside Inside Orion">
 </p>
 
-*These native Compose previews use fictional titles and original AI-generated artwork. Progress bars and shelf edges differ slightly in the release.*
+In landscape on a tablet, the shelves stretch across the screen and navigation stays on the left.
+
+![Pixel Tablet in landscape showing Continue Watching and Recently Added Movies](docs/screenshots/tablet.webp)
 
 ## Getting started
 
-Install the APK for your device. If Android reports a signature conflict with a test build, stop. **Uninstalling removes your downloads.**
+Install the APK for your device. For updates, download the same APK from [GitHub Releases](https://github.com/thesammykins/shelfskip/releases/latest) and install it over the previous version. The in-app update check uses a separate testing channel. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
 3. Open a movie or episode and press **Play**. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
 
+In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
+
 ## Playback and downloads
 
-When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Different editions keep separate bookmarks.
+When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
 
-Save a movie, an episode, a season or a whole show. Shelfskip can also save external SRT and WebVTT subtitles for the selected file. If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
+Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
+
+If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
 
 ## Watch together
 
 Turn on **Settings → Account → Watch parties (experimental)** on each device, then open **Party**. Each viewer plays a compatible copy from their own Plex library and chooses their own audio and subtitles. Guests can request a pause. The host decides whether to pause for everyone.
 
-Two people can connect directly over a local network or private VPN. For a group, [host a relay with Docker Compose](party-server/HOSTING.md). Hosted parties use end-to-end encrypted playback messages and 24-character invites. **Update the relay and all clients together.** Older 12-character invites won’t work. Finish active parties before restarting the relay.
+Two people can connect directly over a local network or private VPN. For a group, [host a relay with Docker Compose](party-server/HOSTING.md). The guide includes a [two-client check](party-server/HOSTING.md#check-two-clients) and examples for [Nginx](party-server/HOSTING.md#nginx), [Caddy](party-server/HOSTING.md#caddy) and [Pangolin](party-server/HOSTING.md#pangolin).
+
+Hosted parties use end-to-end encrypted playback messages and 24-character invites. **Update the relay and all clients together.** Older 12-character invites won’t work. Finish active parties before restarting the relay.
 
 On TV, the remote may skip the invite field or jump from the timeline to **End party**. Avoid **Next** on the last episode, as guests can get stuck waiting. See [how to join and what you share](party-server/README.md).
 
@@ -49,18 +61,13 @@ On TV, the remote may skip the invite field or jump from the timeline to **End p
 
 Use the standard Android APK in Android XR Home Space.
 
+![Shelfskip in a floating window in the Android XR emulator](docs/screenshots/android-xr.webp)
+
 With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the TV box. The glasses act as an external display. The **Glasses** profile brings the shelves and controls closer to the centre of your view.
-
-The experimental **Meta Quest 3** app runs on the headset itself. It opens video in a separate 2D window so you can keep the library open beside it. Horizon OS manages the windows.
-
-<details>
-<summary>Android XR and Glasses emulator screenshots from the earlier design</summary>
-
-![Android XR Home Space on the Android XR emulator](docs/screenshots/android-xr.webp)
 
 ![Glasses profile on the Google TV emulator with an inset shelf and a navigation rail](docs/screenshots/glasses.webp)
 
-</details>
+The experimental **Meta Quest 3** app runs on the headset itself. It opens video in a separate 2D window so you can keep the library open beside it. Horizon OS manages the windows.
 
 ## Build from source
 
@@ -85,9 +92,11 @@ Use debug builds for development only. Run `./gradlew verify` to check compilati
 The app is licensed under [GPL-3.0-or-later](LICENSE). It’s an independent client and isn’t affiliated with Plex.
 
 <details>
-<summary>Android XR and Glasses screenshot credits</summary>
+<summary>Screenshot credits and devices</summary>
 
-The screenshots show the running app with a fictional library and simulated watch progress. Library artwork comes from the [NASA Image and Video Library](https://images.nasa.gov/). The landscape and window controls in the Android XR screenshot are part of Google’s Android XR emulator.
+The demo uses the [build-202](https://github.com/thesammykins/shelfskip/tree/build-202) Home screen with sample data in place of Plex. Google TV, the Glasses profile, Pixel 9, Pixel 9 Pro Fold and Pixel Tablet ran on Android 16 emulators. The landscape and window controls in the Android XR screenshot are part of Google’s Android 14 XR emulator. The images don’t show a physical headset or a view through the lenses.
+
+Library artwork comes from the [NASA Image and Video Library](https://images.nasa.gov/).
 
 | Image | Credit |
 | --- | --- |
