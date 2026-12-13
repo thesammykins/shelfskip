@@ -1,0 +1,87 @@
+name: Sign Android release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Android version code
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'thesammykins/shelfskip' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check version code
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          [[ $BUILD =~ ^[1-9][0-9]{0,9}$ ]] && (( BUILD <= 2100000000 )) || exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build unsigned Android APK
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;36.0.0'
+          ./gradlew :app:assembleRelease -PmainBuild="$BUILD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-android
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    environment: android-release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-android
+      - name: Check package, version and alignment
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x $tools/apksigner ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          apk=app-release-unsigned.apk
+          package=$("$tools/aapt2" dump badging "$apk")
+          [[ $package == "package: name='com.sammykins.player' versionCode='$BUILD' "* ]]
+          "$tools/zipalign" -c 4 "$apk"
+      - name: Sign and verify the public Android identity
+        env:
+          P12: ${{ secrets.SHELFSKIP_ANDROID_P12_BASE64 }}
+          PASSWORD: ${{ secrets.SHELFSKIP_ANDROID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n $P12 && -n $PASSWORD ]]
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/android.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$P12" | base64 --decode > "$key"
+          unset P12
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias shelfskip-android \
+            --ks-pass env:PASSWORD --key-pass env:PASSWORD --v4-signing-enabled false \
+            --out shelfskip.apk app-release-unsigned.apk
+          unset PASSWORD
+          certs=$("$signer" verify --verbose --print-certs shelfskip.apk)
+          grep -Fxq 'Number of signers: 1' <<< "$certs"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 96196824701ada544b826d042ceade6b40cf2c746bf1d287f3a370714816a541' <<< "$certs"
+          sha256sum shelfskip.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-android-${{ inputs.build }}
+          path: shelfskip.apk
+          if-no-files-found: error
+          retention-days: 1
