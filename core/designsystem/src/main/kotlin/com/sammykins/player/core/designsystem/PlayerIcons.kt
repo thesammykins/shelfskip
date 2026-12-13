@@ -8,6 +8,43 @@ import androidx.compose.ui.unit.dp
 
 /** Glyphs the design system draws itself. Paths are Material Symbols (Apache 2.0). */
 object PlayerIcons {
+    internal val Shelfskip =
+        ImageVector
+            .Builder("Shelfskip", 36.dp, 32.dp, 36f, 32f)
+            .apply {
+                listOf(
+                    "M4 6.5a2.5 2.5 0 0 1 2.5 2.5v14a2.5 2.5 0 1 1 -5 0V9A2.5 2.5 0 0 1 4 6.5Z" to 0.4f,
+                    "M11 3.5a2.5 2.5 0 0 1 2.5 2.5v20a2.5 2.5 0 1 1 -5 0V6A2.5 2.5 0 0 1 11 3.5Z" to 0.7f,
+                    "M18 4Q18 1 21 3L34 13Q37 16 34 19L21 29Q18 31 18 28Z" to 1f,
+                ).forEach { (path, opacity) ->
+                    addPath(
+                        PathParser().parsePathString(path).toNodes(),
+                        fill = SolidColor(Color.Black),
+                        fillAlpha = opacity,
+                    )
+                }
+            }.build()
+    val Clock =
+        icon(
+            "Time available",
+            "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16M11 6v7l5 3 1-1.7-4-2.4V6z",
+        )
+    val More =
+        icon(
+            "More",
+            "M4 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M20 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4",
+        )
+    val Back = icon("Back", "M20,12v-1H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20z")
+    val Backspace =
+        icon(
+            "Delete digit",
+            "M22 3H7.5c-.69 0-1.23.35-1.59.88L0 12l5.91 8.12c.36.53.9.88 1.59.88H22c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" +
+                "M19 15.59 17.59 17 14 13.41 10.41 17 9 15.59 12.59 12 9 8.41 10.41 7 14 10.59 17.59 7 19 8.41 15.41 12z",
+        )
+    val Chevron = icon("Open", "M10 6l6 6-6 6-1.4-1.4 4.6-4.6-4.6-4.6z")
+    val Down = icon("Jump down", "M11 4h2v12.2l5.6-5.6L20 12l-8 8-8-8 1.4-1.4 5.6 5.6z")
+    val Account = icon("Account", "M12,12a4,4 0 1,0 0,-8 4,4 0 1,0 0,8zM4,20v-2c0,-2.67 5.33,-4 8,-4s8,1.33 8,4v2z")
+    val Appearance = icon("Appearance", "M12,2a10,10 0 1,0 0,20 10,10 0 1,0 0,-20zM12,4a8,8 0 0,1 0,16z")
     val Refresh = icon("Refresh", "M17.65,6.35A8,8 0 1,0 20,13h-2.02a6,6 0 1,1 -1.75,-5.23L13,11h7V4z")
     val Refreshing = icon("Refreshing", "M6,2v6l4,4 -4,4v6h12v-6l-4,-4 4,-4V2zM8,4h8v3l-4,4 -4,-4zM8,17l4,-4 4,4v3H8z")
     val Play = icon("Play", "M8,5v14l11,-7z")
@@ -55,6 +92,12 @@ object PlayerIcons {
             "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z",
         )
     val Home = icon("Home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
+    val Party =
+        icon(
+            "Watch party",
+            "M9 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8M18 6a3 3 0 1 0 0 6a3 3 0 1 0 0 -6" +
+                "M1 20v-2c0-6 16-6 16 0v2zM19 20v-2q0-3-3-4q7 0 7 4v2z",
+        )
     val Library =
         icon(
             "Library",

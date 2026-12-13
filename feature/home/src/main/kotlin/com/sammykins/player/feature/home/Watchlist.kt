@@ -62,6 +62,7 @@ fun WatchlistRoute(
             }
         },
         onResume = {},
+        watchlist = true,
         emptyMessage = "No Watchlist titles available on this server.",
     )
 }

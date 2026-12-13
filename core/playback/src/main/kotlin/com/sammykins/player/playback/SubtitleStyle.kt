@@ -1,11 +1,26 @@
 package com.sammykins.player.playback
 
 import android.graphics.Color
+import android.util.TypedValue
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import com.sammykins.player.core.playback.R
 
 data class SubtitleStyle(
     val size: Size = Size.Original,
@@ -27,6 +42,37 @@ data class SubtitleStyle(
     enum class Background { Original, None, Translucent, Black }
 
     enum class Position { Original, Raised, Top }
+}
+
+/** Render a text cue through the same view and placement rules as playback, at a readable sample size. */
+@OptIn(UnstableApi::class)
+@Composable
+fun SubtitleSample(
+    style: SubtitleStyle,
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
+) {
+    val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    Box(modifier.fillMaxWidth().height(108.dp * scale).clip(RoundedCornerShape(16.dp))) {
+        Image(
+            painterResource(R.drawable.subtitle_scene),
+            null,
+            Modifier.matchParentSize(),
+            contentScale = ContentScale.Crop,
+        )
+        if (visible) {
+            AndroidView(
+                factory = { SubtitleView(it) },
+                modifier = Modifier.matchParentSize(),
+                update = { view ->
+                    val cue = Cue.Builder().setText("There’s the last of the light.").build()
+                    view.applyStyle(style)
+                    view.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 17f * style.size.scale)
+                    view.setCues(style.place(listOf(cue)))
+                },
+            )
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)

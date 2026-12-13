@@ -1,5 +1,16 @@
 # Shelfskip changes
 
+## 0.1.202
+
+- Shelfskip has a new sign-in screen, library and player, with sounds at launch and as you move around the app. Supported devices also give tactile feedback.
+- When Plex has several copies of a title, Shelfskip weighs the display, hardware decoder and measured streaming speed. Different editions keep separate bookmarks.
+- You can play and download external SRT and WebVTT subtitles for the selected Plex file.
+- [Experimental watch parties](party-server/README.md) let everyone play their own copy in sync. Browsing stays private. Guests can request a pause and the host decides whether to pause for everyone.
+
+Update every participant and the [relay](party-server/HOSTING.md) together. Hosted parties now use encrypted messages and 24-character invites. Finish active parties before restarting the relay. Direct parties only need both devices updated.
+
+On TV, the remote may skip the invite field or move from the timeline to **End party** when you press Down. Avoid **Next** on the last episode: guests can get stuck waiting.
+
 ## 0.1.197
 
 - Continue Watching can resume a matching download when the server goes offline. Other Home shelves stay visible if only their refresh fails.

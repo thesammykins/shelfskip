@@ -38,9 +38,24 @@ data class LibraryQuery(
     }
 }
 
+/** Retain the title and matching keys across pages, not every Plex response tree. */
+internal class LibraryRecord(
+    row: JsonObject,
+) {
+    val type = requireNotNull(row.text("type"))
+    val title = row.title()
+    val identities = row.identities()
+}
+
+internal fun List<LibraryRecord>.mergedTitles(index: Map<String, List<String>>): List<Title> =
+    copyGroups({ it.title.id }, LibraryRecord::identities, index).map { it.mergedTitle(LibraryRecord::title) }
+
 class LibraryPage internal constructor(
     val titles: List<Title>,
     val nextOffset: Int?,
-    internal val records: List<JsonObject> = emptyList(),
+    /** How far to refresh, including hidden rows and copies merged into one title. */
+    val loadedCount: Int = titles.size,
+    internal val records: List<LibraryRecord> = emptyList(),
     internal val matchingShows: String? = null,
+    internal val copyIndex: Map<String, List<String>> = emptyMap(),
 )

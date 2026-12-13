@@ -6,9 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
-import android.os.Build
-import android.view.View
-import android.view.Window
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,7 +25,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -48,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -64,7 +61,6 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-import android.view.WindowInsets as PlatformInsets
 
 /*
  * The player on a touch screen: edge to edge with the system bars hidden, landscape on a phone,
@@ -130,18 +126,9 @@ private fun Context.activity(): Activity? =
 /** Below this smallest width the window is a phone's, which plays films in landscape. */
 private const val PHONE_SMALLEST_WIDTH_DP = 600
 
-/**
- * Hides the status bar but leaves Android navigation available, turns a phone to landscape unless
- * it is propped flat as a tabletop, and keeps the screen on while the player shows.
- */
 @Composable
-internal fun ImmersivePlayback(landscape: Boolean) {
+private fun TouchPlayback(landscape: Boolean) {
     val view = LocalView.current
-    DisposableEffect(view) {
-        val window = view.context.activity()?.window ?: return@DisposableEffect onDispose {}
-        window.statusBar(shown = false)
-        onDispose { window.statusBar(shown = true) }
-    }
     DisposableEffect(view, landscape) {
         val activity = view.context.activity() ?: return@DisposableEffect onDispose {}
         val before = activity.requestedOrientation
@@ -153,25 +140,6 @@ internal fun ImmersivePlayback(landscape: Boolean) {
     DisposableEffect(view) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
-    }
-}
-
-private fun Window.statusBar(shown: Boolean) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val controller = insetsController ?: return
-        if (shown) {
-            controller.show(PlatformInsets.Type.statusBars())
-        } else {
-            controller.hide(PlatformInsets.Type.statusBars())
-        }
-    } else {
-        @Suppress("DEPRECATION")
-        decorView.systemUiVisibility =
-            if (shown) {
-                decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN.inv()
-            } else {
-                decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_FULLSCREEN
-            }
     }
 }
 
@@ -233,30 +201,25 @@ internal fun GestureLayer(
             exit = fadeOut(PlayerTheme.effects()),
         ) {
             val last = shown ?: return@AnimatedVisibility
-            val round = RoundedCornerShape(percent = 50)
+            val ink = MaterialTheme.colorScheme.onSurface
             Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
-                        .align(if (last.forward) Alignment.CenterEnd else Alignment.CenterStart)
+                        .align(if (last.forward) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
                         .fillMaxHeight()
                         .fillMaxWidth(0.4f)
                         .background(
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                            if (last.forward) {
-                                RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
-                            } else {
-                                RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50)
-                            },
+                            Brush.radialGradient(0f to ink.copy(alpha = 0.22f), 1f to ink.copy(alpha = 0f)),
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     val seconds = last.times * SKIP_MS / 1000
-                    Box(Modifier.background(Color.Black.copy(alpha = 0.6f), round)) {
+                    Box(Modifier.background(Color.Black.copy(alpha = 0.6f), Pill)) {
                         PlayerText(
                             if (last.forward) "+$seconds s" else "−$seconds s",
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = PlayerTheme.type.label,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = PlayerTheme.type.readout,
+                            color = ink,
                         )
                     }
                 }
@@ -292,7 +255,7 @@ internal fun TouchPlayerShell(
     var landscape by remember { mutableStateOf(compact && hinge == null) }
     // A tiny pinned window is not a phone layout. Re-read the real display when it expands.
     if (!videoOnly) landscape = compact && hinge == null
-    ImmersivePlayback(landscape)
+    TouchPlayback(landscape)
     // Movable, so the dock keeps its state as the device folds into tabletop or opens flat again.
     val currentDock by rememberUpdatedState(dock)
     val movableDock = remember { movableContentOf { currentDock() } }

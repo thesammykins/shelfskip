@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.compose.state.rememberCuesState
+import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
@@ -46,16 +47,19 @@ import java.io.File
 
 sealed interface Original {
     val roles: Map<TrackSignature, TrackRoles>
+    val subtitles: List<SubtitleSource>
 
     class Stream(
         val url: HttpUrl,
         val calls: Call.Factory,
         override val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
+        override val subtitles: List<SubtitleSource> = emptyList(),
     ) : Original
 
     class Download(
         val file: File,
         override val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
+        override val subtitles: List<SubtitleSource> = emptyList(),
     ) : Original
 }
 
@@ -101,8 +105,10 @@ class OriginalPlayback(
     private val output: PlaybackOutput = PlaybackOutput(),
     private val showTracks: ShowTrackPreferences? = null,
     languages: LanguageDefaults = LanguageDefaults(),
+    autoplay: Boolean = true,
     private var onMissing: (() -> Unit)? = null,
 ) : AutoCloseable {
+    private val appContext = context.applicationContext
     private var roles = original.roles
     private val preferences = showTracks?.applyTo(languages) ?: languages
     private val decoders = DecoderManager()
@@ -149,6 +155,7 @@ class OriginalPlayback(
         }
 
     val positionMs get() = player.currentPosition
+    val durationMs get() = player.duration.takeIf { it > 0 }
     val stats = player.playbackStats()
     val droppedFrames get() =
         player.videoDecoderCounters?.run {
@@ -175,7 +182,9 @@ class OriginalPlayback(
                     val text = group.type == C.TRACK_TYPE_TEXT
                     val channels = format.channelCount.takeIf { count -> !text && count > 0 }
                     val flags =
-                        if (roles.isEmpty() || (!text && channels == null)) {
+                        if (roles.isEmpty() || (!text && channels == null) ||
+                            format.id?.startsWith(SIDECAR_PREFIX) == true
+                        ) {
                             null
                         } else {
                             format.language?.let { language ->
@@ -335,7 +344,7 @@ class OriginalPlayback(
             },
         )
         prepare(original, startMs)
-        player.play()
+        if (autoplay) player.play()
     }
 
     fun reopen(
@@ -359,15 +368,30 @@ class OriginalPlayback(
         original: Original,
         startMs: Long,
     ) {
-        val (uri, sources) =
+        val (uri, video) =
             when (original) {
-                is Original.Stream -> Uri.parse(original.url.toString()) to OkHttpDataSource.Factory(original.calls)
-                is Original.Download -> Uri.fromFile(original.file) to FileDataSource.Factory()
+                is Original.Stream -> {
+                    Uri.parse(original.url.toString()) to
+                        OkHttpDataSource
+                            .Factory(original.calls)
+                            .setTransferListener(StreamThroughput(appContext, original))
+                }
+
+                is Original.Download -> {
+                    Uri.fromFile(original.file) to FileDataSource.Factory()
+                }
             }
+        val sources = video.withSidecars(original.subtitles)
+        val item =
+            MediaItem
+                .Builder()
+                .setUri(uri)
+                .setSubtitleConfigurations(original.subtitles.map { it.track.configuration() })
+                .build()
         val source =
             DefaultMediaSourceFactory(sources, FfmpegSubtitleExtractorsFactory())
                 .withFfmpegSubtitles(sources)
-                .createMediaSource(MediaItem.fromUri(uri))
+                .createMediaSource(item)
         player.setMediaSource(source, startMs)
         player.prepare()
     }

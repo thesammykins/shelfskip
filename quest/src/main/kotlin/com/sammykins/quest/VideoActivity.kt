@@ -20,6 +20,7 @@ import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.settings.Settings
+import com.sammykins.player.shared.PlaybackSystemBars
 
 class VideoActivity : ComponentActivity() {
     private val app get() = application as QuestApplication
@@ -43,13 +44,16 @@ class VideoActivity : ComponentActivity() {
             BackHandler(onBack = close)
             val settings by app.settings.values.collectAsState(null)
             val current = settings ?: return@setContent
+            PlaybackSystemBars(window, immersive = false)
             // Reusing the task keeps its position. Replacing its request must still clear the old
             // PlayerModel (including its decoder and final bookmark), even for the same title.
             key(video) {
                 CompositionLocalProvider(
                     LocalViewModelStoreOwner provides rememberViewModelStoreOwner(),
                 ) {
-                    PlayerTheme(input = Input.Touch, panelTheme = current.theme) { Playback(video, current, close) }
+                    PlayerTheme(input = Input.Touch, panelTheme = current.theme, playbackActive = true) {
+                        Playback(video, current, close)
+                    }
                 }
             }
         }

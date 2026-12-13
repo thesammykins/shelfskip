@@ -2,14 +2,10 @@ package com.sammykins.player.feature.library
 
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,17 +20,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.CatalogMessage
+import com.sammykins.player.core.designsystem.ChoiceMenu
+import com.sammykins.player.core.designsystem.ChoiceRow
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.Loading
-import com.sammykins.player.core.designsystem.Panel
+import com.sammykins.player.core.designsystem.MenuPanel
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
-import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.WideRow
+import com.sammykins.player.core.designsystem.PreferenceRow
+import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.plex.LibraryChoice
 import com.sammykins.player.plex.LibraryFilter
 import com.sammykins.player.plex.LibraryQuery
@@ -97,7 +96,7 @@ internal fun LibraryControls(
     val order = if (query.descending) "↓" else "↑"
     val count = query.filterCount
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip("${query.sort.label} $order", false, { sorting = true }, horizontalPadding = 10.dp)
+        FilterChip("${query.sort.label} $order", false, { sorting = true }, horizontalPadding = 10.dp, cue = Cue.Open)
         FilterChip(
             if (count >
                 0
@@ -109,28 +108,16 @@ internal fun LibraryControls(
             count > 0,
             { filtering = true },
             horizontalPadding = 10.dp,
+            cue = Cue.Open,
         )
         if (sorting) {
-            Dialog({ sorting = false }) {
-                Panel(Modifier.widthIn(max = 360.dp)) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PlayerText("Sort by", style = PlayerTheme.type.title)
-                        val focus = remember { FocusRequester() }
-                        for (sort in LibrarySort.entries) {
-                            val current = sort == query.sort
-                            FilterChip(
-                                if (current) "${sort.label} $order" else sort.label,
-                                current,
-                                {
-                                    sorting = false
-                                    val descending = if (current) !query.descending else sort != LibrarySort.Title
-                                    onApply(query.copy(sort = sort, descending = descending))
-                                },
-                                if (current) Modifier.focusRequester(focus) else Modifier,
-                            )
-                        }
-                        LaunchedEffect(Unit) { focus.requestFocus() }
-                    }
+            PlayerDialog({ sorting = false }) {
+                ChoiceMenu("Sort by", LibrarySort.entries, query.sort, {
+                    if (it == query.sort) "${it.label} $order" else it.label
+                }) { sort ->
+                    sorting = false
+                    val descending = if (sort == query.sort) !query.descending else sort != LibrarySort.Title
+                    onApply(query.copy(sort = sort, descending = descending))
                 }
             }
         }
@@ -141,21 +128,19 @@ internal fun LibraryControls(
             fun back() {
                 if (picker == null) filtering = false else picker = null
             }
-            Dialog(::back) {
-                Panel(Modifier.widthIn(max = 380.dp)) {
-                    val filter = picker
-                    if (filter == null) {
-                        FilterOptions(draft, { draft = it }, { picker = it }) {
-                            filtering = false
-                            onApply(draft)
-                        }
-                    } else {
-                        FilterValues(filter, draft.filters[filter], choices, ::back) { choice ->
-                            val remaining = draft.filters - filter
-                            val filters = if (choice == null) remaining else remaining + (filter to choice)
-                            draft = draft.copy(filters = filters)
-                            picker = null
-                        }
+            PlayerDialog(::back) {
+                val filter = picker
+                if (filter == null) {
+                    FilterOptions(draft, { draft = it }, { picker = it }) {
+                        filtering = false
+                        onApply(draft)
+                    }
+                } else {
+                    FilterValues(filter, draft.filters[filter], choices, ::back) { choice ->
+                        val remaining = draft.filters - filter
+                        val filters = if (choice == null) remaining else remaining + (filter to choice)
+                        draft = draft.copy(filters = filters)
+                        picker = null
                     }
                 }
             }
@@ -171,11 +156,18 @@ internal fun FilterOptions(
     apply: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PlayerText("Filters", style = PlayerTheme.type.title)
-        LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    MenuPanel("Filters") {
+        val list = rememberLazyListState()
+        LazyColumn(
+            Modifier.weight(1f, fill = false).frostedEdges(list, vertical = true),
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FilterChip(
                         "Unwatched",
                         draft.unwatched,
@@ -186,16 +178,8 @@ internal fun FilterOptions(
                 }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
-            for (filter in LibraryFilter.entries) {
-                item {
-                    WideRow({ choose(filter) }, Modifier.fillMaxWidth()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            PlayerText(filter.name)
-                            PlayerText(draft.filters[filter]?.label ?: "Any", Modifier.weight(1f), maxLines = 1)
-                            PlayerText("›")
-                        }
-                    }
-                }
+            items(LibraryFilter.entries) { filter ->
+                PreferenceRow(filter.name, draft.filters[filter]?.label ?: "Any", { choose(filter) })
             }
         }
         ButtonGroup(
@@ -219,11 +203,10 @@ private fun FilterValues(
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
-    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PlayerText(filter.name, style = PlayerTheme.type.title)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    MenuPanel(filter.name) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip("Any", selected == null, { select(null) }, Modifier.focusRequester(focus))
-            FilterChip("Back", false, back)
+            FilterChip("Back", false, back, cue = Cue.Back)
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
         key(attempt) {
@@ -244,9 +227,10 @@ private fun FilterValues(
                 }
 
                 else -> {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val list = rememberLazyListState(values.indexOfFirst { it.key == selected?.key }.coerceAtLeast(0))
+                    LazyColumn(Modifier.frostedEdges(list, vertical = true), state = list) {
                         items(values) { value ->
-                            FilterChip(value.label, value.key == selected?.key, { select(value) })
+                            ChoiceRow(value.label, null, value.key == selected?.key, { select(value) })
                         }
                     }
                 }

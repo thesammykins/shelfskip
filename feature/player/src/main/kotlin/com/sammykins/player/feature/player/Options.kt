@@ -2,6 +2,7 @@ package com.sammykins.player.feature.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,14 +28,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ChoiceRow
 import com.sammykins.player.core.designsystem.FilterChip
-import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.ToolbarButton
+import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.PlaybackTrack
+import com.sammykins.player.playback.SubtitleSample
 import com.sammykins.player.playback.SubtitleStyle
 
 internal data class Options(
@@ -109,16 +110,7 @@ internal fun OptionsSheet(
     val focus = remember { FocusRequester() }
     val back = { if (choosing) choosing = false else close() }
     BackHandler(enabled = choosing && !touch()) { choosing = false }
-    PlayerPanel(header = {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            PlayerText(
-                if (choosing) selected.label else "Playback",
-                Modifier.weight(1f),
-                style = PlayerTheme.type.title,
-            )
-            ToolbarButton(PlayerIcons.ClosePlayer, null, back, Modifier.semantics { contentDescription = "Back" })
-        }
-    }) {
+    PlayerPanel(if (choosing) selected.label else "Playback", back) {
         val style = value.style
         val timers =
             listOf(SleepTimer.Off, SleepTimer.EndOfTitle) + listOf(15, 30, 45, 60, 90).map { SleepTimer.Minutes(it) }
@@ -143,7 +135,9 @@ internal fun OptionsSheet(
                 return
             }
             val modifier = if (selected == setting) Modifier.focusRequester(focus) else Modifier
-            WideRow(
+            PreferenceRow(
+                setting.label,
+                label(current),
                 {
                     selected = setting
                     choosing = true
@@ -151,12 +145,7 @@ internal fun OptionsSheet(
                 modifier.adjust { direction ->
                     apply(choices[(choices.indexOf(current) + direction).coerceIn(choices.indices)])
                 },
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PlayerText(setting.label, Modifier.weight(1f), style = PlayerTheme.type.label)
-                    PlayerText(label(current), style = PlayerTheme.type.caption)
-                }
-            }
+            )
         }
         if (value.passthrough) {
             if (!choosing) Locked("Speed", "Passthrough · 1×")
@@ -190,6 +179,9 @@ internal fun OptionsSheet(
                     change(value.copy(audio = 0, subtitles = 0))
                 }) { PlayerText("Reset timing", Modifier.fillMaxWidth(), style = PlayerTheme.type.label) }
             }
+        }
+        if (value.fixedColours == null && (!choosing || selected >= Setting.Size)) {
+            SubtitleSample(style)
         }
         Option(Setting.Size, SubtitleStyle.Size.entries, style.size, {
             if (it ==
@@ -260,18 +252,20 @@ private fun DelayRow(
     change: (Long) -> Unit,
 ) {
     val step = { direction: Int -> change((ms + direction * 50L).coerceIn(-limit, limit)) }
-    Row(
+    FlowRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .padding(start = 20.dp, end = 8.dp)
+            .padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
             .adjust(step),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.label)
-        FilterChip("−", false, { step(-1) }, Modifier.semantics { contentDescription = "$label earlier" })
-        PlayerText(if (ms > 0) "+$ms ms" else "$ms ms", style = PlayerTheme.type.label)
-        FilterChip("+", false, { step(1) }, Modifier.semantics { contentDescription = "$label later" })
+        PlayerText(label, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp), PlayerTheme.type.bodyLarge)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip("−", false, { step(-1) }, Modifier.semantics { contentDescription = "$label earlier" })
+            PlayerText(if (ms > 0) "+$ms ms" else "$ms ms", style = PlayerTheme.type.readout)
+            FilterChip("+", false, { step(1) }, Modifier.semantics { contentDescription = "$label later" })
+        }
     }
 }

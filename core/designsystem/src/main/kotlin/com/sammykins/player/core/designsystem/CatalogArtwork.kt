@@ -1,58 +1,46 @@
 package com.sammykins.player.core.designsystem
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
-
-@Composable
-fun CatalogBackdrop(
-    url: String?,
-    modifier: Modifier = Modifier,
-    cacheOnly: Boolean = false,
-) {
-    if (url != null) {
-        val context = LocalContext.current
-        val model =
-            remember(context, url, cacheOnly) {
-                if (cacheOnly) {
-                    ImageRequest
-                        .Builder(
-                            context,
-                        ).data(url)
-                        .networkCachePolicy(CachePolicy.DISABLED)
-                        .build()
-                } else {
-                    url
-                }
-            }
-        AsyncImage(
-            model,
-            contentDescription = null,
-            modifier = modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
-    }
-}
 
 @Composable
 fun CatalogThumbnail(
@@ -72,11 +60,20 @@ fun CatalogThumbnail(
                 .networkCachePolicy(if (cacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
                 .build()
         }
+    val brightness = LocalDisplayProfile.current.backdropBrightness
     AsyncImage(
         request,
         contentDescription = null,
         modifier = modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
+        colorFilter =
+            if (brightness <
+                1f
+            ) {
+                ColorFilter.tint(Color.Black.copy(alpha = 1f - brightness), BlendMode.SrcAtop)
+            } else {
+                null
+            },
         onSuccess = { (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()?.let(onImage) },
     )
 }
@@ -116,7 +113,7 @@ fun CatalogPoster(
         PlayerText(
             title,
             Modifier.padding(top = 8.dp).clearAndSetSemantics {},
-            style = PlayerTheme.type.label,
+            style = PlayerTheme.type.label.copy(hyphens = Hyphens.Auto),
             maxLines = 2,
         )
         if (subtitle != null) {
@@ -125,8 +122,65 @@ fun CatalogPoster(
                 Modifier.clearAndSetSemantics {},
                 style = PlayerTheme.type.caption,
                 color = PlayerTheme.colors.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = if (touch()) 2 else 1,
             )
+        }
+    }
+}
+
+/** Give up a column before a long word breaks at the last letter. */
+val posterWidth
+    @Composable get() = (if (touch()) 112.dp else 120.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)
+
+/** A flat set of results. A search keeps the query focused unless returning to a result. */
+@Composable
+fun <T> PosterGrid(
+    items: List<T>,
+    id: (T) -> String,
+    title: (T) -> String,
+    subtitle: (T) -> String?,
+    poster: (T) -> String?,
+    focus: String?,
+    onPoster: (ImageBitmap?) -> Unit,
+    onOpen: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val target = remember(items, focus) { items.indexOfFirst { id(it) == focus } }
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = target.coerceAtLeast(0))
+    PrefetchArtwork(grid) { items.getOrNull(it)?.let(poster) }
+    val requester = remember { FocusRequester() }
+    var placed by remember { mutableStateOf(false) }
+    var selected by remember(items) { mutableStateOf(target.coerceAtLeast(0)) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(posterWidth),
+        state = grid,
+        modifier = modifier.fillMaxSize().frostedEdges(grid, vertical = true),
+        contentPadding = PaddingValues(horizontal = focusRoom, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        itemsIndexed(items, key = { _, item -> id(item) }) { index, item ->
+            val url = remember(item, poster) { poster(item) }
+            var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+            val start = if (index == target) Modifier.focusRequester(requester) else Modifier
+            CatalogPoster(
+                title = title(item),
+                subtitle = subtitle(item),
+                url = url,
+                onClick = { onOpen(item) },
+                focusModifier =
+                    start.onFocusChanged {
+                        if (it.isFocused) {
+                            selected = index
+                            onPoster(image)
+                        }
+                    },
+                onImage = {
+                    image = it
+                    if (index == selected) onPoster(it)
+                },
+            )
+            if (index == target) LaunchedEffect(Unit) { if (!placed) placed = requester.requestFocus() }
         }
     }
 }

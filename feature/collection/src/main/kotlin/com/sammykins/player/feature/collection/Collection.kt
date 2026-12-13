@@ -1,17 +1,22 @@
 package com.sammykins.player.feature.collection
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,9 +27,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -33,20 +40,24 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
-import com.sammykins.player.core.designsystem.CatalogBackdrop
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
-import com.sammykins.player.core.designsystem.DetailShell
+import com.sammykins.player.core.designsystem.CatalogTheme
+import com.sammykins.player.core.designsystem.CatalogThumbnail
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.PlayerBackground
+import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.PosterTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.ToolbarButton
+import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.core.designsystem.rememberPosterSeed
-import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.core.designsystem.posterWidth
+import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.PlaybackQuality
@@ -106,7 +117,8 @@ private class CollectionModel(
     var returnTo: CollectionFocus? = null
 
     /** Titles still to play after the one playing now, in order. */
-    private var queue = emptyList<Title>()
+    var queue = emptyList<Title>()
+        private set
     private var loading: Job? = null
 
     /** Loads the group, and reloads it on return so watched state is current without clearing the screen. */
@@ -137,11 +149,11 @@ private class CollectionModel(
     }
 
     /**
-     * Play starts at the first title not yet watched and resumes it, then plays the rest in order.
+     * Play starts at the selected row or the first unwatched title, then plays the rest in order.
      * Shuffle plays every title from the start in a random order.
      */
     fun play(
-        shuffle: Boolean,
+        start: CollectionFocus,
         quality: PlaybackQuality,
         onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
     ) {
@@ -149,13 +161,21 @@ private class CollectionModel(
         if (ready.starting) return
         val playable = ready.group.playable
         queue =
-            if (shuffle) {
-                playable.shuffled()
-            } else {
-                playable.drop(playable.indexOfFirst { !it.watched }.coerceAtLeast(0))
+            when (start) {
+                is CollectionFocus.Card -> {
+                    playable.dropWhile { it.id != start.id }
+                }
+
+                is CollectionFocus.Playback -> {
+                    if (start.shuffle) {
+                        playable.shuffled()
+                    } else {
+                        playable.drop(playable.indexOfFirst { !it.watched }.coerceAtLeast(0))
+                    }
+                }
             }
-        next(quality, resume = !shuffle) { id, part, ms, details ->
-            returnTo = CollectionFocus.Playback(shuffle)
+        next(quality, resume = start != CollectionFocus.Playback(true)) { id, part, ms, details ->
+            returnTo = start
             onPlay(id, part, ms, details)
         }
     }
@@ -222,11 +242,14 @@ fun CollectionRoute(
     advance: Boolean,
     onAdvance: () -> Unit,
     modifier: Modifier = Modifier,
+    onPartyPlay: ((TitleDetails, String, List<Title>) -> Unit)? = null,
 ) {
     val model = viewModel(key = "collection:$groupId") { CollectionModel(server, groupId) }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.load() }
-    val play by rememberUpdatedState(onPlay)
+    val play by rememberUpdatedState<(String, String, Long, TitleDetails) -> Unit> { id, part, ms, details ->
+        if (onPartyPlay != null) onPartyPlay(details, part, model.queue) else onPlay(id, part, ms, details)
+    }
     val advanced by rememberUpdatedState(onAdvance)
     LaunchedEffect(advance) {
         if (advance) {
@@ -240,7 +263,7 @@ fun CollectionRoute(
         restore = restore,
         onRetry = model::load,
         modifier = modifier,
-        onPlay = { shuffle -> model.play(shuffle, quality, play) },
+        onPlay = { model.play(it, quality, play) },
         artwork = { art, width, height -> server.artworkUrl(art, width, height).toString() },
         onOpen = { title ->
             title.destination?.let {
@@ -311,13 +334,13 @@ internal fun CollectionScreen(
     state: CollectionState,
     restore: CollectionFocus?,
     onRetry: () -> Unit,
-    onPlay: (shuffle: Boolean) -> Unit,
+    onPlay: (CollectionFocus) -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
-    PosterTheme(rememberPosterSeed(image)) {
+    CatalogTheme(image) {
         PlayerBackground(modifier) {
             when (state) {
                 CollectionState.Loading -> {
@@ -331,24 +354,7 @@ internal fun CollectionScreen(
                 }
 
                 is CollectionState.Ready -> {
-                    val group = state.group
-                    var focused by remember { mutableStateOf<Title?>(null) }
-                    val grid: @Composable () -> Unit = {
-                        Ready(state, restore, onPlay, artwork, onOpen, onFocus = { title, bitmap ->
-                            focused = title
-                            if (bitmap != null) image = bitmap
-                        })
-                    }
-                    if (touch()) {
-                        // Touch DetailShell scrolls its content; the grid needs a bounded viewport instead.
-                        Box(Modifier.fillMaxSize().catalogInsets()) { grid() }
-                    } else {
-                        val art =
-                            (focused ?: group.title).backdrop
-                                ?: group.title.backdrop
-                                ?: group.items.firstNotNullOfOrNull { it.backdrop }
-                        DetailShell(artwork = { CatalogBackdrop(art?.let { artwork(it, 1280, 720) }) }, content = grid)
-                    }
+                    Ready(state, restore, onPlay, artwork, onOpen) { image = it }
                 }
             }
         }
@@ -359,50 +365,55 @@ internal fun CollectionScreen(
 private fun Ready(
     state: CollectionState.Ready,
     restore: CollectionFocus?,
-    onPlay: (shuffle: Boolean) -> Unit,
+    onPlay: (CollectionFocus) -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
-    onFocus: (Title?, ImageBitmap?) -> Unit,
+    onPoster: (ImageBitmap?) -> Unit,
 ) {
     val group = state.group
     val items = group.items
+    val playlist = group.title.kind is TitleKind.Playlist
+    val playable = remember(group) { group.playable }
+    val next = playable.firstOrNull { !it.watched }
     val restoreId = (restore as? CollectionFocus.Card)?.id
     val restoreIndex = items.indexOfFirst { it.id == restoreId }
-    val actionIndex = if ((restore as? CollectionFocus.Playback)?.shuffle == true && group.playable.size > 1) 1 else 0
+    var selected by remember { mutableStateOf(restoreIndex.coerceAtLeast(0)) }
+    val actionIndex = if ((restore as? CollectionFocus.Playback)?.shuffle == true && playable.size > 1) 1 else 0
     // The header is the grid's first item, so posters scroll it away like Library's grid.
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = if (restoreIndex >= 0) restoreIndex + 1 else 0)
+    val poster = { title: Title -> title.poster?.let { artwork(it, 288, 432) } }
+    PrefetchArtwork(grid) { items.getOrNull(it - 1)?.let(poster) }
     val actions = remember { FocusRequester() }
     val previous = remember { FocusRequester() }
     val first = remember { FocusRequester() }
     var placed by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().catalogInsets()) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(104.dp),
+            columns = if (playlist) GridCells.Fixed(1) else GridCells.Adaptive(posterWidth),
             state = grid,
             modifier = Modifier.fillMaxSize().frostedEdges(grid, vertical = true),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (playlist) 6.dp else 20.dp),
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    Modifier
-                        .padding(top = 24.dp, bottom = 4.dp)
-                        .onFocusChanged { if (it.hasFocus) onFocus(null, null) },
+                    Modifier.padding(bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     PlayerText(group.title.name, style = PlayerTheme.type.hero, maxLines = 2)
                     PlayerText(group.meta(), color = PlayerTheme.colors.onSurfaceVariant, maxLines = 1)
                     group.title.summary?.let { PlayerText(it, Modifier.widthIn(max = 520.dp), maxLines = 3) }
-                    if (group.playable.isNotEmpty()) {
-                        val resume =
-                            group.playable.any { it.watched || it.offsetMs > 0 } && !group.playable.all { it.watched }
+                    if (playable.isNotEmpty()) {
+                        val resume = next != null && playable.any { it.watched || it.offsetMs > 0 }
                         ButtonGroup(
                             buildList {
-                                val play = if (resume) "Resume" else "Play"
-                                add(ButtonAction(play, { onPlay(false) }, PlayerIcons.Play, true))
-                                if (group.playable.size > 1) {
-                                    add(ButtonAction("Shuffle", { onPlay(true) }, PlayerIcons.Shuffle))
+                                val play = if (resume) "Resume ${next.name}" else "Play"
+                                val start = { onPlay(CollectionFocus.Playback(false)) }
+                                add(ButtonAction(play, start, PlayerIcons.Play, true))
+                                if (playable.size > 1) {
+                                    val shuffle = { onPlay(CollectionFocus.Playback(true)) }
+                                    add(ButtonAction("Shuffle", shuffle, PlayerIcons.Shuffle))
                                 }
                             },
                             actionModifier = { index ->
@@ -416,7 +427,6 @@ private fun Ready(
             }
             if (items.isEmpty()) {
                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    val playlist = group.title.kind is TitleKind.Playlist
                     CatalogMessage(if (playlist) "This playlist is empty." else "This collection is empty.")
                 }
             }
@@ -425,22 +435,90 @@ private fun Ready(
                 val requester =
                     when {
                         index == restoreIndex -> previous
-                        index == 0 && group.playable.isEmpty() && restoreIndex < 0 -> first
+                        index == 0 && playable.isEmpty() && restoreIndex < 0 -> first
                         else -> null
                     }
-                CatalogPoster(
-                    title = item.name,
-                    subtitle = item.subtitle(),
-                    url = item.poster?.let { artwork(it, 288, 432) },
-                    onClick = { onOpen(item) },
-                    focusModifier =
-                        (requester?.let { Modifier.focusRequester(it) } ?: Modifier).onFocusChanged {
-                            if (it.isFocused) onFocus(item, bitmap)
-                        },
-                    onImage = { bitmap = it },
-                )
+                val focus =
+                    (requester?.let { Modifier.focusRequester(it) } ?: Modifier).onFocusChanged {
+                        if (it.isFocused) {
+                            selected = index
+                            onPoster(bitmap)
+                        }
+                    }
+                val url = remember(item.poster, poster) { poster(item) }
+                val receive = { art: ImageBitmap ->
+                    bitmap = art
+                    if (index == selected) onPoster(art)
+                }
+                if (playlist) {
+                    val open = { onOpen(item) }
+                    val canPlay = item.kind is TitleKind.Movie || item.kind is TitleKind.Episode
+                    val play = { onPlay(CollectionFocus.Card(item.id)) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        WideRow(
+                            if (canPlay) play else open,
+                            Modifier.weight(1f).then(focus),
+                            verticalPadding = 8.dp,
+                            cue = if (canPlay) Cue.Tap else Cue.Open,
+                        ) {
+                            QueueEntry(index + 1, item, url, receive)
+                        }
+                        if (canPlay) ToolbarButton(PlayerIcons.Info, null, open)
+                    }
+                } else {
+                    CatalogPoster(
+                        item.name,
+                        item.subtitle(),
+                        url,
+                        { onOpen(item) },
+                        focusModifier = focus,
+                        onImage = receive,
+                    )
+                }
                 if (requester != null) LaunchedEffect(Unit) { if (!placed) placed = requester.requestFocus() }
             }
+        }
+    }
+}
+
+@Composable
+private fun QueueEntry(
+    number: Int,
+    title: Title,
+    url: String?,
+    receive: (ImageBitmap) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        PlayerText("$number", style = PlayerTheme.type.label)
+        Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) { CatalogThumbnail(url, receive) }
+        Column(Modifier.weight(1f)) {
+            PlayerText(title.name, style = PlayerTheme.type.title, maxLines = 2)
+            val duration =
+                when {
+                    title.offsetMs in 1 until title.durationMs -> {
+                        "${time(title.durationMs - title.offsetMs + 999)} left"
+                    }
+
+                    title.durationMs > 0 -> {
+                        time(title.durationMs)
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            val meta = listOfNotNull(title.subtitle(), duration).joinToString(" · ")
+            if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.label, maxLines = 2)
+        }
+        if (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode) {
+            PlayerIcon(PlayerIcons.Play, "Play")
         }
     }
 }

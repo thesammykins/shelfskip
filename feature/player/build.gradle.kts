@@ -6,6 +6,7 @@ plugins {
 dependencies {
     implementation(libs.coil.compose)
     implementation(projects.core.designsystem)
+    implementation(projects.core.party)
     implementation(projects.core.playback)
     implementation(projects.core.downloads)
     implementation(projects.core.plex)

@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -40,27 +40,12 @@ fun CatalogFrame(
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
-    backdrop: String?,
-    seed: Color?,
+    poster: ImageBitmap?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    PosterTheme(seed) {
-        ScreenShell(
-            destinations = destinations,
-            selected = selected,
-            onSelect = onSelect,
-            modifier = modifier,
-            artwork = { CatalogBackdrop(backdrop) },
-            hero = {},
-            rows = {
-                // Floating keeps some of its panel's art in view, but leaves a full row of posters with labels.
-                val height = if (LocalLayout.current == Layout.Floating) 400.dp else 460.dp
-                Box(
-                    if (touch()) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = height),
-                ) { content() }
-            },
-        )
+    CatalogTheme(poster) {
+        ScreenShell(destinations, selected, onSelect, modifier, content = content)
     }
 }
 
@@ -86,11 +71,12 @@ fun CatalogQueryField(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val prompt = "Search Plex library"
+    val prompt = if (touch()) "Search Plex" else "Search Plex library"
     // Down from the text field ends editing and moves on to the results, once the field has turned back
     // into its row.
-    var leaveDown by remember { mutableStateOf(false) }
+    var downRepeats by remember { mutableStateOf<Int?>(null) }
     val focusManager = LocalFocusManager.current
+    val feedback = PlayerTheme.feedback
     if (editing) {
         Panel(modifier.widthIn(max = 400.dp).fillMaxWidth(), shape = PanelShape.Pill) {
             val color = PlayerTheme.colors.onSurface
@@ -106,7 +92,7 @@ fun CatalogQueryField(
                         .onPreviewKeyEvent {
                             if (it.key != Key.DirectionDown) return@onPreviewKeyEvent false
                             if (it.type == KeyEventType.KeyDown) {
-                                leaveDown = true
+                                downRepeats = it.nativeKeyEvent.repeatCount
                                 onDoneEditing()
                             }
                             true
@@ -126,6 +112,7 @@ fun CatalogQueryField(
                                 prompt,
                                 color = PlayerTheme.colors.onSurfaceVariant,
                                 style = PlayerTheme.type.bodyLarge,
+                                maxLines = 1,
                             )
                         }
                         textField()
@@ -135,13 +122,12 @@ fun CatalogQueryField(
         }
     } else {
         LaunchedEffect(Unit) {
-            if (leaveDown) {
-                leaveDown = false
-                // Let the screen's own focus request for the row land first.
-                withFrameNanos {}
-                focusRequester.requestFocus()
-                focusManager.moveFocus(FocusDirection.Down)
-            }
+            val repeats = downRepeats ?: return@LaunchedEffect
+            downRepeats = null
+            // Let the screen's own focus request for the row land first.
+            withFrameNanos {}
+            focusRequester.requestFocus()
+            if (focusManager.moveFocus(FocusDirection.Down) && repeats == 0) feedback.play(Cue.Move)
         }
         WideRow(
             onClick = onStartEditing,

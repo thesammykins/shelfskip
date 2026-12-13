@@ -32,11 +32,12 @@ class Downloads(
 
     /** Every download with its current state, oldest first, refreshed about once a second while collected. */
     val all: Flow<List<Download>> =
-        engine.updates
+        engine
+            .updates(storageId)
             .map { rows ->
                 val scheduled by lazy { scheduler.allPendingJobs.associateBy { it.id } }
                 val metered by lazy { connectivity.isActiveNetworkMetered }
-                rows.filter { it.part.serverId == storageId }.map row@{ row ->
+                rows.map row@{ row ->
                     if (row.state != DownloadState.Queued &&
                         row.state != DownloadState.Failed(DownloadFailure.Network)
                     ) {
@@ -198,7 +199,7 @@ class Downloads(
     // Starts the batch's job unless it is live. Its members' old failures clear, as a retry's would.
     private suspend fun scheduleBatch() {
         if (scheduler.getPendingJob(BATCH_JOB) != null) return
-        val members = engine.list().filter { it.batch && it.state !is DownloadState.Ready }
+        val members = engine.list(batchOnly = true).filter { it.state !is DownloadState.Ready }
         if (members.isEmpty()) return
         members.forEach { engine.recordFailure(it.id, null) }
         if (!accepts(BATCH_JOB, members.sumOf { it.part.size }, unmeteredOnly())) {

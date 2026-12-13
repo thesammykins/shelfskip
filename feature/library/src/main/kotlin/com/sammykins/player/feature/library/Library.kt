@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -56,6 +57,7 @@ import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.NavDestination
@@ -63,9 +65,10 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.refreshAction
-import com.sammykins.player.core.designsystem.rememberPosterSeed
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
@@ -86,10 +89,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal sealed interface LibraryState {
     data object Loading : LibraryState
@@ -135,6 +143,51 @@ internal sealed interface LibraryState {
     }
 }
 
+/** One estimate per section and query. Measure row crossings, not pixels or remote key repeats. */
+private class FetchAhead {
+    private var pageTime = Duration.ZERO
+    private var rowTime = Duration.ZERO
+    private var lastMove = TimeSource.Monotonic.markNow()
+    private var lastRow = 0
+    private var lastColumns = 0
+    private var nearEnd = false
+
+    private fun Duration.smooth(sample: Duration) = if (this == Duration.ZERO) sample else (this + sample) / 2
+
+    fun loaded(time: Duration) {
+        pageTime = pageTime.smooth(time)
+        // The first layout after an append can reveal new rows without a scroll.
+        lastColumns = 0
+    }
+
+    fun approaching(
+        lastVisible: Int,
+        columns: Int,
+        lastPoster: Int,
+    ): Boolean {
+        val row = minOf(lastVisible, lastPoster) / columns
+        val now = TimeSource.Monotonic.markNow()
+        val elapsed = now - lastMove
+        val moved = row - lastRow
+        rowTime =
+            if (columns == lastColumns && moved > 0 && elapsed < 1.seconds) {
+                rowTime.smooth(elapsed / moved)
+            } else {
+                Duration.ZERO
+            }
+        lastMove = now
+        lastRow = row
+        lastColumns = columns
+
+        // Allow one spare row, but don't chase a fling or chain requests for duplicate-only pages.
+        val predicted = if (rowTime == Duration.ZERO) 0.0 else pageTime / rowTime
+        val lead = ceil(predicted + 1).toInt().coerceIn(2, 8)
+        val wasNear = nearEnd
+        nearEnd = lastPoster - lastVisible <= lead * columns
+        return nearEnd && !wasNear
+    }
+}
+
 private class LibraryViewModel(
     private val server: PlexServer,
     private val preferences: SharedPreferences,
@@ -144,6 +197,7 @@ private class LibraryViewModel(
     var returnTo: String? = null
     private var request: Job? = null
     private var loadedPage: LibraryPage? = null
+    private var fetchAhead = FetchAhead()
     private val collectionSizes = mutableMapOf<String, Int>()
     private val countRequests = Semaphore(2)
     private var revision = server.libraryRevision
@@ -251,6 +305,16 @@ private class LibraryViewModel(
             }
         }
 
+    fun onViewport(
+        lastVisible: Int,
+        columns: Int,
+    ) {
+        val current = mutableState.value as? LibraryState.Browse ?: return
+        val page = current.page as? LibraryState.Page.Titles ?: return
+        if (page.more !is LibraryState.More.Available) return
+        if (fetchAhead.approaching(lastVisible, columns, page.items.lastIndex)) more()
+    }
+
     fun more() {
         val current = mutableState.value as? LibraryState.Browse ?: return
         when (val page = current.page) {
@@ -267,7 +331,7 @@ private class LibraryViewModel(
             }
 
             else -> {
-                Unit
+                return
             }
         }
     }
@@ -280,14 +344,20 @@ private class LibraryViewModel(
     ) {
         request?.cancel()
         val previous = loadedPage.takeIf { offset > 0 }
-        val through = if (refresh) loadedPage?.nextOffset ?: loadedPage?.titles?.size ?: 0 else 0
+        val shown = screen.page as? LibraryState.Page.Titles
+        val pending = shown?.more as? LibraryState.More.Loading
+        val through =
+            when {
+                !refresh -> 0
+                pending != null -> pending.offset + 1
+                else -> loadedPage?.loadedCount ?: 0
+            }
         val readingRevision = server.libraryRevision
-        if (!refresh && offset == 0) loadedPage = null
         if (!refresh) {
             val loading =
-                if (offset ==
-                    0
-                ) {
+                if (offset == 0) {
+                    loadedPage = null
+                    fetchAhead = FetchAhead()
                     LibraryState.Page.Loading
                 } else {
                     LibraryState.Page.Titles(existing, LibraryState.More.Loading(offset))
@@ -296,6 +366,7 @@ private class LibraryViewModel(
         }
         request =
             viewModelScope.launch {
+                val started = TimeSource.Monotonic.markNow()
                 val page =
                     withContext(Dispatchers.IO) {
                         runCatching {
@@ -308,8 +379,17 @@ private class LibraryViewModel(
                             result
                         }.getOrNull()
                     }
-                if (page == null && refresh && screen.page !is LibraryState.Page.Loading) return@launch
+                if (page == null && refresh && screen.page !is LibraryState.Page.Loading) {
+                    // A refresh replaces any in-flight append. Let the viewer request that page again.
+                    if (pending != null) {
+                        mutableState.value =
+                            screen.copy(page = shown.copy(more = LibraryState.More.Available(pending.offset)))
+                    }
+                    return@launch
+                }
                 if (page != null) {
+                    // Refresh may read several pages. Background copy matching doesn't delay the grid.
+                    if (!refresh) fetchAhead.loaded(started.elapsedNow())
                     loadedPage = page
                     if (offset == 0) {
                         revision = readingRevision
@@ -393,6 +473,7 @@ fun LibraryRoute(
         selected,
         onSelect,
         model::select,
+        model::onViewport,
         model::more,
         model::loadSections,
         restore,
@@ -418,6 +499,7 @@ internal fun LibraryScreen(
     selected: Int,
     onSelect: (Int) -> Unit,
     onSection: (LibrarySection) -> Unit,
+    onViewport: (Int, Int) -> Unit,
     onMore: () -> Unit,
     onRetry: () -> Unit,
     restore: String?,
@@ -431,21 +513,21 @@ internal fun LibraryScreen(
     onOpenTitle: (Title) -> Unit,
 ) {
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
-    var focused by remember { mutableStateOf<Title?>(null) }
-    val current = focused?.takeIf { it in titles }
-    var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var focused by remember(titles.isEmpty()) { mutableStateOf<Pair<Int, String>?>(null) }
+    val focusedIndex =
+        remember(titles, focused) {
+            focused?.let { (position, id) ->
+                // Only a refresh or a merge can move an existing card to a different position.
+                if (titles.getOrNull(position)?.id == id) position else titles.indexOfFirst { it.id == id }
+            } ?: -1
+        }
+    var bitmap by remember(titles.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     val readCollectionSize by rememberUpdatedState(collectionSize)
     CatalogFrame(
         destinations,
         selected,
         onSelect,
-        current?.backdrop?.let { artwork(it, 1280, 720) },
-        rememberPosterSeed(
-            bitmap.takeIf {
-                current !=
-                    null
-            },
-        ),
+        bitmap,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -479,14 +561,21 @@ internal fun LibraryScreen(
                 is LibraryState.Browse -> {
                     val initial = remember { FocusRequester() }
                     val sectionIndex = state.sections.indexOf(state.section)
-                    val restoreId = restore?.takeIf { id -> titles.any { it.id == id } }
+                    val restoreIndex =
+                        remember(titles, restore) {
+                            if (restore == null) -1 else titles.indexOfFirst { it.id == restore }
+                        }
+                    val restoreId = titles.getOrNull(restoreIndex)?.id
                     var initialFocusSet by remember { mutableStateOf(false) }
                     val sections = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex)
+                    val page = state.page
+                    val feedback = PlayerTheme.feedback
                     LazyRow(
                         state = sections,
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
-                        modifier = Modifier.focusGroup(),
+                        modifier = Modifier.frostedEdges(sections).focusGroup(),
                     ) {
                         items(state.sections, key = { it.id }) { section ->
                             FilterChip(
@@ -501,9 +590,26 @@ internal fun LibraryScreen(
                                 }
                             }
                         }
+                        if (page is LibraryState.Page.Titles) {
+                            item {
+                                val total =
+                                    if (page.more ==
+                                        LibraryState.More.End
+                                    ) {
+                                        count(titles.size)
+                                    } else {
+                                        "${titles.size} loaded"
+                                    }
+                                PlayerText(
+                                    total,
+                                    style = PlayerTheme.type.label,
+                                    color = PlayerTheme.colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                     key(state.section.id, state.query) {
-                        when (val page = state.page) {
+                        when (page) {
                             LibraryState.Page.Loading -> {
                                 Loading(Modifier.padding(top = 16.dp))
                             }
@@ -530,14 +636,25 @@ internal fun LibraryScreen(
                                 if (page.items.isNotEmpty()) {
                                     LaunchedEffect(Unit) { Log.d("PlayerPerf", "library-ready") }
                                 }
-                                val index = page.items.indexOfFirst { it.id == restoreId }.coerceAtLeast(0)
-                                val grid = rememberLazyGridState(initialFirstVisibleItemIndex = index)
+                                val grid =
+                                    rememberLazyGridState(initialFirstVisibleItemIndex = restoreIndex.coerceAtLeast(0))
                                 val previous = remember { FocusRequester() }
                                 val posters = remember { mutableMapOf<Int, FocusRequester>() }
                                 val scope = rememberCoroutineScope()
                                 var restored by remember { mutableStateOf(false) }
+                                val lastPoster = page.items.lastIndex
+                                val poster = { title: Title -> title.poster?.let { artwork(it, 288, 432) } }
+                                PrefetchArtwork(grid) { titles.getOrNull(it)?.let(poster) }
+                                if (page.more is LibraryState.More.Available) {
+                                    LaunchedEffect(grid, lastPoster, onViewport) {
+                                        snapshotFlow {
+                                            val layout = grid.layoutInfo
+                                            layout.visibleItemsInfo.lastOrNull()?.let { it.index to layout.maxSpan }
+                                        }.filterNotNull().collect { (index, columns) -> onViewport(index, columns) }
+                                    }
+                                }
                                 LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(104.dp),
+                                    columns = GridCells.Adaptive(posterWidth),
                                     state = grid,
                                     modifier = Modifier.frostedEdges(grid, vertical = true),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
@@ -587,7 +704,7 @@ internal fun LibraryScreen(
                                                         null
                                                     }
                                                 },
-                                            url = item.poster?.let { artwork(it, 288, 432) },
+                                            url = remember(item.poster, poster) { poster(item) },
                                             onClick = { onOpenTitle(item) },
                                             onLongClick =
                                                 if (item.kind is TitleKind.Movie ||
@@ -611,24 +728,35 @@ internal fun LibraryScreen(
                                                         val columns = layout.maxSpan
                                                         if (columns == 0) return@onPreviewKeyEvent false
                                                         val rowStart = position - position % columns
-                                                        val last = page.items.lastIndex
                                                         val target =
                                                             when {
-                                                                down && rowStart + columns <= last -> {
-                                                                    minOf(position + columns, last)
+                                                                down && rowStart + columns <= lastPoster -> {
+                                                                    minOf(position + columns, lastPoster)
                                                                 }
 
                                                                 !down && rowStart > 0 -> {
                                                                     position - columns
                                                                 }
 
+                                                                down && page.more is LibraryState.More.Loading -> {
+                                                                    return@onPreviewKeyEvent true
+                                                                }
+
                                                                 else -> {
                                                                     return@onPreviewKeyEvent false
                                                                 }
                                                             }
+                                                        val first = event.nativeKeyEvent.repeatCount == 0
+
+                                                        fun focusTarget(): Boolean {
+                                                            if (posters[target]?.requestFocus() != true) return false
+                                                            if (first) feedback.play(Cue.Move)
+                                                            return true
+                                                        }
+
                                                         // Compose's offscreen focus search can choose the first poster it finds.
                                                         // Bring the adjacent row in before asking for its exact column.
-                                                        if (posters[target]?.requestFocus() != true) {
+                                                        if (!focusTarget()) {
                                                             val source =
                                                                 layout.visibleItemsInfo.firstOrNull {
                                                                     it.index ==
@@ -644,7 +772,7 @@ internal fun LibraryScreen(
                                                                         if (down) step.toFloat() else -step.toFloat(),
                                                                     )
                                                                 }
-                                                                posters[target]?.requestFocus()
+                                                                focusTarget()
                                                             }
                                                         }
                                                         true
@@ -652,13 +780,15 @@ internal fun LibraryScreen(
                                                         if (it.isFocused) {
                                                             val tag = "PlayerFocus"
                                                             if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "library")
-                                                            focused = item
+                                                            focused = position to item.id
                                                             bitmap = image
                                                         }
                                                     },
                                             onImage = {
                                                 image = it
-                                                if (focused == item) bitmap = it
+                                                if (position == focusedIndex || (focusedIndex < 0 && position == 0)) {
+                                                    bitmap = it
+                                                }
                                             },
                                         )
                                         if (item.id == restoreId) {
@@ -667,6 +797,15 @@ internal fun LibraryScreen(
                                     }
                                     if (page.more != LibraryState.More.End) {
                                         item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+                                            val isTouch = touch()
+                                            val load = {
+                                                // Return focus before replacing this button with the spinner.
+                                                if (!isTouch) {
+                                                    val last = posters[lastPoster]
+                                                    (posters[focusedIndex] ?: last)?.requestFocus()
+                                                }
+                                                onMore()
+                                            }
                                             Box(contentAlignment = Alignment.CenterStart) {
                                                 when (page.more) {
                                                     is LibraryState.More.Loading -> {
@@ -678,13 +817,13 @@ internal fun LibraryScreen(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
                                                         ) {
-                                                            PlayerButton(ButtonAction("Try again", onClick = onMore))
+                                                            PlayerButton(ButtonAction("Try again", onClick = load))
                                                             PlayerText("Can’t load more titles.")
                                                         }
                                                     }
 
                                                     else -> {
-                                                        PlayerButton(ButtonAction("Load more", onClick = onMore))
+                                                        PlayerButton(ButtonAction("Load more", onClick = load))
                                                     }
                                                 }
                                             }

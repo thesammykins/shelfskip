@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,7 +36,9 @@ class DownloadEngine internal constructor(
 
     suspend fun get(id: Int): Download? = withContext(Dispatchers.IO) { store.get(id)?.let(::snapshot) }
 
-    suspend fun list(): List<Download> = withContext(Dispatchers.IO) { store.rows().first().map(::snapshot) }
+    /** Process-wide scheduling list without poster bytes. Use [get] for the full snapshot. */
+    suspend fun list(batchOnly: Boolean = false): List<Download> =
+        withContext(Dispatchers.IO) { store.queue(batchOnly).map(::snapshot) }
 
     internal fun partialBytes(row: Download): Long =
         directory(row.volume)?.resolve("${row.id}.part")?.sizeIfPresent() ?: 0L
@@ -50,7 +51,8 @@ class DownloadEngine internal constructor(
                 delay(1_000)
             }
         }
-    internal val updates = store.rows().combine(ticks) { rows, _ -> rows.map(::snapshot) }
+
+    internal fun updates(serverId: String) = store.rows(serverId).combine(ticks) { rows, _ -> rows.map(::snapshot) }
 
     internal suspend fun recordFailure(
         id: Int,
@@ -73,8 +75,9 @@ class DownloadEngine internal constructor(
         var blocked: DownloadState? = null
         while (true) {
             val next =
-                withContext(Dispatchers.IO) { store.rows().first() }.firstOrNull {
-                    it.batch && it.part.serverId !in signedOut && it.volume !in missing
+                withContext(Dispatchers.IO) {
+                    val members = store.queue(batchOnly = true)
+                    members.firstOrNull { it.part.serverId !in signedOut && it.volume !in missing }
                 } ?: return blocked
             when (val state = transfer(next.id, source)) {
                 DownloadState.Failed(DownloadFailure.Network) -> {
@@ -120,7 +123,11 @@ class DownloadEngine internal constructor(
         val final = root.resolve("${row.id}.original")
         Files.deleteIfExists(root.resolve("${row.id}.part"))
         Files.deleteIfExists(final)
-        if (!final.deleteChapters() || directory(row.volume) != root) fail(DownloadFailure.Storage)
+        if (!final.deleteChapters() || !final.deleteSubtitles() ||
+            directory(row.volume) != root
+        ) {
+            fail(DownloadFailure.Storage)
+        }
         store.delete(row.id)
     }
 
@@ -273,6 +280,7 @@ class DownloadEngine internal constructor(
         }
         val context = coroutineContext
         final.saveChapters(response.chapters.onEach { context.ensureActive() })
+        final.saveSubtitles(response.subtitles)
         context.ensureActive()
         if (directory(row.volume) != root) fail(DownloadFailure.Storage)
         Files.move(partial, final, ATOMIC_MOVE)

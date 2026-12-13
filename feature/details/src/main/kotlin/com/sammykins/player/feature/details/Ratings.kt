@@ -25,13 +25,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.core.net.toUri
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PlayerButton
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
@@ -91,14 +92,19 @@ private fun Ratings(ratings: List<TitleRating>) {
                     else -> "$site critics"
                 }
             RatingButton(
-                ButtonAction(label, { selected = rating }, logo?.let { ImageVector.vectorResource(it) }),
+                ButtonAction(
+                    label,
+                    { selected = rating },
+                    logo?.let { ImageVector.vectorResource(it) },
+                    cue = Cue.Open,
+                ),
                 Modifier.semantics { contentDescription = "$source $score, reviews" },
             )
         }
     }
     selected?.let { rating ->
         if (rating.reviews is ReviewPage.RottenTomatoes) {
-            Dialog({ selected = null }) { Panel { Loading(Modifier.padding(24.dp)) } }
+            PlayerDialog({ selected = null }) { Panel { Loading(Modifier.padding(24.dp)) } }
         }
         LaunchedEffect(rating) {
             val url = withContext(Dispatchers.IO) { rating.reviewUrl() }
@@ -122,7 +128,7 @@ private fun Ratings(ratings: List<TitleRating>) {
         }
     }
     scan?.let { url ->
-        Dialog({ scan = null }) { ReviewCode(url) { scan = null } }
+        PlayerDialog({ scan = null }) { ReviewCode(url) { scan = null } }
     }
 }
 
@@ -140,7 +146,7 @@ private fun ReviewCode(
         ) {
             PlayerText("Scan to read reviews", style = PlayerTheme.type.title)
             QrCode(url, Modifier.size(200.dp).semantics { contentDescription = url })
-            PlayerButton(ButtonAction("Done", close), Modifier.focusRequester(focus))
+            PlayerButton(ButtonAction("Done", close, cue = Cue.Back), Modifier.focusRequester(focus))
         }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }

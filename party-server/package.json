@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "scripts": {"start": "node room.mjs"},
+  "dependencies": {"ws": "8.23.2"}
+}

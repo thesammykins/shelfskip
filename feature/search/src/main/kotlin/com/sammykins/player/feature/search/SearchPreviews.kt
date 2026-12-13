@@ -3,6 +3,7 @@ package com.sammykins.player.feature.search
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.sammykins.player.core.designsystem.DisplayProfile
+import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
@@ -25,8 +26,9 @@ private fun SearchPreview(
     state: SearchState,
     profile: DisplayProfile = DisplayProfile.Tv,
     editing: Boolean = false,
+    input: Input = Input.Remote,
 ) {
-    PlayerTheme(profile = profile) {
+    PlayerTheme(profile = profile, input = input) {
         SearchScreen(
             state,
             listOf(NavDestination("Library", PlayerIcons.Library), NavDestination("Search", PlayerIcons.Search)),
@@ -62,6 +64,11 @@ private fun SearchErrorPreview() = SearchPreview(SearchState.Error("Signal"))
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun SearchResultsPreview() = SearchPreview(sampleResults)
+
+@Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
+@Preview(widthDp = 360, heightDp = 720)
+@Composable
+private fun SearchPhonePreview() = SearchPreview(sampleResults, input = Input.Touch)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

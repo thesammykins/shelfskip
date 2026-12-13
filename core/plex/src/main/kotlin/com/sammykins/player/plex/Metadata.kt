@@ -10,6 +10,7 @@ import com.sammykins.player.model.ExtraKind
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
+import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
@@ -236,9 +237,43 @@ private fun JsonObject.version(
                 previews = part.text("indexes")?.split(',')?.contains("sd") == true,
                 roles = streams.trackRoles(),
                 edition = edition,
+                durationMs = part.text("duration")?.toLongOrNull() ?: text("duration")?.toLongOrNull(),
+                bitrateKbps = number("bitrate")?.takeIf { it > 0 },
+                sidecars = streams.mapNotNull { it.sidecar() }.distinctBy { it.id },
             )
         }
     return MediaVersion(required("id").toLong(), text("container"), parts, library, chapters, markers)
+}
+
+private fun JsonObject.sidecar(): Sidecar? {
+    if (number("streamType") != 3) return null
+    val id = text("id")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+    val path = "/library/streams/$id"
+    val key = text("key") ?: return null
+    val format =
+        when (text("codec")?.lowercase()) {
+            "srt", "subrip" -> {
+                Sidecar.Format.Srt.takeIf { key == path || key == "$path.srt" }
+            }
+
+            "vtt", "webvtt" -> {
+                Sidecar.Format.WebVtt.takeIf {
+                    key == path || key == "$path.vtt" || key == "$path.webvtt"
+                }
+            }
+
+            else -> {
+                null
+            }
+        } ?: return null
+    return Sidecar(
+        id,
+        format,
+        text("languageTag") ?: text("languageCode"),
+        text("title") ?: text("displayTitle"),
+        flag("forced"),
+        flag("hearingImpaired"),
+    )
 }
 
 // Plex's stream index isn't a Matroska TrackNumber. Include unflagged siblings in the
@@ -247,7 +282,7 @@ private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
     if (none { it.flag("comment") || it.flag("hearingImpaired") }) return emptyMap()
     val roles = mutableMapOf<TrackSignature, TrackRoles?>()
     for (stream in this) {
-        if (stream.number("index") == null) continue
+        if (stream.number("index") == null || stream.text("key") != null) continue
         val channels =
             when (stream.number("streamType")) {
                 2 -> stream.number("channels")?.takeIf { it > 0 } ?: continue
@@ -265,7 +300,7 @@ private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
 }
 
 private fun JsonObject.track(media: JsonObject): Track? {
-    val id = required("id").toLong()
+    val id = if (number("streamType") == 3) text("id")?.toLongOrNull() ?: return null else required("id").toLong()
     val title = text("title")
     val label = text("displayTitle") ?: title
     val language = text("languageCode") ?: text("language")
@@ -282,7 +317,8 @@ private fun JsonObject.track(media: JsonObject): Track? {
                 }
             val width = number("width") ?: media.number("width") ?: 0
             val height = number("height") ?: media.number("height") ?: 0
-            Track.Video(id, label, language, codec, VideoFormat(width, height, number("bitDepth"), range))
+            val rate = text("frameRate")?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0 }
+            Track.Video(id, label, language, codec, VideoFormat(width, height, number("bitDepth"), range), rate)
         }
 
         2 -> {

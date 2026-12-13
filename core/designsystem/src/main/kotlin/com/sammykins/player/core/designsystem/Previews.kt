@@ -49,6 +49,57 @@ private class LookProvider : PreviewParameterProvider<PreviewLook> {
         }
 }
 
+@Preview(device = TV)
+@Composable
+private fun ConnectionPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        Connecting("Living room")
+    }
+}
+
+/** Give a dialog body the loose constraints it gets in its own window. */
+@Composable
+fun DialogPreview(
+    modifier: Modifier = Modifier,
+    profile: DisplayProfile = DisplayProfile.Tv,
+    input: Input = Input.Remote,
+    content: @Composable () -> Unit,
+) {
+    PlayerTheme(profile, input = input) {
+        PlayerBackground(modifier) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+        }
+    }
+}
+
+@Preview(widthDp = 848, heightDp = 404)
+@Composable
+private fun MenuFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        PlayerBackground {
+            Row(Modifier.padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                ChoiceMenu(
+                    "Sort by",
+                    listOf("Title", "Date added ↓", "Release date", "Rating", "Last watched"),
+                    "Date added ↓",
+                    { it },
+                    choose = {},
+                )
+                MenuPanel("Playback") {
+                    PreferenceRow("Speed", "1.25×", {})
+                    PreferenceRow("Sleep timer", "End of episode", {})
+                    ChoiceRow("English", "5.1", true, {})
+                    ChoiceRow("English commentary", "Stereo", false, {})
+                }
+            }
+        }
+    }
+}
+
 @Preview(widthDp = 360, heightDp = 88)
 @Composable
 private fun RatingFocus(
@@ -139,6 +190,7 @@ private val Destinations =
         NavDestination("Library", PlayerIcons.Library),
         NavDestination("Search", PlayerIcons.Search),
         NavDestination("Downloads", PlayerIcons.Download),
+        NavDestination("Settings", PlayerIcons.Settings),
     )
 
 @Composable
@@ -149,7 +201,7 @@ private fun DetailActions(focus: FocusRequester) {
             listOf(
                 ButtonAction("Resume", {}, PlayerIcons.Play, primary = true),
                 ButtonAction("Start over", {}),
-                ButtonAction("Download", {}, PlayerIcons.Download),
+                ButtonAction("Downloading", {}, PlayerIcons.Download, iconOnly = true, progress = 0.64f),
                 ButtonAction("More", {}),
             ),
             Modifier.focusRequester(focus),
@@ -189,8 +241,8 @@ private fun ComponentsPreview(
                         Panel(Modifier.width(300.dp)) {
                             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 PlayerText("Downloading · 4.2 of 61 GB", style = PlayerTheme.type.title)
-                                DownloadProgress({ 0.42f })
-                                DownloadProgress({ 0.7f }, dense = true)
+                                MediaProgress(4.2f / 61, active = true)
+                                ResumeLine(1_800_000L, 2_640_000L)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -294,19 +346,16 @@ private fun HomeShellPreview(
                 destinations = Destinations,
                 selected = 0,
                 onSelect = {},
-                artwork = { FakeArtwork(PreviewSeeds[0]) },
-                hero = {
+                content = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         PlayerText("A Title", style = PlayerTheme.type.hero)
                         PlayerText("2024 · 2 h 14 min · 4K · Dolby Vision · Dolby Atmos")
                         DetailActions(focus)
-                    }
-                },
-                rows = {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        repeat(
-                            6,
-                        ) { MediaCard(onClick = {}, Modifier.width(72.dp)) { FakeArtwork(PreviewSeeds[it % 3]) } }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            repeat(
+                                6,
+                            ) { MediaCard(onClick = {}, Modifier.width(72.dp)) { FakeArtwork(PreviewSeeds[it % 3]) } }
+                        }
                     }
                 },
             )
@@ -377,9 +426,7 @@ private fun RailFocusedPreview(
                 destinations = Destinations,
                 selected = 1,
                 onSelect = {},
-                artwork = { FakeArtwork(PreviewSeeds[2]) },
-                hero = { PlayerText("Library", style = PlayerTheme.type.hero) },
-                rows = {},
+                content = { PlayerText("Library", style = PlayerTheme.type.hero) },
             )
         }
     }

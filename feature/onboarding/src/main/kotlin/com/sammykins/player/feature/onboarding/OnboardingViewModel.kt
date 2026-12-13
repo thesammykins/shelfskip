@@ -3,6 +3,7 @@ package com.sammykins.player.feature.onboarding
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.HomeUser
 import com.sammykins.player.plex.PlexAccount
@@ -34,6 +35,12 @@ private fun monitor(event: String) {
 
 private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
+data class Connection(
+    val server: PlexServer,
+    val viewer: String,
+    val arrival: HomeArrival?,
+)
+
 /** Links this box to a Plex account, picks a server and connects; on later launches it only connects. */
 internal class OnboardingViewModel(
     private val session: PlexSession,
@@ -41,7 +48,7 @@ internal class OnboardingViewModel(
     private val mutableState = MutableStateFlow<OnboardingState>(OnboardingState.Starting)
     val state: StateFlow<OnboardingState> = mutableState
 
-    private val connections = Channel<Pair<PlexServer, String>>(Channel.CONFLATED)
+    private val connections = Channel<Connection>(Channel.CONFLATED)
     val connected = connections.receiveAsFlow()
     private val offline = Channel<String>(Channel.CONFLATED)
     val downloads = offline.receiveAsFlow()
@@ -154,7 +161,12 @@ internal class OnboardingViewModel(
         offline.trySend(session.home.storageId(machine, last))
     }
 
-    fun showUsers() {
+    fun backToUsers() {
+        val current = state.value
+        if (current == OnboardingState.NoAccess || (current is OnboardingState.Pin && !current.checking)) showUsers()
+    }
+
+    private fun showUsers() {
         pin = ""
         choices = emptyList()
         mutableState.value = users
@@ -167,14 +179,17 @@ internal class OnboardingViewModel(
     }
 
     fun key(key: Char) {
-        if (state.value !is OnboardingState.Pin) return
+        val current = state.value as? OnboardingState.Pin ?: return
+        if (current.checking) return
         pin = if (key == '⌫') pin.dropLast(1) else pin + key
-        if (pin.length == 4) unlock(pin) else mutableState.value = OnboardingState.Pin(selected, pin.length)
+        val next = OnboardingState.Pin(selected, pin.length)
+        mutableState.value = next
+        if (next.checking) unlock(pin)
     }
 
     private fun unlock(code: String?) {
         pin = ""
-        mutableState.value = OnboardingState.Starting
+        if (code == null) mutableState.value = OnboardingState.Starting
         step {
             val saved = session.saved()
             if (users.offline) {
@@ -188,6 +203,7 @@ internal class OnboardingViewModel(
                 val member = io { checkNotNull(session.account()).switchUser(selected, code) }
                 if (member != null) {
                     io { session.home.record(selected, code) }
+                    mutableState.value = OnboardingState.Starting
                     choose(member, saved?.identifier)
                     return@step
                 }
@@ -261,16 +277,19 @@ internal class OnboardingViewModel(
     private suspend fun connect(choice: ServerChoice) {
         mutableState.value = OnboardingState.Connecting(choice.name)
         val storageId = session.home.storageId(choice.identifier, selected)
-        cachedHome.value = CachedHome(io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() })
-        val server =
+        val snapshot = io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() }
+        cachedHome.value = CachedHome(snapshot)
+        val connection =
             io {
                 monitor("plex-identity-start")
-                choice.connect(storageId).also {
-                    monitor("plex-identity-matched")
-                    session.home.save(selected, viewer)
-                    session.save(choice, it)
-                }
+                val server = choice.connect(storageId)
+                monitor("plex-identity-matched")
+                session.home.save(selected, viewer)
+                val first = session.save(choice, server)
+                // Cached shelves already have focus. Never cover them when the live connection catches up.
+                val arrival = if (snapshot == null) HomeArrival(choice.name, first) else null
+                Connection(server, selected.title, arrival)
             }
-        connections.send(server to selected.title)
+        connections.send(connection)
     }
 }

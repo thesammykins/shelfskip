@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,9 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +62,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -87,6 +87,7 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
+import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PanelOver
 import com.sammykins.player.core.designsystem.PanelShape
@@ -106,6 +107,8 @@ import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.SavedChapter
 import com.sammykins.player.model.Artwork
@@ -143,20 +146,20 @@ class PlaybackRemote {
     class Controls internal constructor(
         val title: String,
         val playing: Boolean,
+        val thumbnail: String?,
+        val remainingMs: () -> Long,
         val toggle: () -> Unit,
         val close: () -> Unit,
     )
 }
 
+private data class Countdown(
+    val remaining: Int,
+    val total: Int,
+)
+
 /** The dock control that takes focus when the dock appears. */
 private enum class Target { Play, Timeline, Audio, Subtitles, Options, Chapters, Stats }
-
-private fun time(ms: Long): String {
-    val seconds = ms.coerceAtLeast(0) / 1000
-    val minutes = (seconds % 3600 / 60).toString()
-    val rest = (seconds % 60).toString().padStart(2, '0')
-    return if (seconds >= 3600) "${seconds / 3600}:${minutes.padStart(2, '0')}:$rest" else "$minutes:$rest"
-}
 
 private fun List<Chapter>.at(ms: Long) = indexOfLast { it.startMs <= ms }
 
@@ -243,12 +246,17 @@ fun PlayerRoute(
         }
     }
     if (remote != null) {
-        DisposableEffect(remote, engine, state, title.name, leaving) {
+        DisposableEffect(remote, engine, state, title, leaving) {
             if (!leaving && (state == PlaybackState.Playing || state == PlaybackState.Paused)) {
+                val art = title.still ?: title.backdrop ?: title.poster
                 remote.current =
                     PlaybackRemote.Controls(
                         title.name,
                         state == PlaybackState.Playing,
+                        thumbnail =
+                            savedChapters.firstNotNullOfOrNull { it.thumbnail?.absolutePath }
+                                ?: art?.let { server?.artworkUrl(it, 224, 126)?.toString() },
+                        remainingMs = { title.durationMs - engine.positionMs },
                         toggle = {
                             if (engine.state.value == PlaybackState.Playing) {
                                 engine.pause()
@@ -310,7 +318,12 @@ fun PlayerRoute(
     val sleepTimer by model.sleepTimer.collectAsState()
     val seconds = cues.autoplay.seconds.takeIf { sleepTimer == SleepTimer.Off && !model.finalCreditsSkipped }
     var countdown by remember(engine, seconds) {
-        mutableStateOf(seconds?.let { ((model.countdownRemainingMs ?: (it * 1_000L)) + 999).div(1_000).toInt() })
+        mutableStateOf(
+            seconds?.let {
+                val remaining = model.countdownRemainingMs ?: (it * 1_000L)
+                Countdown(((remaining + 999) / 1_000).toInt(), it)
+            },
+        )
     }
     val load by rememberUpdatedState(loadNext)
     val handOver by rememberUpdatedState(onNext)
@@ -378,7 +391,7 @@ fun PlayerRoute(
             while (true) {
                 val left = remaining - started.elapsedNow().inWholeMilliseconds
                 if (left <= 0) break
-                countdown = ((left + 999) / 1_000).toInt()
+                countdown = Countdown(((left + 999) / 1_000).toInt(), tickingSeconds)
                 delay((left - 1) % 1_000 + 1)
             }
             // The engine or timer can change just before Compose cancels this effect.
@@ -495,6 +508,7 @@ fun PlayerRoute(
             },
             title = title,
             position = position,
+            rate = engine.speed.rate,
             tracks = tracks,
             options = { close ->
                 Box(Modifier.onGloballyPositioned { panelLeft = it.positionInWindow().x.toInt() }) {
@@ -604,13 +618,14 @@ private fun PlayerScreen(
     otherVersion: (() -> Unit)?,
     options: @Composable (() -> Unit) -> Unit,
     now: () -> Long = { position },
+    rate: Float = 1f,
     frame: (@Composable (Long) -> Unit)? = null,
     chapterImage: @Composable (Int, Chapter) -> Unit = { _, _ -> },
     initialPreview: Long? = null,
     initialTab: Int = 0,
     cue: Cue? = null,
     next: Title? = null,
-    countdown: Int? = null,
+    countdown: Countdown? = null,
     skip: (Marker) -> Unit = {},
     playNext: () -> Unit = {},
     dismissCue: () -> Unit = {},
@@ -644,6 +659,7 @@ private fun PlayerScreen(
         when {
             showStats && !terminal && controls == Controls.Hidden && !touchLocked -> toggleStats()
             showStats && controls == Controls.Dock && preview == null -> show(Controls.Hidden)
+            !terminal && controls == Controls.Shelf -> dock(target)
             touchBack -> exit()
             shownCue != null -> dismissCue()
             terminal || controls == Controls.Hidden -> exit()
@@ -682,7 +698,7 @@ private fun PlayerScreen(
                     if (shownCue is Cue.UpNext) return@onPreviewKeyEvent false
                     if (down) {
                         val step = if (key == Key.DirectionLeft) -10_000 else 10_000
-                        preview = (position + step).coerceIn(0, title.durationMs)
+                        preview = (now() + step).coerceIn(0, title.durationMs)
                         dock(Target.Timeline)
                     }
                 }
@@ -738,19 +754,23 @@ private fun PlayerScreen(
         val notice: (@Composable () -> Unit)? =
             if (terminal) {
                 {
-                    Panel(over = PanelOver.Video) {
-                        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Panel(Modifier.widthIn(max = 520.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
+                        Column(
+                            Modifier.panelScroll().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
                             val cannotShow = state == PlaybackState.CannotShowHdrCorrectly
                             val failure = state as? PlaybackState.Failed
+                            val stoppedAt = remember(state) { now() }
                             val action =
                                 when {
                                     failure?.recovery == Recovery.RetryOriginal -> {
-                                        ButtonAction("Retry original", retry)
+                                        ButtonAction("Retry original", retry, PlayerIcons.Refresh, primary = true)
                                     }
 
                                     cannotShow || failure?.recovery == Recovery.ChooseVersion ||
                                         failure?.recovery == Recovery.MissingOriginal -> {
-                                        otherVersion?.let { ButtonAction("Play another version", it) }
+                                        otherVersion?.let { ButtonAction("Play another version", it, primary = true) }
                                     }
 
                                     else -> {
@@ -765,8 +785,15 @@ private fun PlayerScreen(
                                     failure?.recovery == Recovery.ChooseVersion -> "This version couldn’t be decoded"
                                     else -> "Playback failed: ${failure?.reason}"
                                 },
+                                style = PlayerTheme.type.headline,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (stoppedAt > 0) {
+                                PlayerText("${title.name} · ${time(stoppedAt)}", style = PlayerTheme.type.title)
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 if (action != null) PlayerButton(action, Modifier.focusRequester(focus))
                                 PlayerButton(
                                     ButtonAction("Go back", exit),
@@ -867,10 +894,9 @@ private fun PlayerScreen(
                 }
             },
             dock = {
-                val touchShelf = touch() && controls == Controls.Shelf
-                Column(if (touchShelf) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
-                    // Chapter names and times need the timeline's space on a landscape phone.
-                    if (!touchShelf) {
+                val browsing = controls == Controls.Shelf
+                Column(if (browsing && touch()) Modifier.panelScroll() else Modifier) {
+                    if (!browsing) {
                         val header by animateFloatAsState(
                             if (preview ==
                                 null
@@ -951,50 +977,58 @@ private fun PlayerScreen(
                             },
                             preview =
                                 previewing?.let { ms ->
-                                    val caption = chapters.name(chapters.at(ms))
-                                    if (frame == null && caption == null) return@let null
-                                    { ScrubPreview(caption, image = frame?.let { { it(ms) } }) }
+                                    {
+                                        ScrubPreview(
+                                            ms,
+                                            chapters.name(chapters.at(ms)),
+                                            image = frame?.let { { it(ms) } },
+                                        )
+                                    }
                                 },
                         )
                         Row(
                             Modifier.fillMaxWidth().padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            PlayerText(time(shown), style = PlayerTheme.type.caption)
-                            Spacer(Modifier.weight(1f))
-                            PlayerText(
-                                "Ends ${endsAt(title.durationMs - shown)}",
-                                Modifier.padding(end = 12.dp),
-                                style = PlayerTheme.type.caption,
-                                color = PlayerTheme.colors.onSurfaceVariant,
-                            )
-                            PlayerText("−${time(title.durationMs - shown)}", style = PlayerTheme.type.caption)
+                            PlayerText(time(shown), style = PlayerTheme.type.readout)
+                            Box(
+                                Modifier.weight(1f).padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                PlayerText(
+                                    "Ends ${endsAt(((title.durationMs - shown) / rate).toLong())}",
+                                    style = PlayerTheme.type.caption,
+                                    color = PlayerTheme.colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            PlayerText("${time(title.durationMs - shown + 999)} left", style = PlayerTheme.type.readout)
                         }
                         Spacer(Modifier.height(12.dp))
-                    }
-                    DockToolbar(
-                        controls,
-                        chapters,
-                        chapter,
-                        playing,
-                        tracks,
-                        targets,
-                        { target = it },
-                        show,
-                        toggle,
-                        showStats,
-                        {
-                            toggleStats()
-                            show(Controls.Hidden)
-                        },
-                        seek,
-                        exit,
-                    ) {
-                        currentPosition
+                        DockToolbar(
+                            controls,
+                            chapters,
+                            chapter,
+                            playing,
+                            tracks,
+                            targets,
+                            { target = it },
+                            show,
+                            toggle,
+                            showStats,
+                            {
+                                toggleStats()
+                                show(Controls.Hidden)
+                            },
+                            seek,
+                            exit,
+                        ) {
+                            currentPosition
+                        }
                     }
                     // Fade and slide only: the default expand would lay out the whole dock again every frame.
                     AnimatedVisibility(
-                        controls == Controls.Shelf,
+                        browsing,
                         enter =
                             fadeIn(PlayerTheme.effects()) + slideInVertically(PlayerTheme.defaultSpatial()) { it / 4 },
                         exit = fadeOut(PlayerTheme.effects()),
@@ -1050,7 +1084,7 @@ private fun SkipButton(
 @Composable
 private fun UpNextCard(
     episode: Title,
-    seconds: Int?,
+    countdown: Countdown?,
     still: @Composable () -> Unit,
     play: () -> Unit,
     cancel: () -> Unit,
@@ -1059,17 +1093,18 @@ private fun UpNextCard(
     skipFocus: FocusRequester,
     onSkipFocus: (Boolean) -> Unit,
 ) {
-    Panel(Modifier.width(456.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
+    val large = LocalDensity.current.fontScale > 1.3f
+    Panel(Modifier.width(if (large) 520.dp else 470.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
         Row(
             Modifier.padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(144.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) { still() }
+            if (!large) Box(Modifier.width(144.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) { still() }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PlayerText(
-                    seconds?.let { "Next episode in $it" } ?: "Next episode",
-                    style = PlayerTheme.type.caption,
+                    countdown?.let { "Next episode in ${it.remaining} s" } ?: "Next episode",
+                    style = PlayerTheme.type.readout,
                     color = PlayerTheme.colors.onSurfaceVariant,
                 )
                 val number =
@@ -1083,6 +1118,13 @@ private fun UpNextCard(
                     style = PlayerTheme.type.title,
                     maxLines = 1,
                 )
+                if (countdown != null) {
+                    MediaProgress(
+                        countdown.remaining.toFloat() / countdown.total,
+                        Modifier.padding(top = 4.dp),
+                        active = true,
+                    )
+                }
                 ButtonGroup(
                     listOf(
                         ButtonAction("Play now", play, PlayerIcons.Play, primary = true),
@@ -1132,8 +1174,11 @@ private fun DockToolbar(
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // Reserve the icon buttons first, including Close on TV, even for long track names.
         val trackSpace = maxWidth - (if (touch()) 360.dp else 412.dp) + if (chapters.isEmpty()) 104.dp else 0.dp
-        val compact = trackSpace < 300.dp
-        val audioWidth = (trackSpace - 120.dp).coerceIn(48.dp, 220.dp)
+        val fontScale = LocalDensity.current.fontScale
+        val languageWidth = 64.dp + 60.dp * fontScale
+        val compact = trackSpace < maxOf(300.dp, languageWidth * 2)
+        val audioWidth = (trackSpace - languageWidth).coerceIn(48.dp, 220.dp)
+        val showFormat = audioWidth >= 220.dp * fontScale
         PlayerToolbar(
             Modifier.onPreviewKeyEvent {
                 if (it.key == Key.DirectionDown && controls == Controls.Dock) {
@@ -1177,7 +1222,7 @@ private fun DockToolbar(
             val subtitles = tracks.filter { !it.audio }
             ToolbarButton(
                 PlayerIcons.Audio,
-                if (compact) null else audio.firstOrNull { it.selected }?.audioLabel(audioWidth >= 220.dp) ?: "Audio",
+                if (compact) null else audio.firstOrNull { it.selected }?.audioLabel(showFormat) ?: "Audio",
                 { show(Controls.Audio) },
                 mark(Target.Audio).widthIn(max = audioWidth),
             )
@@ -1209,8 +1254,9 @@ private fun DockToolbar(
 
 @Composable
 internal fun PlayerPanel(
+    title: String,
+    close: () -> Unit,
     modifier: Modifier = Modifier,
-    header: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val inspecting = LocalInspectionMode.current
@@ -1225,12 +1271,12 @@ internal fun PlayerPanel(
         shape = PanelShape.Floating,
     ) {
         Column(Modifier.padding(horizontal = 12.dp)) {
-            header?.invoke()
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayerText(title, Modifier.weight(1f), style = PlayerTheme.type.title)
+                ToolbarButton(PlayerIcons.ClosePlayer, null, close, Modifier.semantics { contentDescription = "Back" })
+            }
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(
-                    top = if (header == null) 16.dp else 4.dp,
-                    bottom = 16.dp,
-                ),
+                Modifier.panelScroll().padding(top = 4.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 content()
@@ -1241,14 +1287,17 @@ internal fun PlayerPanel(
 
 /** Audio and subtitles in one sheet from the right. It opens on the track in use of the kind asked for. */
 @Composable
-private fun TrackSheet(
+internal fun TrackSheet(
     tracks: List<PlaybackTrack>,
     audioFirst: Boolean,
     select: (PlaybackTrack?) -> Unit,
+    title: String = "Audio & subtitles",
     close: () -> Unit,
 ) {
     val start = remember { FocusRequester() }
     PlayerPanel(
+        title,
+        close,
         Modifier.onPreviewKeyEvent {
             if (it.key != Key.DirectionLeft) return@onPreviewKeyEvent false
             if (it.type == KeyEventType.KeyDown) close()
@@ -1293,14 +1342,14 @@ private fun TrackSheet(
                 track.format(),
                 track.selected,
                 { select(track) },
-                focusIf(!audioFirst && i == shownSubtitles),
+                focusIf((!audioFirst || audio.isEmpty()) && i == shownSubtitles),
             )
         }
     }
     LaunchedEffect(Unit) { start.requestFocus() }
 }
 
-/** Under the toolbar: the film's chapters, each with a frame, and the film's details. */
+/** Chapters and info take the toolbar's place until the viewer goes back or picks a frame. */
 @Composable
 private fun Shelf(
     title: Title,
@@ -1327,7 +1376,8 @@ private fun Shelf(
             },
             selectedTabModifier = if (tabs[tab] == "Info") Modifier.focusRequester(first) else Modifier,
         )
-        Box(Modifier.fillMaxWidth().height(172.dp)) {
+        val large = LocalDensity.current.fontScale > 1.3f
+        Box(Modifier.fillMaxWidth().height(if (large) 244.dp else 216.dp)) {
             if (tabs[tab] == "Chapters") {
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
                 LazyRow(
@@ -1337,7 +1387,7 @@ private fun Shelf(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     itemsIndexed(chapters) { i, chapter ->
-                        Column(Modifier.width(168.dp)) {
+                        Column(Modifier.width(224.dp)) {
                             MediaCard(
                                 { jump(chapter.startMs) },
                                 if (i == current.coerceAtLeast(0)) Modifier.focusRequester(first) else Modifier,
@@ -1388,7 +1438,7 @@ private fun Example(
     input: Input = Input.Remote,
     videoOnly: Boolean = false,
     options: Options = Options(),
-    countdown: Int? = 7,
+    countdown: Countdown? = Countdown(7, 10),
     touchLocked: Boolean = false,
     stats: PlaybackStats? = null,
 ) = PlayerTheme(profile, layout, input = input) {
@@ -1539,6 +1589,10 @@ private fun Paused() = Example(PlaybackState.Paused)
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable
 private fun PhoneDock() = Example(PlaybackState.Playing, input = Input.Touch)
+
+@Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
+@Composable
+private fun PhoneScrubbing() = Example(PlaybackState.Playing, input = Input.Touch, preview = 2_590_000)
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable

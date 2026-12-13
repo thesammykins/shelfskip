@@ -1,6 +1,7 @@
 package com.sammykins.player.core.downloads
 
 import com.sammykins.player.model.DownloadQuality
+import com.sammykins.player.model.SubtitleSource
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -125,6 +126,7 @@ class OriginalResponse(
     val chapters: Sequence<DownloadChapter> = emptySequence(),
     /** A changed source always starts at byte zero, even if its size didn't change. */
     val replacement: Replacement? = null,
+    val subtitles: List<SubtitleSource> = emptyList(),
     val verifyConversion: ((Path) -> Boolean)? = null,
 ) : Closeable {
     override fun close() = body.close()

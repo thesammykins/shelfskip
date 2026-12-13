@@ -1,6 +1,5 @@
 package com.sammykins.player.feature.details
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,10 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.sammykins.player.core.designsystem.Avatar
 import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.avatarShape
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
@@ -70,6 +74,7 @@ internal fun CastAndCrew(
         }
     val target = people.indexOf(restore)
     val row = rememberLazyListState(initialFirstVisibleItemIndex = target.coerceAtLeast(0))
+    PrefetchArtwork(row) { people.getOrNull(it)?.photo?.let(portrait) }
     val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxWidth()) {
         PlayerText("Cast & Crew", Modifier.padding(start = 12.dp), style = PlayerTheme.type.title)
@@ -107,26 +112,29 @@ private fun CreditCard(
     val reveal = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(focused) { if (focused) reveal.bringIntoView() }
-    Column(modifier.width(96.dp).bringIntoViewRequester(reveal).padding(bottom = 6.dp)) {
+    val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.65f)
+    val variant = credit.id?.toInt() ?: 0
+    Column(modifier.width(96.dp * scale).bringIntoViewRequester(reveal).padding(bottom = 6.dp)) {
         MediaCard(
             onClick = open,
             aspectRatio = 1f,
+            shape = if (url == null) avatarShape(variant) else CircleShape,
             modifier =
                 Modifier
-                    .width(80.dp)
+                    .width(80.dp * scale)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = "${credit.name}, ${credit.role}" },
         ) {
-            Box(Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer), Alignment.Center) {
-                PlayerText(
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Avatar(
                     credit.name
                         .split(' ')
                         .filter(String::isNotBlank)
                         .take(2)
                         .joinToString("") { it.take(1) },
                     Modifier.clearAndSetSemantics {},
-                    style = PlayerTheme.type.headline,
-                    color = PlayerTheme.colors.onPrimaryContainer,
+                    size = 80.dp * scale,
+                    variant = variant,
                 )
                 if (url != null) {
                     AsyncImage(

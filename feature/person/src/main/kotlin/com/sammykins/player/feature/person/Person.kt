@@ -4,13 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,23 +22,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.Avatar
+import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
+import com.sammykins.player.core.designsystem.CatalogTheme
+import com.sammykins.player.core.designsystem.CatalogThumbnail
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.PlayerBackground
+import com.sammykins.player.core.designsystem.PlayerButton
+import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Title
@@ -83,13 +99,14 @@ private class PersonModel(
 @Composable
 fun PersonRoute(
     server: PlexServer,
-    name: String,
-    job: Credit.Job,
-    id: Long?,
+    credit: Credit,
+    from: String,
+    onBack: () -> Unit,
     onOpenTitle: (String) -> Unit,
 ) {
-    val model = viewModel { PersonModel { server.filmography(job, id, name) } }
-    PersonScreen(name, job, model.state, model.returnTo, model::load, { server.artworkUrl(it, 240, 360).toString() }) {
+    val model = viewModel { PersonModel { server.filmography(credit.job, credit.id, credit.name) } }
+    val poster = { art: Artwork -> server.artworkUrl(art, 288, 432).toString() }
+    PersonScreen(credit, from, onBack, model.state, model.returnTo, model::load, poster) {
         model.returnTo = it
         onOpenTitle(it)
     }
@@ -97,35 +114,55 @@ fun PersonRoute(
 
 @Composable
 private fun PersonScreen(
-    name: String,
-    job: Credit.Job,
+    credit: Credit,
+    from: String,
+    onBack: () -> Unit,
     state: PersonState,
     restore: String?,
     retry: () -> Unit,
     poster: (Artwork) -> String?,
     open: (String) -> Unit,
 ) {
-    PlayerBackground {
-        Column(Modifier.fillMaxSize().catalogInsets()) {
-            PlayerText(name, Modifier.padding(horizontal = 10.dp), style = PlayerTheme.type.headline, maxLines = 2)
-            PlayerText(job.name, Modifier.padding(horizontal = 10.dp), color = PlayerTheme.colors.onSurfaceVariant)
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                when (state) {
-                    PersonState.Loading -> {
-                        Loading()
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    CatalogTheme(image) {
+        PlayerBackground {
+            Column(Modifier.fillMaxSize().catalogInsets()) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (LocalDensity.current.fontScale < 1.6f) {
+                        Box(Modifier.size(80.dp)) {
+                            Avatar(credit.name.take(1), size = 80.dp, variant = credit.id?.toInt() ?: 0)
+                            CatalogThumbnail(credit.photo?.let(poster), {}, Modifier.clip(CircleShape))
+                        }
                     }
-
-                    PersonState.Failed -> {
-                        val focus = remember { FocusRequester() }
-                        CatalogMessage("Can’t reach Plex.", Modifier.focusRequester(focus), retry)
-                        LaunchedEffect(Unit) { focus.requestFocus() }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlayerText(credit.name, style = PlayerTheme.type.hero, maxLines = 2)
+                        PlayerButton(
+                            ButtonAction("${credit.job.name} · $from", onBack, PlayerIcons.Back, cue = Cue.Back),
+                        )
                     }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when (state) {
+                        PersonState.Loading -> {
+                            Loading()
+                        }
 
-                    is PersonState.Ready -> {
-                        if (state.titles.isEmpty()) {
-                            CatalogMessage("No titles in this library.")
-                        } else {
-                            Filmography(state.titles, restore, poster, open)
+                        PersonState.Failed -> {
+                            val focus = remember { FocusRequester() }
+                            CatalogMessage("Can’t reach Plex.", Modifier.focusRequester(focus), retry)
+                            LaunchedEffect(Unit) { focus.requestFocus() }
+                        }
+
+                        is PersonState.Ready -> {
+                            if (state.titles.isEmpty()) {
+                                CatalogMessage("No titles in this library.")
+                            } else {
+                                Filmography(state.titles, restore, poster, open) { image = it }
+                            }
                         }
                     }
                 }
@@ -140,6 +177,7 @@ private fun Filmography(
     restore: String?,
     poster: (Artwork) -> String?,
     open: (String) -> Unit,
+    onPoster: (ImageBitmap?) -> Unit,
 ) {
     val groups =
         remember(titles) {
@@ -151,12 +189,32 @@ private fun Filmography(
                 }
             }
         }
-    val target = restore ?: titles.first().id
-    val grid = rememberLazyGridState()
+    val target = restore?.takeIf { id -> titles.any { it.id == id } } ?: titles.first().id
+    var selected by remember { mutableStateOf(target) }
+    val initial =
+        remember(groups, target) {
+            var position = 0
+            for (group in groups.values) {
+                val index = group.indexOfFirst { it.id == target }
+                if (index >= 0) return@remember position + if (index == 0) 0 else index + 1
+                position += group.size + 1
+            }
+            position
+        }
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = initial)
+    PrefetchArtwork(grid) { index ->
+        var position = index
+        for (group in groups.values) {
+            // Each group starts with a full-width heading.
+            if (position <= group.size) return@PrefetchArtwork group.getOrNull(position - 1)?.poster?.let(poster)
+            position -= group.size + 1
+        }
+        null
+    }
     val focus = remember { FocusRequester() }
     var placed by remember { mutableStateOf(false) }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(100.dp),
+        columns = GridCells.Adaptive(posterWidth),
         state = grid,
         modifier = Modifier.fillMaxSize().frostedEdges(grid, vertical = true),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 16.dp),
@@ -166,6 +224,8 @@ private fun Filmography(
         groups.forEach { (label, group) ->
             item(span = { GridItemSpan(maxLineSpan) }) { PlayerText(label, style = PlayerTheme.type.title) }
             items(group, key = { it.id }) { title ->
+                var image by remember(title.poster) { mutableStateOf<ImageBitmap?>(null) }
+                val start = if (title.id == target) Modifier.focusRequester(focus) else Modifier
                 CatalogPoster(
                     title = title.name,
                     subtitle =
@@ -194,7 +254,17 @@ private fun Filmography(
                         },
                     url = title.poster?.let(poster),
                     onClick = { open(title.id) },
-                    focusModifier = if (title.id == target) Modifier.focusRequester(focus) else Modifier,
+                    focusModifier =
+                        start.onFocusChanged {
+                            if (it.isFocused) {
+                                selected = title.id
+                                onPoster(image)
+                            }
+                        },
+                    onImage = {
+                        image = it
+                        if (selected == title.id) onPoster(it)
+                    },
                 )
                 if (title.id == target) LaunchedEffect(Unit) { if (!placed) placed = focus.requestFocus() }
             }
@@ -215,7 +285,8 @@ private fun Example(
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
 ) {
-    PlayerTheme(profile, input = input) { PersonScreen("Alex Chen", Credit.Job.Actor, state, null, {}, { null }, {}) }
+    val credit = Credit("Alex Chen", "Keeper", null, Credit.Job.Actor, null)
+    PlayerTheme(profile, input = input) { PersonScreen(credit, "Low Tide", {}, state, null, {}, { null }, {}) }
 }
 
 @Preview(widthDp = 960, heightDp = 540)

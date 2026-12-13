@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -24,11 +23,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -99,6 +96,7 @@ internal fun ClickSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    cue: Cue = Cue.Tap,
     shape: ClickableSurfaceShape = ClickableSurfaceDefaults.shape(),
     colors: ClickableSurfaceColors = ClickableSurfaceDefaults.colors(),
     scale: ClickableSurfaceScale = ClickableSurfaceDefaults.scale(),
@@ -108,10 +106,19 @@ internal fun ClickSurface(
     takesTouch: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val feedback = PlayerTheme.feedback
+    val click = feedback.action(cue, onClick)
+    val hold =
+        onLongClick?.let { action ->
+            {
+                feedback.longPress()
+                action()
+            }
+        }
     Surface(
-        onClick = onClick,
-        modifier = if (takesTouch) modifier.touchInput(interactionSource, onClick, onLongClick) else modifier,
-        onLongClick = onLongClick,
+        onClick = click,
+        modifier = if (takesTouch) modifier.touchInput(interactionSource, click, hold) else modifier,
+        onLongClick = hold,
         shape = shape,
         colors = colors,
         scale = scale,
@@ -129,6 +136,7 @@ internal fun SelectSurface(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    cue: Cue = Cue.Tap,
     shape: SelectableSurfaceShape = SelectableSurfaceDefaults.shape(),
     colors: SelectableSurfaceColors = SelectableSurfaceDefaults.colors(),
     scale: SelectableSurfaceScale = SelectableSurfaceDefaults.scale(),
@@ -137,10 +145,11 @@ internal fun SelectSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val click = PlayerTheme.feedback.action(cue, onClick)
     Surface(
         selected = selected,
-        onClick = onClick,
-        modifier = modifier.touchInput(interaction, onClick, null),
+        onClick = click,
+        modifier = modifier.touchInput(interaction, click, null),
         shape = shape,
         colors = colors,
         scale = scale,
@@ -161,7 +170,6 @@ internal fun Modifier.touchInput(
     onLongClick: (() -> Unit)?,
 ): Modifier {
     if (!touch()) return this
-    val haptics = LocalHapticFeedback.current
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)
     val hasLongClick = onLongClick != null
@@ -173,15 +181,7 @@ internal fun Modifier.touchInput(
                 val released = tryAwaitRelease()
                 interaction.emit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
             },
-            onLongPress =
-                if (hasLongClick) {
-                    {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        longClick?.invoke()
-                    }
-                } else {
-                    null
-                },
+            onLongPress = if (hasLongClick) ({ longClick?.invoke() }) else null,
             onTap = { click() },
         )
     }
@@ -234,7 +234,10 @@ internal fun clickColors(
 
 @Composable
 internal fun clickScale(focusedScale: Float): ClickableSurfaceScale =
-    ClickableSurfaceDefaults.scale(focusedScale = if (showsFocus()) focusedScale else 1f)
+    ClickableSurfaceDefaults.scale(focusedScale = if (focusLift()) focusedScale else 1f)
+
+@Composable
+private fun focusLift() = showsFocus() && LocalDisplayProfile.current != DisplayProfile.Glasses
 
 @Composable
 internal fun clickGlow(focusedGlow: Glow): ClickableSurfaceGlow =
@@ -296,7 +299,7 @@ internal fun selectColors(
 
 @Composable
 internal fun selectScale(focusedScale: Float): SelectableSurfaceScale =
-    SelectableSurfaceDefaults.scale(focusedScale = if (showsFocus()) focusedScale else 1f)
+    SelectableSurfaceDefaults.scale(focusedScale = if (focusLift()) focusedScale else 1f)
 
 @Composable
 internal fun selectGlow(focusedGlow: Glow): SelectableSurfaceGlow =
@@ -319,7 +322,3 @@ val focusRoom: Dp
     @Composable
     @ReadOnlyComposable
     get() = if (showsFocus()) 12.dp else 0.dp
-
-/** Fills the width on a touch screen, where the page is a phone's; under a remote applies [modifier]. */
-@Composable
-fun Modifier.fillWidthOnTouch(modifier: Modifier): Modifier = if (touch()) fillMaxWidth() else then(modifier)

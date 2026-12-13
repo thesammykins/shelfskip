@@ -136,25 +136,37 @@ enum class Resolution { UHD, FULL_HD, HD, SD, UNKNOWN }
 data class PlaybackQuality(
     val lowest: Resolution = Resolution.SD,
     val highest: Resolution = Resolution.UHD,
+    val target: () -> PlaybackTarget = { PlaybackTarget() },
 ) {
     init {
         require(lowest != Resolution.UNKNOWN && highest.ordinal <= lowest.ordinal)
     }
 
-    fun preferred(versions: List<MediaVersion>): MediaPart? =
-        versions.mapNotNull { it.parts.singleOrNull() }.firstOrNull { part ->
-            val resolution =
-                part.tracks
-                    .filterIsInstance<Track.Video>()
-                    .firstOrNull()
-                    ?.format
-                    ?.resolution ?: Resolution.UNKNOWN
-            accepts(resolution)
+    fun preferred(versions: List<MediaVersion>): MediaPart? {
+        val parts = versions.mapNotNull { it.parts.singleOrNull() }
+        val edition =
+            parts
+                .firstOrNull()
+                ?.edition
+                .orEmpty()
+                .trim()
+        if (parts.any {
+                !it.edition
+                    .orEmpty()
+                    .trim()
+                    .equals(edition, true)
+            }
+        ) {
+            return null
         }
+        val eligible = parts.filter { accepts(it.video?.format?.resolution ?: Resolution.UNKNOWN) }
+        if (eligible.size < 2) return eligible.singleOrNull()
+        return target().best(eligible)
+    }
 
     fun accepts(resolution: Resolution): Boolean =
         resolution.ordinal in highest.ordinal..lowest.ordinal ||
-            (resolution == Resolution.UNKNOWN && this == PlaybackQuality())
+            (resolution == Resolution.UNKNOWN && lowest == Resolution.SD && highest == Resolution.UHD)
 }
 
 sealed interface DynamicRange {
@@ -202,6 +214,7 @@ sealed interface Track {
         override val language: String?,
         val codec: String?,
         val format: VideoFormat,
+        val frameRate: Float? = null,
     ) : Track
 
     data class Audio(
@@ -242,11 +255,16 @@ data class MediaPart(
     val previews: Boolean = false,
     val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
     val edition: String? = null,
+    val durationMs: Long? = null,
+    val bitrateKbps: Int? = null,
+    val sidecars: List<Sidecar> = emptyList(),
 ) {
+    internal val video get() = tracks.firstNotNullOfOrNull { it as? Track.Video }
+
     /** Only substitute a single original with the same edition and video and audio formats. */
     val rendition: String?
         get() {
-            val video = tracks.filterIsInstance<Track.Video>().firstOrNull() ?: return null
+            val video = video ?: return null
             if (video.format.resolution == Resolution.UNKNOWN) return null
             val audio = tracks.filterIsInstance<Track.Audio>().map { it.language to it.format }
             return listOf(edition, video.codec, video.format, audio).toString()

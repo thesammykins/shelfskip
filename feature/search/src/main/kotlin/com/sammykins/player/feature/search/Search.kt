@@ -6,15 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,8 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -37,7 +29,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
 import com.sammykins.player.core.designsystem.CatalogMessage
-import com.sammykins.player.core.designsystem.CatalogPoster
 import com.sammykins.player.core.designsystem.CatalogQueryField
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.NavDestination
@@ -45,8 +36,8 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.core.designsystem.rememberPosterSeed
+import com.sammykins.player.core.designsystem.PosterGrid
+import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
@@ -191,25 +182,18 @@ internal fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val queryField = remember { FocusRequester() }
     val titles = (state as? SearchState.Results)?.titles.orEmpty()
-    val restoreId = restore?.takeIf { id -> titles.any { it.id == id } }
-    var restored by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf<Title?>(null) }
-    var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    val active = focused?.takeIf { it in titles }
+    val restoreId = remember { restore?.takeIf { id -> titles.any { it.id == id } } }
+    val firstQuery = remember { state.query }
+    var returning by remember { mutableStateOf(restoreId != null) }
+    var recent by remember { mutableStateOf(emptyList<String>()) }
+    var bitmap by remember(titles) { mutableStateOf<ImageBitmap?>(null) }
     CatalogFrame(
         destinations,
         selected,
         onSelect,
-        active?.backdrop?.let { artwork(it, 1280, 720) },
-        rememberPosterSeed(
-            bitmap.takeIf {
-                active !=
-                    null
-            },
-        ),
+        bitmap,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PlayerText("Search", style = PlayerTheme.type.headline)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CatalogQueryField(
                     query = state.query,
@@ -227,21 +211,36 @@ internal fun SearchScreen(
                     PlayerButton(ButtonAction("Voice search", { voice() }, PlayerIcons.Mic, iconOnly = true))
                 }
                 if (state.query.isNotEmpty()) {
+                    val isTouch = touch()
                     PlayerButton(
-                        ButtonAction("Clear", onClick = {
-                            onQuery("")
-                            queryField.requestFocus()
-                        }),
+                        ButtonAction(
+                            "Clear search",
+                            onClick = {
+                                if (state is SearchState.Results) {
+                                    recent = (listOf(state.query.trim()) + recent).distinct().take(3)
+                                }
+                                onQuery("")
+                                if (isTouch && !editing) onEditing(true) else queryField.requestFocus()
+                            },
+                            icon = PlayerIcons.ClosePlayer,
+                            iconOnly = true,
+                        ),
                     )
                 }
             }
             LaunchedEffect(editing) {
-                if (editing || restoreId == null || restored) queryField.requestFocus()
+                if (editing || !returning) queryField.requestFocus()
+                returning = false
                 if (editing) keyboard?.show()
             }
             when (state) {
                 SearchState.Prompt -> {
-                    CatalogMessage("Enter a title to search.")
+                    if (recent.isNotEmpty()) {
+                        PlayerText("Recent searches", style = PlayerTheme.type.shelf)
+                        recent.forEach { query ->
+                            PlayerButton(ButtonAction(query, { onQuery(query) }, PlayerIcons.Clock))
+                        }
+                    }
                 }
 
                 is SearchState.Loading -> {
@@ -257,89 +256,29 @@ internal fun SearchScreen(
                 }
 
                 is SearchState.Results -> {
-                    val groups =
-                        state.titles
-                            .groupBy {
-                                when (it.kind) {
-                                    is TitleKind.Movie -> "Movies"
-                                    is TitleKind.Show -> "TV shows"
-                                    is TitleKind.Episode -> "Episodes"
-                                    else -> "Other"
-                                }
-                            }.entries
-                            .sortedBy { listOf("Movies", "TV shows", "Episodes", "Other").indexOf(it.key) }
-                    val groupIndex =
-                        groups
-                            .indexOfFirst { group ->
-                                group.value.any { it.id == restoreId }
-                            }.coerceAtLeast(0)
-                    val results = rememberLazyListState(initialFirstVisibleItemIndex = groupIndex)
-                    val previous = remember { FocusRequester() }
-                    LazyColumn(
-                        modifier = Modifier.frostedEdges(results, vertical = true),
-                        state = results,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(groups, key = { it.key }) { (kind, items) ->
-                            val itemIndex = items.indexOfFirst { it.id == restoreId }.coerceAtLeast(0)
-                            val posters = rememberLazyListState(initialFirstVisibleItemIndex = itemIndex)
-                            Column {
-                                PlayerText(
-                                    kind,
-                                    style = PlayerTheme.type.title,
-                                )
-                                LazyRow(
-                                    modifier = Modifier.frostedEdges(posters),
-                                    state = posters,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                ) {
-                                    items(items, key = { it.id }) { item ->
-                                        var image by remember { mutableStateOf<ImageBitmap?>(null) }
-                                        CatalogPoster(
-                                            title = item.name,
-                                            subtitle =
-                                                when (val type = item.kind) {
-                                                    is TitleKind.Movie -> type.year?.toString()
-                                                    is TitleKind.Show -> type.year?.toString()
-                                                    is TitleKind.Episode -> type.show.takeIf { it.isNotBlank() }
-                                                    else -> null
-                                                },
-                                            url = item.poster?.let { artwork(it, 288, 432) },
-                                            onClick = {
-                                                keyboard?.hide()
-                                                onEditing(false)
-                                                onOpenTitle(item.id)
-                                            },
-                                            modifier = Modifier.width(112.dp),
-                                            focusModifier =
-                                                (
-                                                    if (item.id ==
-                                                        restoreId
-                                                    ) {
-                                                        Modifier.focusRequester(previous)
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                ).onFocusChanged {
-                                                    if (it.isFocused) {
-                                                        focused = item
-                                                        bitmap = image
-                                                    }
-                                                },
-                                            onImage = {
-                                                image = it
-                                                if (focused == item) bitmap = it
-                                            },
-                                        )
-                                        if (item.id == restoreId) {
-                                            LaunchedEffect(Unit) { if (!restored) restored = previous.requestFocus() }
-                                        }
-                                    }
-                                }
+                    val count = if (titles.size == 1) "1 result" else "${titles.size} results"
+                    PlayerText(count, style = PlayerTheme.type.shelf)
+                    PosterGrid(
+                        items = titles,
+                        id = Title::id,
+                        title = Title::name,
+                        subtitle = { title ->
+                            when (val kind = title.kind) {
+                                is TitleKind.Movie -> listOfNotNull("Movie", kind.year).joinToString(" · ")
+                                is TitleKind.Show -> listOfNotNull("TV show", kind.year).joinToString(" · ")
+                                is TitleKind.Episode -> kind.show.ifBlank { "Episode" }
+                                else -> null
                             }
-                        }
-                    }
+                        },
+                        poster = { it.poster?.let { art -> artwork(art, 288, 432) } },
+                        focus = restoreId.takeIf { firstQuery == state.query },
+                        onPoster = { bitmap = it },
+                        onOpen = {
+                            keyboard?.hide()
+                            onEditing(false)
+                            onOpenTitle(it.id)
+                        },
+                    )
                 }
             }
         }

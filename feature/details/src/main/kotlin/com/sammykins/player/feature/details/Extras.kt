@@ -38,6 +38,7 @@ import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.ExtraKind
@@ -130,7 +131,7 @@ internal fun MoreRows(
             val focus = remember { FocusRequester() }
             val target = extras.getOrNull(restoreIndex)
             val restored by rememberUpdatedState(onRestore)
-            CardRow("Extras", extras, { it.id }, row) { extra ->
+            CardRow("Extras", extras, { it.id }, still, row) { extra ->
                 Card(
                     extra.name,
                     "${extra.kind.label} · ${extra.durationMs.coerceAtLeast(60_000) / 60_000} min",
@@ -151,7 +152,7 @@ internal fun MoreRows(
             }
         }
         if (related.isNotEmpty()) {
-            CardRow("More like this", related, { it.id }) { title ->
+            CardRow("More like this", related, { it.id }, poster) { title ->
                 Card(
                     title.name,
                     title.year?.toString().orEmpty(),
@@ -173,9 +174,11 @@ private fun <T> CardRow(
     heading: String,
     items: List<T>,
     key: (T) -> String,
+    artwork: (T) -> String?,
     state: LazyListState = rememberLazyListState(),
     card: @Composable (T) -> Unit,
 ) {
+    PrefetchArtwork(state) { items.getOrNull(it)?.let(artwork) }
     Column {
         PlayerText(heading, Modifier.padding(horizontal = 12.dp), style = PlayerTheme.type.title, maxLines = 1)
         LazyRow(

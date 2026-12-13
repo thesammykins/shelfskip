@@ -86,7 +86,7 @@ internal class PlayerModel(
             } else {
                 replacement = found
                 skippedMarkers.clear()
-                engine.reopen(Original.Stream(server.partUrl(found.part), server.calls, found.part.roles), position)
+                engine.reopen(server.stream(found.part), position)
             }
         }
     }

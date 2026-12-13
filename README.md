@@ -4,6 +4,8 @@
 
 Watch movies and TV shows from your Plex Media Server, pick up where you left off or download a season to watch offline.
 
+See [what changed](CHANGELOG.md) for the new design, subtitles and experimental watch parties. The screenshots below show the earlier design.
+
 ## Android TV and Google TV
 
 ![Home on the Google TV emulator, with Inside Orion selected in Continue Watching](docs/screenshots/tv.webp)

@@ -1,9 +1,15 @@
 package com.sammykins.player.shared
 
 import android.app.Application
+import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Network
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.network.DeDupeConcurrentRequestStrategy
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.sammykins.player.core.downloads.DownloadChapter
 import com.sammykins.player.core.downloads.DownloadEngine
 import com.sammykins.player.core.downloads.DownloadFailure
@@ -34,6 +40,7 @@ import com.sammykins.player.plex.PlexSignInRequired
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
@@ -41,6 +48,7 @@ import java.io.IOException
 
 abstract class MediaApplication :
     Application(),
+    SingletonImageLoader.Factory,
     DownloadJobOwner {
     /**
      * The connected server with a given identifier. Whoever owns sign-in sets this in [onCreate] from
@@ -53,6 +61,27 @@ abstract class MediaApplication :
     /** The viewer selected by the Activity, read by the process-wide artwork loader. */
     @Volatile
     var artworkServer: PlexServer? = null
+
+    // A card that comes into view mid-fetch can reuse the same viewer-scoped download.
+    @OptIn(ExperimentalCoilApi::class)
+    override fun newImageLoader(context: Context): ImageLoader {
+        val calls =
+            Call.Factory { request ->
+                artworkServer?.takeIf { it.ownsArtwork(request.url) }?.calls?.newCall(request)
+                    ?: throw IOException("Plex is not connected")
+            }
+        return ImageLoader
+            .Builder(context)
+            .diskCache { ArtworkCache(context.cacheDir) }
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { calls },
+                        concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() },
+                    ),
+                )
+            }.build()
+    }
 
     /** This box's Plex sign-in, shared by the activity and download jobs. */
     val session: PlexSession by lazy { PlexSession(this, onSignOut = ::onSignOut) }
@@ -139,7 +168,15 @@ abstract class MediaApplication :
             }
         if (original.quality != DownloadQuality.Original) {
             val media = server.downloadQueue.open(title.id, part.id, original.quality)
-            return OriginalResponse(200, null, media.bytes, null, media.body, replacement = replacement) {
+            return OriginalResponse(
+                200,
+                null,
+                media.bytes,
+                null,
+                media.body,
+                replacement = replacement,
+                subtitles = server.subtitles(part),
+            ) {
                 media.matches(it.toString())
             }
         }
@@ -164,6 +201,7 @@ abstract class MediaApplication :
                 DownloadChapter(chapter.startMs, chapter.name, chapter.image?.let { server.chapterThumbnail(it) })
             },
             replacement,
+            subtitles = server.subtitles(part),
         )
     }
 }

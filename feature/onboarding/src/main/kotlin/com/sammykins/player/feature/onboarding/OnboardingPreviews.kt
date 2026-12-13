@@ -48,6 +48,14 @@ private fun PinPreview(
     @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
 ) = OnboardingPreview(OnboardingState.Pin(members.first(), 2), profile)
 
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun PinCheckingPreview() = OnboardingPreview(OnboardingState.Pin(members.first(), 4))
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun PinRetryPreview() = OnboardingPreview(OnboardingState.Pin(members.first(), wrong = true))
+
 @Preview(device = "id:pixel_9")
 @Composable
 private fun UsersPhonePreview() = OnboardingPreview(OnboardingState.Users(members, false), input = Input.Touch)
@@ -84,13 +92,33 @@ private fun OnboardingServersPreview() =
         OnboardingState.ChoosingServer(listOf(ServerOption("a", "Living room"), ServerOption("b", "Studio"))),
     )
 
-@Preview(device = "id:tv_1080p")
+@Preview(widthDp = 640, heightDp = 360, fontScale = 1.4f)
 @Composable
-private fun OnboardingStartingPreview() = OnboardingPreview(OnboardingState.Starting)
+private fun ServerListPreview() =
+    OnboardingPreview(
+        OnboardingState.ChoosingServer(List(12) { ServerOption("$it", "Studio ${it + 1}") }),
+        input = Input.Touch,
+    )
 
 @Preview(device = "id:tv_1080p")
 @Composable
-private fun OnboardingConnectingPreview() = OnboardingPreview(OnboardingState.Connecting("Living room"))
+private fun OnboardingStartingPreview(
+    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+) = OnboardingPreview(OnboardingState.Starting, profile)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun OnboardingConnectingPreview(
+    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+) = OnboardingPreview(OnboardingState.Connecting("Living room"), profile)
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun StartingPhonePreview() = OnboardingPreview(OnboardingState.Starting, input = Input.Touch)
+
+@Preview(widthDp = 360, heightDp = 740, fontScale = 2f)
+@Composable
+private fun ConnectingPhonePreview() = OnboardingPreview(OnboardingState.Connecting("Living room"), input = Input.Touch)
 
 @Preview(device = "id:tv_1080p")
 @Composable

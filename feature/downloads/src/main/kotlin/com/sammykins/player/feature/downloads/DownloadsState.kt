@@ -10,8 +10,8 @@ sealed interface DownloadsState {
     data object Loading : DownloadsState
 
     /**
-     * The downloads, oldest first, with each show's episodes together by season and number. [storage] is null when the volume can't be read. [armed] is the
-     * download whose delete is waiting for its second OK.
+     * The downloads, oldest first, with each show's episodes together by season and number.
+     * [storage] is null when the volume can't be read. [armed] identifies the copy in the delete dialog.
      */
     data class Ready(
         val rows: List<DownloadRow>,

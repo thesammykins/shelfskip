@@ -1,48 +1,47 @@
 package com.sammykins.player.core.designsystem
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Glow
 import androidx.tv.material3.SelectableSurfaceDefaults
-import androidx.tv.material3.Surface
 import androidx.tv.material3.LocalContentColor as TvLocalContentColor
 
 /*
@@ -71,7 +70,9 @@ fun RatingButton(
     val focused = showsFocus()
     ClickSurface(
         onClick = action.onClick,
-        modifier = modifier.height(ButtonHeight).widthIn(min = ButtonHeight),
+        onLongClick = action.onLongClick,
+        cue = action.cue,
+        modifier = modifier.heightIn(min = ButtonHeight).widthIn(min = ButtonHeight),
         shape = clickShape(Pill),
         colors =
             ClickableSurfaceDefaults.colors(
@@ -117,6 +118,15 @@ internal fun BoxScope.Bridged(content: @Composable BoxScope.() -> Unit) {
     CompositionLocalProvider(LocalContentColor provides TvLocalContentColor.current) { content() }
 }
 
+@Composable
+fun PlayerIcon(
+    image: ImageVector,
+    description: String?,
+    modifier: Modifier = Modifier,
+) {
+    Icon(image, description, modifier)
+}
+
 /**
  * One action in a [ButtonGroup]. The first primary action is filled with the poster's primary colour.
  * An [iconOnly] action shows just its icon and names itself by [label] to accessibility; while
@@ -131,6 +141,7 @@ class ButtonAction(
     val onLongClick: (() -> Unit)? = null,
     val iconOnly: Boolean = false,
     val progress: Float? = null,
+    val cue: Cue = Cue.Tap,
 )
 
 /**
@@ -145,15 +156,22 @@ fun ButtonGroup(
     actionModifier: (Int) -> Modifier = { Modifier },
 ) {
     // Scrollable rows also bring focused actions into view on TV at larger font scales.
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    val room = focusRoom
+    Row(
+        modifier.bleed(room).actionScroll().padding(horizontal = room),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
         actions.forEachIndexed { index, action ->
-            val outer = CornerSize(percent = 50)
-            val inner = CornerSize(8.dp)
-            val start = if (index == 0) outer else inner
-            val end = if (index == actions.lastIndex) outer else inner
+            val shape =
+                when {
+                    actions.size == 1 -> Pill
+                    index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShape
+                    index == actions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShape
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes().shape
+                }
             PlayerButton(
                 action = action,
-                shape = RoundedCornerShape(start, end, end, start),
+                shape = shape,
                 focusedScale = 1f,
                 modifier = actionModifier(index),
             )
@@ -178,10 +196,20 @@ private fun PlayerButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val size =
+        if (action.iconOnly) {
+            modifier.size(
+                IconButtonWidth,
+                ButtonHeight,
+            )
+        } else {
+            modifier.heightIn(min = ButtonHeight)
+        }
     ClickSurface(
         onClick = action.onClick,
         onLongClick = action.onLongClick,
-        modifier = if (action.iconOnly) modifier.size(IconButtonWidth, ButtonHeight) else modifier.height(ButtonHeight),
+        cue = action.cue,
+        modifier = size,
         shape = clickShape(shape = shape, focusedShape = Pill, pressedShape = pressedShape()),
         colors =
             clickColors(
@@ -197,12 +225,16 @@ private fun PlayerButton(
             if (action.iconOnly) {
                 Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
                     action.progress?.let {
-                        CircularProgressIndicator(
+                        val stroke = Stroke(with(LocalDensity.current) { 2.5.dp.toPx() }, cap = StrokeCap.Round)
+                        CircularWavyProgressIndicator(
                             progress = { it },
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(38.dp),
                             color = LocalContentColor.current,
                             trackColor = LocalContentColor.current.copy(alpha = 0.24f),
-                            strokeWidth = 2.5.dp,
+                            stroke = stroke,
+                            trackStroke = stroke,
+                            wavelength = 12.dp,
+                            waveSpeed = if (LocalMotion.current) 12.dp else 0.dp,
                         )
                     }
                     action.icon?.let {
@@ -228,51 +260,6 @@ private fun PlayerButton(
     }
 }
 
-/** Keep the indicator when focus moves down into the page. */
-@Composable
-fun TopicTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    SelectSurface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.semantics { role = Role.Tab },
-        colors =
-            selectColors(
-                containerColor = Color.Transparent,
-                contentColor = colors.onSurfaceVariant,
-                focusedContainerColor = Color.Transparent,
-                focusedContentColor = colors.onSurface,
-                selectedContainerColor = Color.Transparent,
-                selectedContentColor = colors.primary,
-                focusedSelectedContainerColor = Color.Transparent,
-                focusedSelectedContentColor = colors.onSurface,
-            ),
-        scale = selectScale(FocusScale.BUTTON),
-    ) {
-        Bridged {
-            val ink = LocalContentColor.current
-            PlayerText(
-                label,
-                Modifier
-                    .padding(horizontal = 8.dp)
-                    .drawBehind {
-                        if (selected) {
-                            val y = size.height - 2.dp.toPx()
-                            drawLine(ink, Offset(0f, y), Offset(size.width, y), 3.dp.toPx())
-                        }
-                    }.padding(vertical = if (touch()) 16.dp else 10.dp),
-                style = PlayerTheme.type.label,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
 /** Material's Expressive filter chip: 12 dp corners that become a full pill when on. */
 @Composable
 fun FilterChip(
@@ -281,13 +268,15 @@ fun FilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 16.dp,
+    cue: Cue = Cue.Tap,
 ) {
     val colors = MaterialTheme.colorScheme
     val square = RoundedCornerShape(12.dp)
     SelectSurface(
         selected = selected,
         onClick = onClick,
-        modifier = modifier.height(40.dp),
+        cue = cue,
+        modifier = modifier.heightIn(min = if (touch()) ButtonHeight else 40.dp).widthIn(min = ButtonHeight),
         shape =
             selectShape(
                 shape = square,
@@ -385,21 +374,25 @@ fun MediaCard(
     modifier: Modifier = Modifier,
     aspectRatio: Float = 2f / 3f,
     onLongClick: (() -> Unit)? = null,
+    shape: Shape? = null,
+    cue: Cue = Cue.Open,
     image: @Composable () -> Unit,
 ) {
     val shapes = MaterialTheme.shapes
+    val focused = shape ?: shapes.largeIncreased
     ClickSurface(
         onClick = onClick,
         onLongClick = onLongClick,
+        cue = cue,
         modifier = modifier.aspectRatio(aspectRatio),
-        shape = clickShape(shape = shapes.medium, focusedShape = shapes.largeIncreased),
+        shape = clickShape(shape = shape ?: shapes.medium, focusedShape = focused),
         colors =
             ClickableSurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ),
         scale = clickScale(focusedScale = FocusScale.CARD),
-        border = clickBorder(focusedBorder = focusBorder(shapes.largeIncreased)),
+        border = clickBorder(focusedBorder = focusBorder(focused)),
         glow = clickGlow(focusedGlow = focusGlow()),
     ) { image() }
 }
@@ -413,12 +406,15 @@ fun WideRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    verticalPadding: Dp = 14.dp,
+    cue: Cue = Cue.Tap,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     ClickSurface(
         onClick = onClick,
         onLongClick = onLongClick,
+        cue = cue,
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.large),
         colors =
@@ -430,14 +426,70 @@ fun WideRow(
             ),
         scale = clickScale(focusedScale = FocusScale.ROW),
         glow = clickGlow(focusedGlow = focusGlow()),
-    ) { Bridged { Box(Modifier.padding(PaddingValues(horizontal = 20.dp, vertical = 14.dp))) { content() } } }
+    ) { Bridged { Box(Modifier.padding(horizontal = 20.dp, vertical = verticalPadding)) { content() } } }
 }
 
-/**
- * Delete that takes a second OK. While [armedLabel] is null it is a round icon button; once armed
- * it turns the error colour and names what deleting frees, such as "Delete 41.6 GB". The caller
- * arms it on the first OK, deletes on the second, and disarms it when focus leaves.
- */
+@Composable
+fun ViewerButton(
+    name: String,
+    requiresPin: Boolean,
+    index: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    ClickSurface(
+        onClick = onClick,
+        cue = Cue.Open,
+        modifier = modifier,
+        shape = clickShape(MaterialTheme.shapes.extraLarge),
+        colors = clickColors(Color.Transparent, colors.onSurface, colors.inverseSurface, colors.inverseOnSurface),
+        scale = clickScale(FocusScale.BUTTON),
+        glow = clickGlow(focusGlow()),
+    ) {
+        Bridged {
+            Column(
+                Modifier.align(Alignment.Center).padding(horizontal = 8.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Avatar(name.take(1), size = 76.dp, variant = index)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PlayerText(name, Modifier.weight(1f, fill = false), style = PlayerTheme.type.title, maxLines = 2)
+                    if (requiresPin) Icon(PlayerIcons.LockTouch, "PIN required", Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** One focus target for the whole row. The switch itself only reflects the stored value. */
+@Composable
+fun ToggleRow(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    WideRow(
+        onClick,
+        modifier.semantics {
+            role = Role.Switch
+            toggleableState = ToggleableState(enabled)
+        },
+        verticalPadding = if (touch()) 10.dp else 4.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.bodyLarge)
+            Switch(checked = enabled, onCheckedChange = null)
+        }
+    }
+}
+
+/** The trash icon opens a dialog. Only that dialog gets a destructive [armedLabel]. */
 @Composable
 fun DeleteButton(
     title: String,
@@ -450,15 +502,16 @@ fun DeleteButton(
     val shape = if (armed) MaterialTheme.shapes.large else Pill
     ClickSurface(
         onClick = onClick,
+        cue = if (armed) Cue.Tap else Cue.Open,
         modifier =
-            modifier.height(ButtonHeight).widthIn(min = ButtonHeight).semantics {
+            modifier.heightIn(min = ButtonHeight).widthIn(min = ButtonHeight).semantics {
                 contentDescription = if (armed) "Confirm delete $title, $armedLabel" else "Delete $title"
             },
         shape = ClickableSurfaceDefaults.shape(shape = shape, focusedShape = shape),
         colors =
             clickColors(
-                containerColor = if (armed) colors.error else colors.surfaceContainer.copy(alpha = 0f),
-                contentColor = if (armed) colors.onError else colors.onSurfaceVariant,
+                containerColor = if (armed) colors.errorContainer else Color.Transparent,
+                contentColor = if (armed) colors.onErrorContainer else colors.onSurfaceVariant,
                 focusedContainerColor = if (armed) colors.error else colors.inverseSurface,
                 focusedContentColor = if (armed) colors.onError else colors.inverseOnSurface,
             ),
@@ -467,12 +520,12 @@ fun DeleteButton(
     ) {
         Bridged {
             Row(
-                Modifier.align(Alignment.Center).padding(horizontal = if (armed) 20.dp else 12.dp),
+                Modifier.align(Alignment.Center).padding(horizontal = if (armed && !touch()) 20.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(PlayerIcons.Delete, contentDescription = null, Modifier.size(22.dp))
-                if (armedLabel != null) PlayerText(armedLabel, style = PlayerTheme.type.label, marquee = true)
+                if (!armed || !touch()) Icon(PlayerIcons.Delete, contentDescription = null, Modifier.size(22.dp))
+                if (armedLabel != null) PlayerText(armedLabel, style = PlayerTheme.type.label)
             }
         }
     }
@@ -483,11 +536,13 @@ fun DeleteButton(
 class NavDestination(
     val label: String,
     val icon: ImageVector,
-)
+) {
+    internal val iconOnly get() = icon == PlayerIcons.Settings
+}
 
 /** A navigation item: icon beside its label when [labelled], otherwise a round icon button. */
 @Composable
-internal fun NavItem(
+fun NavItem(
     destination: NavDestination,
     selected: Boolean,
     onClick: () -> Unit,
@@ -498,7 +553,8 @@ internal fun NavItem(
     SelectSurface(
         selected = selected,
         onClick = onClick,
-        modifier = if (labelled) modifier else modifier.size(ButtonHeight),
+        cue = Cue.Open,
+        modifier = if (labelled) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
         shape = SelectableSurfaceDefaults.shape(shape = Pill),
         colors =
             selectColors(
@@ -522,7 +578,7 @@ internal fun NavItem(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(destination.icon, contentDescription = null, Modifier.size(22.dp))
-                    PlayerText(destination.label, style = PlayerTheme.type.label, maxLines = 1)
+                    PlayerText(destination.label, style = PlayerTheme.type.label)
                 }
             } else {
                 Icon(destination.icon, destination.label, Modifier.align(Alignment.Center).size(22.dp))

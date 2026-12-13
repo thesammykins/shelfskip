@@ -15,6 +15,7 @@ import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.LayoutSetting
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PanelTheme
+import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
 import com.sammykins.player.model.DownloadQuality
@@ -104,6 +105,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setTheme(theme) }
     }
 
+    fun setBackground(background: PosterBackground) {
+        viewModelScope.launch { settings.setBackground(background) }
+    }
+
     fun setLayout(layout: LayoutSetting) {
         viewModelScope.launch { settings.setLayout(layout) }
     }
@@ -136,6 +141,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setCreditsSkip(value) }
     }
 
+    fun setParties(enabled: Boolean) {
+        viewModelScope.launch { settings.setParties(enabled) }
+    }
+
     fun setUnmeteredDownloads(enabled: Boolean) {
         viewModelScope.launch {
             settings.setUnmeteredDownloads(enabled)
@@ -159,6 +168,7 @@ fun SettingsRoute(
     onDownloadNetworkChange: suspend () -> Unit,
     showUpdates: Boolean = true,
     homeSettings: (@Composable () -> Unit)? = null,
+    onParty: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -173,6 +183,7 @@ fun SettingsRoute(
         selected = selected,
         onSelect = onSelect,
         onTheme = model::setTheme,
+        onBackground = model::setBackground,
         onLayout = model::setLayout,
         onProfile = model::setProfile,
         onPlayback = model::setPlayback,
@@ -191,5 +202,7 @@ fun SettingsRoute(
         updateLabel = model.update.label,
         onUpdate = if (showUpdates) ({ model.checkOrInstall(context) }) else null,
         homeSettings = homeSettings,
+        onParty = onParty,
+        onParties = model::setParties,
     )
 }

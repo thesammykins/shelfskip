@@ -17,7 +17,9 @@ internal interface DownloadStore {
 
     suspend fun get(id: Int): StoredDownload?
 
-    fun rows(): Flow<List<StoredDownload>>
+    fun rows(serverId: String): Flow<List<StoredDownload>>
+
+    suspend fun queue(batchOnly: Boolean): List<StoredDownload>
 
     suspend fun otherCopies(
         id: Int,

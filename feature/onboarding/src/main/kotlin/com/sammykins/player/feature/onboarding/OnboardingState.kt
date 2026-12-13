@@ -24,7 +24,9 @@ sealed interface OnboardingState {
         val user: HomeUser,
         val digits: Int = 0,
         val wrong: Boolean = false,
-    ) : OnboardingState
+    ) : OnboardingState {
+        val checking get() = digits == 4
+    }
 
     data object NoAccess : OnboardingState
 

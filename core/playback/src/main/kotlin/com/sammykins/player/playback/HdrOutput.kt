@@ -13,33 +13,35 @@ import androidx.media3.common.util.UnstableApi
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.VideoFormat
 
+internal fun DynamicRange.hdrTypes(): Set<Int> =
+    when (this) {
+        DynamicRange.Sdr -> {
+            emptySet()
+        }
+
+        DynamicRange.Hdr10 -> {
+            setOf(HdrCapabilities.HDR_TYPE_HDR10)
+        }
+
+        DynamicRange.Hlg -> {
+            setOf(HdrCapabilities.HDR_TYPE_HLG)
+        }
+
+        is DynamicRange.DolbyVision -> {
+            if (profile == 7) {
+                setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION, HdrCapabilities.HDR_TYPE_HDR10)
+            } else {
+                setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION)
+            }
+        }
+    }
+
 /** Predict the attached display's output, without starting a decoder. Unknowns are left to playback. */
 fun Context.screenOutput(format: VideoFormat): String {
     if (Build.VERSION.SDK_INT < 30) return "Uses this screen’s display mode"
     val mode = display.mode
     val range = format.range
-    val types =
-        when (range) {
-            DynamicRange.Sdr -> {
-                emptySet()
-            }
-
-            DynamicRange.Hdr10 -> {
-                setOf(HdrCapabilities.HDR_TYPE_HDR10)
-            }
-
-            DynamicRange.Hlg -> {
-                setOf(HdrCapabilities.HDR_TYPE_HLG)
-            }
-
-            is DynamicRange.DolbyVision -> {
-                if (range.profile == 7) {
-                    setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION, HdrCapabilities.HDR_TYPE_HDR10)
-                } else {
-                    setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION)
-                }
-            }
-        }
+    val types = range.hdrTypes()
     val resolution = "${mode.physicalWidth} × ${mode.physicalHeight}"
     if (Build.VERSION.SDK_INT < 34) return "$resolution on this screen"
     if (cannotOutput(types) && !(range is DynamicRange.DolbyVision && range.profile == 8)) {

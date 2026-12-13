@@ -52,14 +52,15 @@ class DownloadsViewModel(
     private val refresh = MutableStateFlow(0)
 
     val state: StateFlow<DownloadsState> =
-        combine(downloads.all, online(context.applicationContext), armed, refresh) { list, online, armed, _ ->
+        combine(downloads.all, online(context.applicationContext), refresh) { list, online, _ ->
+            posters.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })
             DownloadsState.Ready(
                 rows = list.map { it.toRow() }.grouped(),
                 storage = storage(list),
                 offline = !online,
-                armed = armed?.takeIf { id -> list.any { it.id == id } },
             )
         }.flowOn(Dispatchers.IO) // Progress is read from disk the first time.
+            .combine(armed) { ready, id -> ready.copy(armed = id?.takeIf { ready.rows.any { row -> row.id == id } }) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState.Loading)
 
     /** Reads viewing progress again, such as on returning from the player. */
@@ -67,18 +68,20 @@ class DownloadsViewModel(
         refresh.value++
     }
 
-    /** The first OK arms delete, the second deletes. */
-    fun onDeleteClick(id: Int) {
-        if (armed.value != id) {
+    /** Two taps on the trash icon before the next frame are both requests, never a confirmation. */
+    fun onDeleteClick(
+        id: Int,
+        confirming: Boolean,
+    ) {
+        if (!confirming) {
             armed.value = id
-            return
+        } else if (armed.compareAndSet(id, null)) {
+            viewModelScope.launch { downloads.delete(id) }
         }
-        armed.value = null
-        viewModelScope.launch { downloads.delete(id) }
     }
 
-    fun onDeleteBlur(id: Int) {
-        armed.compareAndSet(id, null)
+    fun cancelDelete() {
+        armed.value = null
     }
 
     fun retry(id: Int) {
@@ -239,7 +242,7 @@ fun DownloadsRoute(
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()
-        onPauseOrDispose {}
+        onPauseOrDispose { model.cancelDelete() }
     }
     DownloadsScreen(
         state = state,
@@ -247,6 +250,7 @@ fun DownloadsRoute(
         selected = selected,
         onSelect = onSelect,
         onRowClick = { row ->
+            model.cancelDelete()
             when (row.status) {
                 RowStatus.Ready -> onPlay(row.id)
                 is RowStatus.Failed -> model.retry(row.id)
@@ -254,7 +258,7 @@ fun DownloadsRoute(
             }
         },
         onDeleteClick = model::onDeleteClick,
-        onDeleteBlur = model::onDeleteBlur,
+        onCancelDelete = model::cancelDelete,
         onUseMeteredData = model::allowMetered,
     )
 }

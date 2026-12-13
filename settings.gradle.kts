@@ -22,6 +22,7 @@ rootProject.name = "not-infuse"
 include(":app")
 include(":quest")
 include(":core:model")
+include(":core:party")
 include(":core:plex")
 include(":core:playback")
 include(":core:downloads")

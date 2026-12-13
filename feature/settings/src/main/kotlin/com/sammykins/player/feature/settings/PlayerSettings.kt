@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.sammykins.player.core.designsystem.LayoutSetting
 import com.sammykins.player.core.designsystem.PanelTheme
+import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.map
 /** The look the app is set to. Material and Automatic are the defaults on every device. */
 data class Settings(
     val theme: PanelTheme = PanelTheme.Material,
+    val background: PosterBackground = PosterBackground.Grain,
     val layout: LayoutSetting = LayoutSetting.Automatic,
     val profile: ProfileSetting = ProfileSetting.Automatic,
     val playback: PlaybackOutput = PlaybackOutput(),
@@ -34,6 +36,7 @@ data class Settings(
     val downloadQuality: DownloadQuality = DownloadQuality.Original,
     val cues: PlaybackCues = PlaybackCues(),
     val unmeteredDownloads: Boolean = false,
+    val parties: Boolean = false,
 )
 
 /**
@@ -50,7 +53,9 @@ class PlayerSettings(
         store.data
             .map { prefs ->
                 Settings(
+                    parties = prefs[Parties] ?: false,
                     theme = prefs[Theme].parse(PanelTheme.Material),
+                    background = prefs[CatalogBackground].parse(PosterBackground.Grain),
                     layout = prefs[Layout].parse(LayoutSetting.Automatic),
                     profile = prefs[Profile].parse(ProfileSetting.Automatic),
                     playback =
@@ -79,6 +84,10 @@ class PlayerSettings(
             }.distinctUntilChanged()
 
     suspend fun setTheme(theme: PanelTheme) = store.edit { it[Theme] = theme.name }
+
+    suspend fun setBackground(background: PosterBackground) = store.edit { it[CatalogBackground] = background.name }
+
+    suspend fun setParties(enabled: Boolean) = store.edit { it[Parties] = enabled }
 
     suspend fun setDownloadQuality(quality: DownloadQuality) = store.edit { it[Download] = quality.name }
 
@@ -127,6 +136,8 @@ class PlayerSettings(
     private companion object {
         val UnmeteredDownloads = booleanPreferencesKey("unmetered_downloads")
         val Theme = stringPreferencesKey("theme")
+        val CatalogBackground = stringPreferencesKey("catalog_background")
+        val Parties = booleanPreferencesKey("watch_parties")
         val Layout = stringPreferencesKey("layout")
         val Profile = stringPreferencesKey("profile")
         val MatchFrameRate = booleanPreferencesKey("match_frame_rate")

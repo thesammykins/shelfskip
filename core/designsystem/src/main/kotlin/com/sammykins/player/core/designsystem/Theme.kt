@@ -63,8 +63,14 @@ internal val LocalLayout = staticCompositionLocalOf { Layout.Backdrop }
 internal val LocalGlass = staticCompositionLocalOf { false }
 internal val LocalLiveBlur = staticCompositionLocalOf { false }
 internal val LocalRowBleed = staticCompositionLocalOf { 0.dp }
+internal val LocalPlaybackActive = staticCompositionLocalOf { false }
+private val LocalFeedback = staticCompositionLocalOf<Feedback> { error("Feedback requires PlayerTheme") }
+internal val LocalMotion = staticCompositionLocalOf { true }
+internal val LocalBackground = staticCompositionLocalOf<PosterBackground?> { null }
 
 enum class PanelTheme { Material, Glass }
+
+enum class PosterBackground { Grain, Frosted }
 
 private val LocalPlayerColors = staticCompositionLocalOf { schemeFor(DefaultSeed).toPlayerColors() }
 
@@ -80,32 +86,35 @@ fun PlayerTheme(
     reduceTransparency: Boolean = false,
     allowLiveBlur: Boolean = false,
     input: Input = Input.Remote,
+    playbackActive: Boolean = false,
+    background: PosterBackground? = PosterBackground.Grain,
     content: @Composable () -> Unit,
 ) {
+    val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     CompositionLocalProvider(
         LocalInput provides input,
+        LocalPlaybackActive provides playbackActive,
+        LocalFeedback provides rememberFeedback(input, playbackActive),
+        LocalMotion provides (duration?.scaleFactor != 0f),
         LocalDisplayProfile provides profile,
+        LocalBackground provides background.takeUnless { profile == DisplayProfile.Glasses },
         LocalLayout provides layout,
         LocalGlass provides (panelTheme == PanelTheme.Glass && !reduceTransparency && Build.VERSION.SDK_INT >= 31),
         LocalLiveBlur provides allowLiveBlur,
     ) {
-        PosterTheme(seed = null, content = content)
+        FeedbackWindow { PosterTheme(seed = null, content = content) }
     }
 }
 
-/**
- * Re-colours [content] from a poster's colour, which [rememberPosterSeed] reads from its artwork.
- * Every role keeps Material's tested contrast; changing [seed] animates the whole scheme.
- */
+/** Every role keeps Material's tested contrast; changing [seed] animates the whole scheme. */
 @Composable
-fun PosterTheme(
+internal fun PosterTheme(
     seed: Color?,
     content: @Composable () -> Unit,
 ) {
     val target = remember(seed) { schemeFor(seed ?: DefaultSeed) }
     // With system animations off there are no intermediate colours to present.
-    val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val scheme = if (duration?.scaleFactor == 0f) target else animateColorScheme(target)
+    val scheme = if (LocalMotion.current) animateColorScheme(target) else target
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
@@ -211,24 +220,30 @@ private fun ColorScheme.toPlayerColors() =
 /** Text roles. Titles and primary actions use Material's emphasised styles. */
 @Immutable
 class PlayerType internal constructor(
+    val feature: TextStyle,
     val hero: TextStyle,
     val headline: TextStyle,
+    val shelf: TextStyle,
     val title: TextStyle,
     val bodyLarge: TextStyle,
     val body: TextStyle,
     val label: TextStyle,
+    val readout: TextStyle,
     val caption: TextStyle,
 )
 
 private val PlayerTypeScale =
     with(MaterialTypography) {
         PlayerType(
+            feature = displayMediumEmphasized,
             hero = displaySmallEmphasized,
             headline = headlineSmallEmphasized,
+            shelf = titleLargeEmphasized,
             title = titleMediumEmphasized,
             bodyLarge = bodyLarge,
             body = bodyMedium,
             label = labelLargeEmphasized,
+            readout = labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
             caption = labelMedium,
         )
     }
@@ -238,6 +253,14 @@ object PlayerTheme {
     val colors: PlayerColors
         @Composable @ReadOnlyComposable
         get() = LocalPlayerColors.current
+
+    val feedback: Feedback
+        @Composable @ReadOnlyComposable
+        get() = LocalFeedback.current
+
+    val hasPosterBackground: Boolean
+        @Composable @ReadOnlyComposable
+        get() = LocalBackground.current != null
 
     val type: PlayerType get() = PlayerTypeScale
 
@@ -267,12 +290,13 @@ fun PlayerText(
     maxLines: Int = Int.MAX_VALUE,
     marquee: Boolean = false,
 ) {
+    val scroll = marquee && LocalMotion.current
     Text(
         text = text,
         modifier =
-            if (marquee) {
+            if (scroll) {
                 modifier.basicMarquee(
-                    iterations = Int.MAX_VALUE,
+                    iterations = 2,
                     initialDelayMillis = 1_000,
                     repeatDelayMillis = 1_500,
                     spacing = MarqueeSpacing.fractionOfContainer(1f / 4),
@@ -284,7 +308,7 @@ fun PlayerText(
         style = style,
         color = color.takeOrElse { LocalContentColor.current },
         maxLines = if (marquee) 1 else maxLines,
-        overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+        overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
 }
 
@@ -296,12 +320,11 @@ fun PlayerBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit = {},
 ) {
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-    ) {
+    val dark = LocalDisplayProfile.current == DisplayProfile.Glasses
+    val base = if (dark) Color.Black else MaterialTheme.colorScheme.background
+    Box(modifier.fillMaxSize()) {
+        val surface = if (LocalGlassSource.current is GlassSource.Still) Modifier.artworkSource() else Modifier
+        Box(surface.matchParentSize().background(base)) { PosterSurface() }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
     }
 }

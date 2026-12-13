@@ -1,0 +1,312 @@
+package com.sammykins.player.core.designsystem
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+
+@Immutable
+data class HomeArrival(
+    val serverName: String,
+    val firstSignIn: Boolean,
+)
+
+internal class Landing(
+    val image: ImageBitmap,
+    val bounds: Rect,
+    val expanded: Boolean,
+)
+
+/** The shelves supply their actual crops and positions. A second request could miss the opening beat. */
+class FirstFrame internal constructor() {
+    internal class Card(
+        val id: String,
+        val expanded: Boolean,
+        val image: () -> ImageBitmap?,
+    )
+
+    internal val cards = mutableMapOf<LayoutCoordinates, Card>()
+    internal var root: LayoutCoordinates? = null
+
+    internal fun pick(): Landing? {
+        val parent = root?.takeIf { it.isAttached } ?: return null
+        val ready = mutableMapOf<String, Landing>()
+        for ((position, card) in cards) {
+            if (!position.isAttached || card.id in ready) continue
+            val bitmap = card.image() ?: continue
+            val bounds = parent.localBoundingBoxOf(position, clipBounds = false)
+            val visible = parent.localBoundingBoxOf(position)
+            if (visible.isEmpty || visible.width < bounds.width - 1 || visible.height < bounds.height - 1) continue
+            ready[card.id] = Landing(bitmap, bounds, card.expanded)
+        }
+        return ready.values.randomOrNull()
+    }
+}
+
+fun Modifier.openingArtwork(
+    frame: FirstFrame?,
+    id: String,
+    expanded: Boolean = false,
+    image: () -> ImageBitmap?,
+): Modifier {
+    if (frame == null) return this
+    return onGloballyPositioned { frame.cards[it] = FirstFrame.Card(id, expanded, image) }
+}
+
+/** Home mounts once under the connection screen, so neither its initial focus nor a saved scroll moves. */
+@Composable
+fun OpeningHome(
+    arrival: HomeArrival?,
+    loading: Boolean,
+    hasTitles: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (FirstFrame?) -> Unit,
+) {
+    var opening by remember { mutableStateOf(arrival) }
+    val welcome = opening
+    val motion = LocalMotion.current
+    val feedback = PlayerTheme.feedback
+
+    fun skip() {
+        opening = null
+        feedback.stop()
+    }
+
+    val frames =
+        if (welcome?.firstSignIn == true && motion && PlayerTheme.hasPosterBackground) {
+            remember { FirstFrame() }
+        } else {
+            null
+        }
+    // Also consume the release if OK spans the last frame. It must never reach Play underneath.
+    var held by remember { mutableStateOf<Key?>(null) }
+    val keys =
+        if (welcome == null && held == null) {
+            Modifier
+        } else {
+            Modifier
+                .onPreviewKeyEvent {
+                    if (it.key == held) {
+                        if (it.type == KeyEventType.KeyUp) held = null
+                        return@onPreviewKeyEvent true
+                    }
+                    if (welcome == null || it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar,
+                        Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
+                        -> {
+                            held = it.key
+                            skip()
+                            true
+                        }
+
+                        else -> {
+                            false
+                        }
+                    }
+                }
+        }
+    val cover =
+        if (welcome == null) {
+            keys
+        } else {
+            keys.clearAndSetSemantics {
+                contentDescription = "Connecting to ${welcome.serverName}"
+                onClick("Skip welcome") {
+                    skip()
+                    true
+                }
+            }
+        }
+    Box(modifier.then(cover)) {
+        content(frames)
+        if (welcome != null) {
+            val elapsed = remember { Animatable(0f) }
+            val opacity = remember { Animatable(1f) }
+            var landing by remember { mutableStateOf<Landing?>(null) }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { skip() }
+            LaunchedEffect(loading, frames, motion) {
+                if (loading) return@LaunchedEffect
+                if (frames != null) {
+                    // Sample once at the end of the mark's gather. Later decodes never restart it.
+                    withFrameNanos { }
+                    if (frames.cards.isNotEmpty()) {
+                        elapsed.animateTo(160f, tween(160, easing = LinearEasing))
+                        landing = frames.pick()
+                    }
+                }
+                if (opening == null) return@LaunchedEffect
+                if (landing != null && motion) {
+                    feedback.arrive(firstSignIn = true)
+                    elapsed.animateTo(920f, tween(760, easing = LinearEasing))
+                } else if (motion) {
+                    if (!welcome.firstSignIn && hasTitles) feedback.arrive(firstSignIn = false)
+                    opacity.animateTo(0f, tween(160))
+                }
+                opening = null
+            }
+            CatalogTheme(landing?.image) {
+                ArrivalScreen(
+                    server = welcome.serverName,
+                    modifier =
+                        Modifier
+                            .onGloballyPositioned { frames?.root = it }
+                            .pointerInput(Unit) { detectTapGestures { skip() } }
+                            .graphicsLayer { alpha = opacity.value * (1f - smooth(elapsed.value, 700f, 920f)) },
+                    landing = landing,
+                    elapsed = { elapsed.value },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Connecting(
+    server: String?,
+    modifier: Modifier = Modifier,
+) {
+    ArrivalScreen(server, null, modifier) { 0f }
+}
+
+@Composable
+internal fun ArrivalScreen(
+    server: String?,
+    landing: Landing?,
+    modifier: Modifier = Modifier,
+    elapsed: () -> Float,
+) {
+    val art = PlayerTheme.hasPosterBackground
+    val moving = LocalMotion.current && art
+    val phase =
+        if (moving) {
+            rememberInfiniteTransition(label = "Connecting").animateFloat(
+                0f,
+                1530f,
+                infiniteRepeatable(tween(1530, easing = LinearEasing), RepeatMode.Restart),
+                label = "Shelfskip",
+            )
+        } else {
+            null
+        }
+    val colors = PlayerTheme.colors
+    val markWidth = if (touch()) 55.dp else 60.dp
+    var mark by remember { mutableStateOf(Offset.Zero) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val label = Modifier.graphicsLayer { alpha = 1f - smooth(elapsed(), 0f, 108f) }
+    PlayerBackground(modifier) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { origin = it.positionInRoot() }
+                .drawWithCache {
+                    val sky =
+                        Brush.radialGradient(
+                            listOf(colors.primaryContainer.copy(alpha = 0.38f), Color.Transparent),
+                            center = Offset(size.width * 0.58f, size.height * 0.11f),
+                            radius = size.maxDimension * 0.72f,
+                        )
+                    val symbol = OpeningMark(markWidth.toPx() / 36, landing)
+                    onDrawWithContent {
+                        if (art) drawRect(sky, alpha = 1f - smooth(elapsed(), 60f, 565f))
+                        drawContent()
+                        with(symbol) { draw(mark - origin, colors.primary, phase?.value ?: 0f, elapsed()) }
+                    }
+                }.catalogInsets(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(
+                        Modifier.size(markWidth, 52.dp).onGloballyPositioned {
+                            mark = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+                        },
+                    )
+                    Text(
+                        "Shelfskip",
+                        label,
+                        style = PlayerTheme.type.hero,
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(18.sp, 36.sp),
+                    )
+                }
+                LinearWavyProgressIndicator(
+                    progress = { 1f },
+                    modifier =
+                        label.size(114.dp, 12.dp).clearAndSetSemantics {
+                            progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                        },
+                    amplitude = { 1f },
+                    wavelength = 26.dp,
+                    waveSpeed = if (moving) 28.dp else 0.dp,
+                    stopSize = 0.dp,
+                )
+                if (server != null) {
+                    PlayerText(
+                        "Connecting to $server",
+                        label,
+                        style = PlayerTheme.type.bodyLarge.copy(textAlign = TextAlign.Center),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+}

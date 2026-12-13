@@ -8,14 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -23,7 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -66,23 +65,31 @@ import coil3.compose.AsyncImageModelEqualityDelegate
 import coil3.compose.LocalAsyncImageModelEqualityDelegate
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
-import com.sammykins.player.core.designsystem.CatalogBackdrop
+import com.sammykins.player.core.designsystem.CatalogFrame
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogThumbnail
+import com.sammykins.player.core.designsystem.FirstFrame
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
+import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.NavDestination
+import com.sammykins.player.core.designsystem.OpeningHome
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.PosterTheme
-import com.sammykins.player.core.designsystem.ScreenShell
+import com.sammykins.player.core.designsystem.PosterGrid
+import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.PrefetchShelves
+import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.core.designsystem.rememberPosterSeed
+import com.sammykins.player.core.designsystem.openingArtwork
+import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.rowBleed
-import com.sammykins.player.core.designsystem.rowsHeight
+import com.sammykins.player.core.designsystem.time
+import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
@@ -106,6 +113,7 @@ fun HomeRoute(
     save: (PlexServer, HomeSnapshot) -> Unit,
     onSwitchServer: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    arrival: HomeArrival? = null,
     preferences: HomePreferences = rememberHomePreferences(server?.storageId ?: cached?.storageId.orEmpty()),
 ) {
     val model = viewModel(key = server?.storageId ?: cached?.storageId) { HomeViewModel(cached) }
@@ -157,36 +165,43 @@ fun HomeRoute(
                 }
             }
         }
-    HomeScreen(
-        state = display,
-        layout = layout,
-        emptyMessage = if (state is HomeState.Hubs) "No shelves to show. Choose shelves in Settings → Home." else null,
-        destinations = destinations,
-        selected = selected,
-        onSelect = onSelect,
-        onRetry = {
-            retry++
-            load()
-        },
-        onSwitchServer = onSwitchServer,
-        restore = restore,
-        artwork = { art, width, height ->
-            (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
-        },
-        onResume = { title ->
-            model.returnTo = title.id
-            onResume(title)
-        },
-        onOpenTitle = { title ->
-            title.destination?.let {
-                model.returnTo = title.id
-                onOpen(it)
-            }
-        },
+    OpeningHome(
+        arrival.takeIf { cached == null },
+        loading = display == HomeState.Loading,
+        hasTitles = display is HomeState.Hubs,
         modifier = modifier,
-        cacheOnly = server == null,
-        onCardDraw = onCardDraw,
-    )
+    ) { frame ->
+        HomeScreen(
+            state = display,
+            layout = layout,
+            emptyMessage = if (state is HomeState.Hubs) "Choose Home shelves in Settings → Appearance." else null,
+            destinations = destinations,
+            selected = selected,
+            onSelect = onSelect,
+            onRetry = {
+                retry++
+                load()
+            },
+            onSwitchServer = onSwitchServer,
+            restore = restore,
+            artwork = { art, width, height ->
+                (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
+            },
+            onResume = { title ->
+                model.returnTo = title.id
+                onResume(title)
+            },
+            onOpenTitle = { title ->
+                title.destination?.let {
+                    model.returnTo = title.id
+                    onOpen(it)
+                }
+            },
+            cacheOnly = server == null,
+            onCardDraw = onCardDraw,
+            firstFrame = frame,
+        )
+    }
 }
 
 @OptIn(ExperimentalCoilApi::class)
@@ -207,80 +222,83 @@ internal fun HomeScreen(
     onSwitchServer: (() -> Unit)? = null,
     layout: HomeLayout = HomeLayout(),
     emptyMessage: String? = null,
+    watchlist: Boolean = false,
+    firstFrame: FirstFrame? = null,
 ) {
     val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
-    var focused by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var poster by remember { mutableStateOf<ImageBitmap?>(null) }
-    val current =
-        focused?.let { (row, id) -> hubs.firstOrNull { it.id == row }?.titles?.firstOrNull { it.id == id } }
-            ?: hubs.firstOrNull()?.titles?.firstOrNull()
+    var poster by remember(hubs.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     CompositionLocalProvider(
         LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties,
     ) {
-        PosterTheme(rememberPosterSeed(poster)) {
-            ScreenShell(
-                destinations = destinations,
-                selected = selected,
-                onSelect = onSelect,
-                modifier = modifier,
-                artwork = { CatalogBackdrop(current?.backdrop?.let { artwork(it, 1280, 720) }, cacheOnly = cacheOnly) },
-                hero = {
-                    when (state) {
-                        HomeState.Loading -> {
-                            Loading()
-                        }
+        CatalogFrame(destinations, selected, onSelect, poster, modifier) {
+            when (state) {
+                HomeState.Loading -> {
+                    Loading()
+                }
 
-                        HomeState.Error -> {
-                            CatalogMessage("Can’t reach Plex.", retry = onRetry)
-                        }
+                HomeState.Error -> {
+                    CatalogMessage("Can’t reach Plex.", retry = onRetry)
+                }
 
-                        HomeState.Empty -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                PlayerText(
-                                    emptyMessage ?: "Nothing to watch on this server yet.",
-                                    style = PlayerTheme.type.bodyLarge,
-                                )
-                                ButtonGroup(
-                                    listOfNotNull(
-                                        ButtonAction("Refresh", onRetry),
-                                        onSwitchServer?.let { ButtonAction("Switch server", it) },
-                                    ),
-                                )
-                            }
-                        }
-
-                        is HomeState.Hubs -> {
-                            current?.let { Hero(it) }
-                        }
+                HomeState.Empty -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayerText(
+                            emptyMessage ?: "Nothing to watch on this server yet.",
+                            style = PlayerTheme.type.bodyLarge,
+                        )
+                        ButtonGroup(
+                            listOfNotNull(
+                                ButtonAction("Refresh", onRetry),
+                                onSwitchServer?.let { ButtonAction("Switch server", it) },
+                            ),
+                        )
                     }
-                },
-                rows =
-                    if (hubs.isEmpty()) {
-                        null
-                    } else {
-                        {
-                            Rows(
-                                hubs = hubs,
-                                layout = layout,
-                                restore = restore,
-                                artwork = artwork,
-                                cacheOnly = cacheOnly,
-                                onCardDraw = onCardDraw,
-                                onFocus = { key, image ->
-                                    focused = key
-                                    poster = image
-                                },
-                                onOpenTitle = onOpenTitle,
-                                onResume = onResume,
+                }
+
+                is HomeState.Hubs -> {
+                    if (watchlist) {
+                        val titles = hubs.single().titles
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PlayerText("Watchlist", style = PlayerTheme.type.headline)
+                                PlayerText("${titles.size} saved", color = PlayerTheme.colors.onSurfaceVariant)
+                            }
+                            PosterGrid(
+                                items = titles,
+                                id = Title::id,
+                                title = Title::heading,
+                                subtitle = Title::meta,
+                                poster = { it.thumbnail(false, artwork) },
+                                focus =
+                                    restore?.takeIf { id -> titles.any { it.id == id } } ?: titles.first().id,
+                                onPoster = { poster = it },
+                                onOpen = onOpenTitle,
                             )
                         }
-                    },
-            )
+                    } else {
+                        Rows(
+                            hubs = hubs,
+                            layout = layout,
+                            restore = restore,
+                            artwork = artwork,
+                            cacheOnly = cacheOnly,
+                            onCardDraw = onCardDraw,
+                            onPoster = { poster = it },
+                            onOpenTitle = onOpenTitle,
+                            onResume = onResume,
+                            firstFrame = firstFrame,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
-private fun Title.heading() =
+internal fun Title.heading() =
     when (val kind = kind) {
         is TitleKind.Episode -> kind.show.takeIf { it.isNotBlank() }
         is TitleKind.Season -> kind.show.takeIf { it.isNotBlank() }
@@ -288,21 +306,21 @@ private fun Title.heading() =
     } ?: name
 
 private fun minutes(ms: Long): String {
-    val total = ms / 60_000
+    val total = (ms / 60_000).coerceAtLeast(1)
     return if (total >= 60) "${total / 60} h ${total % 60} min" else "$total min"
 }
 
-/** Year, episode number and running time, whichever the title has. */
-private fun Title.meta(): String {
-    fun count(size: Int) = if (size == 1) "1 title" else "$size titles"
+private fun TitleKind.Episode.number() = if (season == null || episode == null) null else "S$season E$episode"
 
-    fun TitleKind.Episode.caption() = if (season == null || episode == null) name else "S$season E$episode · $name"
+/** Year, episode number and running time, whichever the title has. */
+internal fun Title.meta(): String {
+    fun count(size: Int) = if (size == 1) "1 title" else "$size titles"
 
     val info =
         when (val kind = kind) {
             is TitleKind.Movie -> kind.year?.toString()
             is TitleKind.Show -> kind.year?.toString()
-            is TitleKind.Episode -> kind.caption()
+            is TitleKind.Episode -> kind.number()?.let { "$it · $name" } ?: name
             is TitleKind.Season -> name
             is TitleKind.Collection -> count(kind.size)
             is TitleKind.Playlist -> count(kind.size)
@@ -312,26 +330,23 @@ private fun Title.meta(): String {
     return if (info == null) minutes(durationMs) else "$info · ${minutes(durationMs)}"
 }
 
-private fun Title.remaining(): String? =
-    if (offsetMs in 1 until durationMs) "${minutes(durationMs - offsetMs)} left" else null
-
-@Composable
-private fun Hero(
-    title: Title,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PlayerText(title.heading(), style = PlayerTheme.type.hero, maxLines = 2)
-        PlayerText(title.meta(), color = PlayerTheme.colors.onSurfaceVariant, maxLines = 1)
-        title.summary?.let {
-            PlayerText(it, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 3)
-        }
-    }
+private fun Title.remaining(): String? {
+    if (offsetMs !in 1 until durationMs) return null
+    val left = "${time(durationMs - offsetMs + 999)} left"
+    val number = (kind as? TitleKind.Episode)?.number() ?: return left
+    return "$number · $left"
 }
 
-private val RowsHeight = 250.dp
 private val WideWidth = 246.dp
-private val PosterWidth = 96.dp
+
+internal fun Title.thumbnail(
+    wide: Boolean,
+    artwork: (Artwork, Int, Int) -> String?,
+) = if (wide) {
+    (still ?: backdrop ?: poster)?.let { artwork(it, 448, 252) }
+} else {
+    (poster ?: still)?.let { artwork(it, 288, 432) }
+}
 
 @Composable
 private fun Rows(
@@ -341,10 +356,12 @@ private fun Rows(
     artwork: (Artwork, Int, Int) -> String?,
     cacheOnly: Boolean,
     onCardDraw: () -> Unit,
-    onFocus: (Pair<String, String>, ImageBitmap?) -> Unit,
+    onPoster: (ImageBitmap?) -> Unit,
     onOpenTitle: (Title) -> Unit,
     onResume: (Title) -> Unit,
+    firstFrame: FirstFrame?,
 ) {
+    val hasContinueWatching = firstFrame != null && hubs.any { it.id == CONTINUE_WATCHING }
     var focused by remember { mutableStateOf<Pair<String, String>?>(null) }
     var rowsHaveFocus by remember { mutableStateOf(false) }
     // A narrower viewport can dispose the focused card before it can request to be revealed.
@@ -373,17 +390,39 @@ private fun Rows(
     // Scroll to restore focus on entry only. Stable keys preserve scroll and focus during refresh.
     val column = rememberLazyListState(initialFirstVisibleItemIndex = targetHub)
     LaunchedEffect(targetHub, window) { if (!placed) column.scrollToItem(targetHub) }
+    if (!cacheOnly) {
+        PrefetchShelves(column) { shelf, index ->
+            hubs.getOrNull(shelf)?.let { hub ->
+                hub.titles.getOrNull(index)?.thumbnail(layout.shelf(hub.id).wide, artwork)
+            }
+        }
+    }
     LazyColumn(
         state = column,
-        modifier = Modifier.rowsHeight(RowsHeight).onFocusChanged { rowsHaveFocus = it.hasFocus }.focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .frostedEdges(column, vertical = true)
+                .onFocusChanged { rowsHaveFocus = it.hasFocus }
+                .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        itemsIndexed(hubs, key = { _, hub -> hub.id }) { hubIndex, hub ->
-            val wide = layout.shelf(hub.id).wide
+        itemsIndexed(hubs, key = { _, hub -> hub.id }) { hubIndex, original ->
+            val continuing = original.id == CONTINUE_WATCHING
+            val wide = layout.shelf(original.id).wide
+            var budget by rememberSaveable { mutableStateOf<Long?>(null) }
+            val hub =
+                remember(original, budget) {
+                    budget?.let { limit ->
+                        original.copy(titles = original.titles.filter { it.fits(limit) })
+                    } ?: original
+                }
+            val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+            val width = if (wide) (WideWidth * scale).coerceAtMost(300.dp) else posterWidth
             val rowPadding = if (wide) 9.dp else 14.dp
             val cardBottom =
                 with(LocalDensity.current) {
-                    rowPadding.roundToPx() + (if (wide) WideWidth * 9 / 16 else PosterWidth * 3 / 2).roundToPx()
+                    rowPadding.roundToPx() + (if (wide) width * 9 / 16 else width * 3 / 2).roundToPx()
                 }
             Column {
                 var headingHeight by remember { mutableIntStateOf(0) }
@@ -394,14 +433,49 @@ private fun Rows(
                             column.firstVisibleItemScrollOffset < headingHeight + cardBottom
                     }
                 }
-                PlayerText(
-                    hub.name,
-                    Modifier.onSizeChanged { headingHeight = it.height },
-                    style = PlayerTheme.type.title,
-                    maxLines = 1,
-                )
-                val targetIndex = if (hubIndex == targetHub) hub.titles.indexOfFirst { it.id == target } else 0
+                val heading = Modifier.onSizeChanged { headingHeight = it.height }
+                if (continuing) {
+                    TimeHeading(original, budget, heading) { budget = it }
+                    if (hub.titles.isEmpty()) {
+                        CatalogMessage("Nothing fits $budget min")
+                        return@Column
+                    }
+                    if (wide) {
+                        ContinueWatching(
+                            titles = hub.titles,
+                            restore = target.takeIf { hubIndex == targetHub },
+                            cacheOnly = cacheOnly,
+                            artwork = artwork,
+                            firstFrame = firstFrame,
+                            onOpen = onOpenTitle,
+                            onResume = onResume,
+                            onSelection = { id, image ->
+                                focused = hub.id to id
+                                onPoster(image)
+                            },
+                            active = (focused?.first ?: hubs[targetHub].id) == hub.id,
+                            modifier =
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    onCardDraw()
+                                },
+                            requestFocus = if (hubIndex == targetHub && !placed) ({ placed = true }) else null,
+                        )
+                        return@Column
+                    }
+                } else {
+                    PlayerText(hub.name, heading, style = PlayerTheme.type.shelf, maxLines = 2)
+                }
+                val targetIndex =
+                    if (hubIndex == targetHub) {
+                        hub.titles.indexOfFirst { it.id == target }.coerceAtLeast(0)
+                    } else {
+                        0
+                    }
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = targetIndex)
+                if (!cacheOnly) {
+                    PrefetchArtwork(row) { hub.titles.getOrNull(it)?.thumbnail(wide, artwork) }
+                }
                 if (hubIndex ==
                     targetHub
                 ) {
@@ -421,24 +495,25 @@ private fun Rows(
                             bottom = if (wide) 7.dp else rowPadding,
                         ),
                 ) {
-                    itemsIndexed(hub.titles, key = { _, title -> title.id }) { _, title ->
-                        val isTarget = hubIndex == targetHub && title.id == target
+                    itemsIndexed(hub.titles, key = { _, title -> title.id }) { index, title ->
+                        val isTarget = hubIndex == targetHub && index == targetIndex
                         val card = remember(hub.id, title.id) { hub.id to title.id }
-                        var image by remember { mutableStateOf<ImageBitmap?>(null) }
-                        val art =
-                            if (wide) {
-                                title.still ?: title.backdrop ?: title.poster
-                            } else {
-                                title.poster
-                                    ?: title.still
+                        val url = remember(title, wide, artwork) { title.thumbnail(wide, artwork) }
+                        var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+                        val candidate =
+                            firstFrame?.takeIf {
+                                if (hasContinueWatching) {
+                                    continuing && index == 0
+                                } else {
+                                    title.kind is TitleKind.Movie || title.kind is TitleKind.Show
+                                }
                             }
                         TitleCard(
                             title = title,
                             wide = wide,
-                            url =
-                                remember(art, wide, artwork) {
-                                    art?.let { if (wide) artwork(it, 448, 252) else artwork(it, 288, 432) }
-                                },
+                            width = width,
+                            url = url,
+                            artworkModifier = Modifier.openingArtwork(candidate, title.id) { image },
                             onOpen = { onOpenTitle(title) },
                             onResume =
                                 if (hub.id == CONTINUE_WATCHING &&
@@ -458,11 +533,11 @@ private fun Rows(
                                 val tag = "PlayerFocus"
                                 if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "home")
                                 focused = card
-                                onFocus(card, image)
+                                onPoster(image)
                             },
                             onImage = {
                                 image = it
-                                if (focused == card) onFocus(card, it)
+                                if (focused == card || (focused == null && isTarget)) onPoster(it)
                             },
                             focusModifier = if (isTarget) Modifier.focusRequester(requester) else Modifier,
                         )
@@ -479,6 +554,7 @@ private fun Rows(
 private fun TitleCard(
     title: Title,
     wide: Boolean,
+    width: Dp,
     url: String?,
     onOpen: () -> Unit,
     onResume: (() -> Unit)?,
@@ -487,8 +563,8 @@ private fun TitleCard(
     cacheOnly: Boolean,
     modifier: Modifier = Modifier,
     focusModifier: Modifier = Modifier,
+    artworkModifier: Modifier = Modifier,
 ) {
-    val width: Dp = if (wide) WideWidth else PosterWidth
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
@@ -534,7 +610,7 @@ private fun TitleCard(
                     color = PlayerTheme.colors.onPrimaryContainer,
                     maxLines = 3,
                 )
-                CatalogThumbnail(url, onImage, cacheOnly = cacheOnly)
+                CatalogThumbnail(url, onImage, artworkModifier, cacheOnly = cacheOnly)
                 if (onResume != null) {
                     Image(
                         PlayerIcons.Play,
@@ -550,41 +626,43 @@ private fun TitleCard(
                     )
                 }
                 if (onResume != null && title.durationMs > 0 && title.offsetMs > 0) {
-                    Progress(
-                        (title.offsetMs.toFloat() / title.durationMs).coerceIn(0f, 1f),
+                    MediaProgress(
+                        title.offsetMs.toFloat() / title.durationMs,
                         Modifier.align(Alignment.BottomCenter).padding(10.dp),
                     )
                 }
             }
         }
-        PlayerText(
-            heading,
-            Modifier.padding(top = if (wide) 6.5.dp else 8.dp).clearAndSetSemantics {},
-            style = PlayerTheme.type.label,
-            maxLines = 1,
-        )
-        PlayerText(
-            caption,
-            Modifier.clearAndSetSemantics {},
-            style = PlayerTheme.type.caption,
-            color = PlayerTheme.colors.onSurfaceVariant,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun Progress(
-    fraction: Float,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(PlayerTheme.colors.onSurface.copy(alpha = 0.3f)),
-    ) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(PlayerTheme.colors.primary))
+        val details = resumable && touch()
+        val lines = if (touch() || (resumable && !wide)) 2 else 1
+        Box(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier
+                    .padding(
+                        top = if (wide) 6.5.dp else 8.dp,
+                        end = if (details && wide) 48.dp else 0.dp,
+                        bottom = if (details && !wide) 48.dp else 0.dp,
+                    ).clearAndSetSemantics {},
+            ) {
+                PlayerText(heading, style = PlayerTheme.type.label, maxLines = lines)
+                PlayerText(
+                    caption,
+                    style = PlayerTheme.type.caption,
+                    color = PlayerTheme.colors.onSurfaceVariant,
+                    maxLines = lines,
+                )
+            }
+            if (details) {
+                ToolbarButton(
+                    PlayerIcons.Info,
+                    label = null,
+                    onClick = onOpen,
+                    modifier =
+                        Modifier.align(if (wide) Alignment.TopEnd else Alignment.BottomStart).semantics {
+                            contentDescription = "Details for $heading, $caption"
+                        },
+                )
+            }
+        }
     }
 }

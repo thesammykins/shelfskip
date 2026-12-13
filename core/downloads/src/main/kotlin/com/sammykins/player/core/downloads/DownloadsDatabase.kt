@@ -74,8 +74,16 @@ internal interface DownloadsDao {
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun get(id: Int): DownloadRow?
 
-    @Query("SELECT * FROM downloads ORDER BY id")
-    fun rows(): Flow<List<DownloadRow>>
+    @Query("SELECT * FROM downloads WHERE serverId = :serverId ORDER BY id")
+    fun rows(serverId: String): Flow<List<DownloadRow>>
+
+    // A batch checks the queue between episodes. Only the transfer itself needs the full snapshot.
+    @Query(
+        "SELECT id, serverId, partId, size, cardUuid, title, metadataJson, NULL AS poster, " +
+            "failure, batch, quality, convertedBytes " +
+            "FROM downloads WHERE :batchOnly = 0 OR batch = 1 ORDER BY id",
+    )
+    suspend fun queue(batchOnly: Boolean): List<DownloadRow>
 
     @Query(
         "SELECT * FROM downloads WHERE id != :id AND serverId = :server AND partId = :part AND size = :size AND quality = :quality",
@@ -145,7 +153,11 @@ private class RoomDownloadStore(
 
     override suspend fun get(id: Int): StoredDownload? = dao.get(id)?.toStored()
 
-    override fun rows(): Flow<List<StoredDownload>> = dao.rows().map { rows -> rows.map(DownloadRow::toStored) }
+    override fun rows(serverId: String): Flow<List<StoredDownload>> =
+        dao.rows(serverId).map { rows -> rows.map(DownloadRow::toStored) }
+
+    override suspend fun queue(batchOnly: Boolean): List<StoredDownload> =
+        dao.queue(batchOnly).map(DownloadRow::toStored)
 
     override suspend fun otherCopies(
         id: Int,

@@ -153,6 +153,10 @@ private fun HomePlaylistsPreview(
 @Composable
 private fun HomePhonePreview() = HomePreview(HomeState.Hubs(playlistHubs), input = Input.Touch)
 
+@Preview(widthDp = 360, heightDp = 720, fontScale = 1.6f)
+@Composable
+private fun HomeLargeTextPreview() = HomePreview(HomeState.Hubs(sampleHubs), restore = "2", input = Input.Touch)
+
 @Preview(device = "id:pixel_9_pro_fold")
 @Composable
 private fun HomeFoldOpenPreview() = HomePreview(HomeState.Hubs(playlistHubs), input = Input.Touch)
@@ -220,6 +224,7 @@ private fun CustomHome(
                     )
                 },
             selected = if (watchlist) 4 else 0,
+            watchlist = watchlist,
             onSelect = {},
             onRetry = {},
             restore = null,

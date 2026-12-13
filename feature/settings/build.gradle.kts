@@ -7,6 +7,7 @@ dependencies {
     implementation(projects.core.designsystem)
     implementation(projects.core.playback)
     implementation(projects.core.model)
+    implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.lifecycle.runtime.compose)

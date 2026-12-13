@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,28 +38,26 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DeleteButton
-import com.sammykins.player.core.designsystem.DownloadProgress
+import com.sammykins.player.core.designsystem.DialogPanel
 import com.sammykins.player.core.designsystem.Loading
+import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerButton
+import com.sammykins.player.core.designsystem.PlayerDialog
+import com.sammykins.player.core.designsystem.PlayerIcon
+import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.PosterTheme
-import com.sammykins.player.core.designsystem.ScreenShell
 import com.sammykins.player.core.designsystem.WideRow
-import com.sammykins.player.core.designsystem.fillWidthOnTouch
 import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.core.designsystem.rememberPosterSeed
-import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.model.DownloadQuality
 import java.util.Locale
 
-/**
- * Downloads: where they are stored and how full it is, then each download with its state. A row's
- * OK plays a ready download or retries a failed one. Delete takes a second OK that names the space
- * it frees, and moving focus away cancels it.
- */
+/** Only ready files can play offline. Keep each show's episode order within both groups. */
 @Composable
 fun DownloadsScreen(
     state: DownloadsState,
@@ -67,94 +65,63 @@ fun DownloadsScreen(
     selected: Int,
     onSelect: (Int) -> Unit,
     onRowClick: (DownloadRow) -> Unit,
-    onDeleteClick: (Int) -> Unit,
-    onDeleteBlur: (Int) -> Unit,
+    onDeleteClick: (Int, Boolean) -> Unit,
+    onCancelDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onUseMeteredData: (Int) -> Unit = {},
 ) {
     var focused by remember { mutableStateOf<Int?>(null) }
     val rows = (state as? DownloadsState.Ready)?.rows.orEmpty()
-    val art = (rows.firstOrNull { it.id == focused } ?: rows.firstOrNull())?.poster
-    // Focus starts on the first row, or on the delete waiting for its second OK.
+    val (ready, transfers) = rows.partition { it.status == RowStatus.Ready }
+    val start = ready.firstOrNull() ?: transfers.firstOrNull()
+    val art = (rows.firstOrNull { it.id == focused } ?: start)?.poster
     val initial = remember { FocusRequester() }
-    val armed = (state as? DownloadsState.Ready)?.armed
-    val startId = armed ?: rows.firstOrNull()?.id
-    LaunchedEffect(startId != null) { if (startId != null) initial.requestFocus() }
-    PosterTheme(seed = rememberPosterSeed(art)) {
-        ScreenShell(
-            destinations,
-            selected,
-            onSelect,
-            artwork = { art?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } },
-            hero = {
-                Page(state, initial, startId, onRowClick, onDeleteClick, onDeleteBlur, onUseMeteredData, {
-                    focused =
-                        it
-                })
-            },
-            rows = null,
-            modifier = modifier,
-        )
-    }
-}
-
-@Composable
-private fun Page(
-    state: DownloadsState,
-    initial: FocusRequester,
-    startId: Int?,
-    onRowClick: (DownloadRow) -> Unit,
-    onDeleteClick: (Int) -> Unit,
-    onDeleteBlur: (Int) -> Unit,
-    onUseMeteredData: (Int) -> Unit,
-    onFocus: (Int) -> Unit,
-) {
-    val page = if (touch()) Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 720.dp) else Modifier
-    Column(page.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            PlayerText("Downloads", style = PlayerTheme.type.headline)
-            if (state is DownloadsState.Ready && state.offline) {
-                PlayerText("Offline", style = PlayerTheme.type.body, color = PlayerTheme.colors.onSurfaceVariant)
+    LaunchedEffect(start != null) { if (start != null) initial.requestFocus() }
+    CatalogFrame(destinations, selected, onSelect, art, modifier) {
+        val page = state as? DownloadsState.Ready
+        val storage = page?.storage
+        Column(Modifier.widthIn(max = 1140.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerText("Downloads", style = PlayerTheme.type.headline)
+                val space = storage?.let { "${formatBytes(it.freeBytes)} free" }
+                val status = listOfNotNull("Offline".takeIf { page?.offline == true }, space).joinToString(" · ")
+                if (status.isNotEmpty()) PlayerText(status, style = PlayerTheme.type.title)
             }
-        }
-        when (state) {
-            DownloadsState.Loading -> {
+            storage?.let { StorageBar(it) }
+            if (page == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
-            }
-
-            is DownloadsState.Ready -> {
-                state.storage?.let { StorageBar(it, Modifier.fillWidthOnTouch(Modifier.width(520.dp))) }
-                if (state.rows.isEmpty()) {
-                    PlayerText(
-                        "Nothing downloaded",
-                        Modifier.padding(top = 24.dp),
-                        style = PlayerTheme.type.bodyLarge,
-                        color = PlayerTheme.colors.onSurfaceVariant,
+            } else if (start == null) {
+                PlayerText("Nothing downloaded", Modifier.padding(top = 24.dp), style = PlayerTheme.type.bodyLarge)
+            } else {
+                val item: @Composable (DownloadRow) -> Unit = { row ->
+                    DownloadItem(
+                        row = row,
+                        offline = page.offline,
+                        onClick = { onRowClick(row) },
+                        onDeleteClick = { onDeleteClick(row.id, false) },
+                        onUseMeteredData = { onUseMeteredData(row.id) },
+                        focus = initial.takeIf { row.id == start.id },
+                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focused = row.id },
                     )
-                } else {
-                    val list = rememberLazyListState()
-                    LazyColumn(
-                        Modifier.fillWidthOnTouch(Modifier.fillMaxWidth(0.82f)).frostedEdges(list, vertical = true),
-                        state = list,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
-                    ) {
-                        state.rows.forEachIndexed { index, row ->
-                            groupHeaders(row.episode, state.rows.getOrNull(index - 1)?.episode)
-                            item(key = row.id) {
-                                DownloadItem(
-                                    row = row,
-                                    offline = state.offline,
-                                    armed = state.armed == row.id,
-                                    onClick = { onRowClick(row) },
-                                    onDeleteClick = { onDeleteClick(row.id) },
-                                    onDeleteBlur = { onDeleteBlur(row.id) },
-                                    onUseMeteredData = { onUseMeteredData(row.id) },
-                                    focus = initial.takeIf { row.id == startId },
-                                    modifier = Modifier.onFocusChanged { if (it.hasFocus) onFocus(row.id) },
-                                )
-                            }
+                }
+                BoxWithConstraints {
+                    val wide = maxWidth >= 840.dp * LocalDensity.current.fontScale
+                    if (wide && ready.isNotEmpty() && transfers.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            DownloadList(listOf(ready), Modifier.weight(1f), item)
+                            DownloadList(listOf(transfers), Modifier.weight(1f), item)
                         }
+                    } else {
+                        DownloadList(listOf(ready, transfers), Modifier.fillMaxWidth(), item)
+                    }
+                }
+                rows.firstOrNull { it.id == page.armed }?.let { row ->
+                    PlayerDialog(onDismissRequest = onCancelDelete) {
+                        DeleteConfirmation(row, onCancelDelete) { onDeleteClick(row.id, true) }
                     }
                 }
             }
@@ -162,15 +129,41 @@ private fun Page(
     }
 }
 
+@Composable
+private fun DownloadList(
+    groups: List<List<DownloadRow>>,
+    modifier: Modifier = Modifier,
+    content: @Composable (DownloadRow) -> Unit,
+) {
+    val list = rememberLazyListState()
+    LazyColumn(
+        modifier.frostedEdges(list, vertical = true),
+        state = list,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+    ) {
+        for (rows in groups) {
+            if (rows.isEmpty()) continue
+            val section = if (rows.first().status == RowStatus.Ready) "Ready offline" else "Transfers"
+            item(key = section) { PlayerText("$section · ${rows.size}", style = PlayerTheme.type.title) }
+            rows.forEachIndexed { index, row ->
+                groupHeaders(section, row.episode, rows.getOrNull(index - 1)?.episode)
+                item(key = row.id) { content(row) }
+            }
+        }
+    }
+}
+
 /** A show's name above its first episode, and a season's above the first episode of each season. */
 private fun LazyListScope.groupHeaders(
+    section: String,
     episode: EpisodeOf?,
     previous: EpisodeOf?,
 ) {
     if (episode == null) return
     val newShow = episode.showId != previous?.showId
     if (newShow) {
-        item(key = "show:${episode.showId}") {
+        item(key = "$section:show:${episode.showId}") {
             PlayerText(
                 episode.show,
                 Modifier.padding(top = 12.dp, start = 4.dp),
@@ -180,8 +173,8 @@ private fun LazyListScope.groupHeaders(
         }
     }
     val season = episode.season ?: return
-    if (newShow || season != previous?.season) {
-        item(key = "season:${episode.showId}:$season") {
+    if (newShow || season != previous.season) {
+        item(key = "$section:season:${episode.showId}:$season") {
             PlayerText(
                 if (season == 0) "Specials" else "Season $season",
                 Modifier.padding(start = 4.dp),
@@ -199,33 +192,24 @@ private fun StorageBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = PlayerTheme.colors
-    val total = (storage.downloadsBytes + storage.otherBytes + storage.freeBytes).coerceAtLeast(1)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(colors.surfaceContainerHigh),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            Modifier.fillMaxWidth().height(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            listOf(storage.downloadsBytes to colors.primary, storage.otherBytes to colors.outline)
-                .filter { it.first > 0 }
+            listOf(
+                storage.downloadsBytes to colors.primary,
+                storage.otherBytes to colors.outline,
+                storage.freeBytes to colors.surfaceContainerHigh,
+            ).filter { it.first > 0 }
                 .forEach { (bytes, color) ->
-                    Box(
-                        Modifier
-                            .fillMaxWidth(bytes.toFloat() / total)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(color),
-                    )
+                    Box(Modifier.weight(bytes.toFloat()).fillMaxHeight().background(color, RoundedCornerShape(4.dp)))
                 }
         }
         PlayerText(
             listOfNotNull(
                 storage.name,
                 storage.downloadsBytes.takeIf { it > 0 }?.let { "${formatBytes(it)} downloads" },
-                "${formatBytes(storage.freeBytes)} free",
             ).joinToString(" · "),
             style = PlayerTheme.type.caption,
             color = colors.onSurfaceVariant,
@@ -234,32 +218,48 @@ private fun StorageBar(
 }
 
 @Composable
+internal fun DeleteConfirmation(
+    row: DownloadRow,
+    cancel: () -> Unit,
+    delete: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    DialogPanel("Delete ${row.name}?") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlayerButton(ButtonAction("Cancel", cancel, cue = Cue.Back), Modifier.focusRequester(focus))
+            val label = if (row.status == RowStatus.Ready) "Delete ${formatBytes(row.sizeBytes)}" else "Delete"
+            DeleteButton(row.name, label, delete)
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+private val DownloadRow.name: String
+    get() =
+        listOfNotNull(
+            episode?.show,
+            episode?.season?.let { "Season $it" },
+            episode?.number,
+            title,
+        ).joinToString(" · ")
+
+@Composable
 private fun DownloadItem(
     row: DownloadRow,
     offline: Boolean,
-    armed: Boolean,
     onClick: () -> Unit,
     onDeleteClick: () -> Unit,
-    onDeleteBlur: () -> Unit,
     onUseMeteredData: () -> Unit,
     focus: FocusRequester?,
     modifier: Modifier = Modifier,
 ) {
-    val focusRow = if (focus != null && !armed) Modifier.focusRequester(focus) else Modifier
-    val focusDelete = if (focus != null && armed) Modifier.focusRequester(focus) else Modifier
-    val episode = row.episode
-    val name =
-        listOfNotNull(
-            episode?.show,
-            episode?.season?.let {
-                "Season $it"
-            },
-            episode?.number,
-            row.title,
-        ).joinToString(" · ")
+    val focusRow = if (focus != null) Modifier.focusRequester(focus) else Modifier
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val narrow = maxWidth < 520.dp * LocalDensity.current.fontScale
-        val deleteWidth = maxWidth * 0.42f
+        val narrow = maxWidth < 580.dp * LocalDensity.current.fontScale
+        val showThumb = maxWidth >= 350.dp * LocalDensity.current.fontScale
         Column {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WideRow(onClick = onClick, modifier = focusRow.weight(1f)) {
@@ -267,7 +267,7 @@ private fun DownloadItem(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        if (!narrow) Thumbnail(row.poster, row.viewing)
+                        if (showThumb) Thumbnail(row.poster, row.viewing, narrow)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val number = row.episode?.number
                             PlayerText(
@@ -293,19 +293,12 @@ private fun DownloadItem(
                             if (narrow) Status(row.status, offline)
                         }
                         if (!narrow) Status(row.status, offline)
+                        if (row.status == RowStatus.Ready) {
+                            PlayerIcon(PlayerIcons.Play, "Play")
+                        }
                     }
                 }
-                var hadFocus by remember { mutableStateOf(false) }
-                DeleteButton(
-                    title = name,
-                    armedLabel = if (armed) "Delete ${formatBytes(row.sizeBytes)}" else null,
-                    onClick = onDeleteClick,
-                    modifier =
-                        focusDelete.widthIn(max = deleteWidth).onFocusChanged {
-                            if (hadFocus && !it.hasFocus) onDeleteBlur()
-                            hadFocus = it.hasFocus
-                        },
-                )
+                DeleteButton(row.name, null, onDeleteClick)
             }
             if (!offline && row.status == RowStatus.WaitingForUnmetered) {
                 PlayerButton(
@@ -322,22 +315,14 @@ private fun DownloadItem(
 private fun Thumbnail(
     poster: ImageBitmap?,
     viewing: Viewing,
+    narrow: Boolean,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    Box(Modifier.size(96.dp, 54.dp).clip(shape).background(PlayerTheme.colors.surfaceContainerHigh)) {
+    val image = if (narrow) Modifier.size(64.dp, 48.dp) else Modifier.size(96.dp, 54.dp)
+    Box(image.clip(shape).background(PlayerTheme.colors.surfaceContainerHigh)) {
         poster?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (viewing is Viewing.InProgress) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(6.dp)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(PlayerTheme.colors.onSurface.copy(alpha = 0.3f)),
-            ) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(viewing.fraction).background(PlayerTheme.colors.primary))
-            }
+            MediaProgress(viewing.fraction, Modifier.align(Alignment.BottomCenter).padding(6.dp))
         }
     }
 }
@@ -345,7 +330,7 @@ private fun Thumbnail(
 private fun Viewing.text(): String? =
     when (this) {
         Viewing.Unwatched -> null
-        is Viewing.InProgress -> "${(leftMs / 60_000).coerceAtLeast(1)} min left"
+        is Viewing.InProgress -> "${time(leftMs + 999)} left"
         Viewing.Watched -> "Watched"
     }
 
@@ -373,9 +358,11 @@ private fun Status(
         }
     if (text == null) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PlayerText(text, style = PlayerTheme.type.body)
         if (status is RowStatus.Downloading) {
-            DownloadProgress(progress = { status.progress }, modifier = Modifier.width(96.dp), dense = true)
+            PlayerText(text, style = PlayerTheme.type.readout)
+            MediaProgress(status.progress, Modifier.width(96.dp), active = true)
+        } else {
+            PlayerText(text)
         }
     }
 }

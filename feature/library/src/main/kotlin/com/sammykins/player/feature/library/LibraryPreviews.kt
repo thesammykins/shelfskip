@@ -2,10 +2,10 @@ package com.sammykins.player.feature.library
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
-import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.model.LibrarySection
@@ -48,6 +48,7 @@ private fun LibraryPreview(
             selected = 0,
             onSelect = {},
             onSection = {},
+            onViewport = { _, _ -> },
             onMore = {},
             onRetry = {},
             restore = null,
@@ -111,6 +112,7 @@ private fun LibraryGlassesPreview() =
     LibraryPreview(browse(LibraryState.Page.Titles(sampleTitles, LibraryState.More.End)), DisplayProfile.Glasses)
 
 @Preview(widthDp = 360, heightDp = 760)
+@Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
 @Composable
 private fun LibraryPhonePreview() =
     LibraryPreview(
@@ -123,6 +125,6 @@ private fun LibraryPhonePreview() =
 @Preview(widthDp = 320, heightDp = 480)
 @Composable
 private fun FiltersPreview() =
-    PlayerTheme {
-        Panel { FilterOptions(LibraryQuery(unwatched = true), {}, {}, {}) }
+    DialogPreview {
+        FilterOptions(LibraryQuery(unwatched = true), {}, {}, {})
     }

@@ -7,6 +7,8 @@ import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleGroup
@@ -20,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -352,6 +355,12 @@ enum class PlayState { PLAYING, PAUSED, STOPPED }
 /** Library section ids for the server's collections and video playlists, which are not Plex libraries. */
 private const val COLLECTIONS = "collections"
 private const val PLAYLISTS = "playlists"
+private const val LIBRARY_EXCLUDES =
+    "Genre,Collection,Director,Writer,Role,Image,UltraBlurColors,Country,Rating,Label,Producer"
+
+private fun HttpUrl.Builder.titleFields(includeMedia: Boolean = false) =
+    addQueryParameter("includeGuids", "1")
+        .addQueryParameter("excludeElements", if (includeMedia) LIBRARY_EXCLUDES else "Media,$LIBRARY_EXCLUDES")
 
 class PlexServer internal constructor(
     private val base: HttpUrl,
@@ -545,7 +554,7 @@ class PlexServer internal constructor(
                     for ((filter, choice) in query.filters) {
                         if (filter != LibraryFilter.Resolution) addQueryParameter(filter.name.lowercase(), choice.key)
                     }
-                }.addQueryParameter("includeGuids", "1")
+                }.titleFields()
                 .addQueryParameter("X-Plex-Container-Start", offset.toString())
                 .addQueryParameter("X-Plex-Container-Size", pageSize.toString())
                 .build()
@@ -555,25 +564,31 @@ class PlexServer internal constructor(
         val total = page.text("totalSize")?.toIntOrNull()
         val next = end.takeIf { rows.isNotEmpty() && (total?.let { end < it } ?: (rows.size == pageSize)) }
         // Keep identities across page boundaries. A later copy can even bridge two earlier groups.
-        val records = previous?.records.orEmpty() + rows.filter { it.text("type") in setOf("movie", "show") }
-        val index = records.firstOrNull()?.text("type")?.let { copyIndexes[it]?.takeIf(CopyIndex::isFresh)?.groups }
-        return LibraryPage(
-            records
-                .copyGroups {
-                    index?.get(it)?.first() ?: it
-                }.map { it.mergedTitle() },
-            next,
-            records,
-            matches,
-        )
+        val records =
+            previous?.records.orEmpty() +
+                rows.mapNotNull {
+                    when (it.text("type")) {
+                        "movie", "show" -> LibraryRecord(it)
+                        else -> null
+                    }
+                }
+        val index = records.firstOrNull()?.let { copyIndexes[it.type]?.takeIf(CopyIndex::isFresh)?.groups }.orEmpty()
+        return LibraryPage(records.mergedTitles(index), next, end, records, matches, index)
     }
 
     /** Reconcile a visible page against the complete identity graph without holding up its first paint. */
     fun mergeLibraryCopies(page: LibraryPage): LibraryPage {
-        val kind = page.records.firstOrNull()?.text("type") ?: return page
+        val kind = page.records.firstOrNull()?.type ?: return page
         val index = copyIndex(kind)
-        val titles = page.records.copyGroups { index[it]?.first() ?: it }.map { it.mergedTitle() }
-        return LibraryPage(titles, page.nextOffset, page.records, page.matchingShows)
+        if (index === page.copyIndex) return page
+        return LibraryPage(
+            page.records.mergedTitles(index),
+            page.nextOffset,
+            page.loadedCount,
+            page.records,
+            page.matchingShows,
+            index,
+        )
     }
 
     /** Plex indexes guest appearances and episode directors separately from series credits. */
@@ -586,34 +601,64 @@ class PlexServer internal constructor(
             listOf("1", "2", "4")
                 .map { type ->
                     async(Dispatchers.IO) {
-                        libraryRecords(type) {
+                        libraryRecords(type, ::LibraryRecord) {
                             addQueryParameter(job.name.lowercase(), id?.toString() ?: name)
-                        }.copyGroups().map { it.mergedTitle() }
+                        }.mergedTitles(emptyMap())
                     }
                 }.awaitAll()
                 .flatten()
         }
 
-    fun search(query: String): List<Title> {
-        if (query.isBlank()) return emptyList()
+    suspend fun search(query: String): List<Title> {
+        val wanted = searchWords(query)
+        if (wanted.isEmpty()) return emptyList()
         val url =
             requireNotNull(base.resolve("/hubs/search"))
                 .newBuilder()
                 .addQueryParameter("query", query.trim())
-                .addQueryParameter("includeGuids", "1")
                 .addQueryParameter("limit", "24")
+                .titleFields()
                 .build()
-        return container(url)
+        val results =
+            withContext(Dispatchers.IO) {
+                suspendCancellableCoroutine { continuation ->
+                    val call = http.newCall(Request.Builder().url(url).build())
+                    continuation.invokeOnCancellation { call.cancel() }
+                    continuation.resumeWith(runCatching { call.container() })
+                }
+            }
+        return results
             .rows("Hub")
             .flatMap { it.rows("Metadata") }
-            .filter { it.text("type") in setOf("movie", "show", "episode") }
+            .filter { it.text("type") in searchableKinds }
             // Some hubs contain discovery results with no rating key on this server.
             .filter { !it.text("ratingKey").isNullOrBlank() && !it.text("title").isNullOrBlank() }
             // Plex also returns spelling guesses and titles related by cast or genre; keep only real matches.
-            .filter { matchesQuery(query, it.text("title"), it.text("originalTitle")) }
+            .filter { matchesQuery(wanted, it.text("title"), it.text("originalTitle")) }
             .copyGroups()
             .map { it.mergedTitle() }
     }
+
+    fun subtitles(part: MediaPart): List<SubtitleSource> =
+        part.sidecars.map { track ->
+            val extension = if (track.format == Sidecar.Format.Srt) "srt" else "vtt"
+            val url =
+                base
+                    .newBuilder()
+                    .encodedPath("/library/streams/${track.id}.$extension")
+                    .addQueryParameter("encoding", "utf-8")
+                    .build()
+            SubtitleSource(track) {
+                val call = http.newCall(Request.Builder().url(url).build())
+                call.timeout().timeout(10, TimeUnit.SECONDS)
+                call.execute().use { response ->
+                    if (response.code != 200) return@use null
+                    val source = response.body.source()
+                    if (source.request(SubtitleSource.MAX_BYTES + 1L)) return@use null
+                    source.readByteArray()
+                }
+            }
+        }
 
     fun partUrl(
         part: MediaPart,
@@ -625,19 +670,32 @@ class PlexServer internal constructor(
         return if (download) url.newBuilder().addQueryParameter("download", "1").build() else url
     }
 
-    private fun container(url: HttpUrl): JsonObject {
-        val response = http.read(Request.Builder().url(url).build()) as? JsonObject
+    private fun container(url: HttpUrl): JsonObject = http.newCall(Request.Builder().url(url).build()).container()
+
+    private fun Call.container(): JsonObject {
+        val response = read() as? JsonObject
         return response?.get("MediaContainer") as? JsonObject ?: throw IOException("Missing Plex media container")
     }
 
     private fun continueWatchingRows(): List<JsonObject> {
-        val page = container(requireNotNull(base.resolve("/hubs/continueWatching?includeGuids=1")))
+        val page =
+            container(
+                base
+                    .newBuilder()
+                    .addPathSegments("hubs/continueWatching")
+                    .titleFields(includeMedia = true)
+                    .build(),
+            )
         return page.rows("Metadata") + page.rows("Hub").flatMap { it.rows("Metadata") }
     }
 
     fun watchlistTitles(): List<Title> =
         matchWatchlist(watchlist.guids()) { type, guids ->
-            libraryRecords(type, includeMedia = type == "1") { addQueryParameter("guid", guids.joinToString(",")) }
+            libraryRecords(
+                type,
+                { it },
+                includeMedia = type == "1",
+            ) { addQueryParameter("guid", guids.joinToString(",")) }
         }
 
     fun continueWatching(): List<Title> = continueWatchingRows().copyGroups().map { it.mergedTitle() }
@@ -969,19 +1027,28 @@ class PlexServer internal constructor(
     /** The count shown on the collection screen. Plex's listing counts the copies separately. */
     fun collectionSize(id: String): Int = groupItems(id, playlist = false).size
 
-    private fun groupItems(
+    /** Queue entries are positional. Unlike the catalog, a queue must retain repeated titles. */
+    fun playlistEntries(id: String): List<Title> = groupRows(id, playlist = true).map { it.title() }
+
+    private fun groupRows(
         id: String,
         playlist: Boolean,
-    ): List<Title> =
+    ): List<JsonObject> =
         container(
             base
                 .newBuilder()
                 .addPathSegments(if (playlist) "playlists" else "library/collections")
                 .addPathSegment(id)
                 .addPathSegment(if (playlist) "items" else "children")
-                .addQueryParameter("includeGuids", "1")
+                .titleFields()
                 .build(),
         ).rows("Metadata")
+
+    private fun groupItems(
+        id: String,
+        playlist: Boolean,
+    ): List<Title> =
+        groupRows(id, playlist)
             // Matched copies of one title in two libraries become one card, as in Library.
             .copyGroups()
             .map { it.mergedTitle() }
@@ -1035,12 +1102,13 @@ class PlexServer internal constructor(
                 .addPathSegment(id)
                 .apply {
                     if (children) {
-                        addPathSegment("children")
+                        addPathSegment("children").titleFields()
                     } else {
-                        addQueryParameter("includeChapters", "1").addQueryParameter("includeMarkers", "1")
+                        addQueryParameter("includeChapters", "1")
+                            .addQueryParameter("includeMarkers", "1")
+                            .addQueryParameter("includeGuids", "1")
                     }
-                }.addQueryParameter("includeGuids", "1")
-                .build(),
+                }.build(),
         ).rows("Metadata")
 
     private data class CopyIndex(
@@ -1061,12 +1129,13 @@ class PlexServer internal constructor(
             },
         ).groups
 
-    private fun libraryRecords(
+    private fun <T> libraryRecords(
         type: String,
+        decode: (JsonObject) -> T,
         includeMedia: Boolean = false,
         configure: HttpUrl.Builder.() -> Unit,
-    ): List<JsonObject> {
-        val records = mutableListOf<JsonObject>()
+    ): List<T> {
+        val records = mutableListOf<T>()
         val pageSize = 500
         while (true) {
             val page =
@@ -1074,35 +1143,35 @@ class PlexServer internal constructor(
                     requireNotNull(base.resolve("/library/all"))
                         .newBuilder()
                         .addQueryParameter("type", type)
-                        .addQueryParameter("includeGuids", "1")
-                        .addQueryParameter(
-                            "excludeElements",
-                            listOfNotNull(
-                                if (includeMedia) null else "Media",
-                                "Genre,Collection,Director,Writer,Role",
-                                "Image,UltraBlurColors,Country,Rating,Label,Producer",
-                            ).joinToString(","),
-                        ).apply(configure)
+                        .titleFields(includeMedia)
+                        .apply(configure)
                         .addQueryParameter("X-Plex-Container-Start", records.size.toString())
                         .addQueryParameter("X-Plex-Container-Size", pageSize.toString())
                         .build(),
                 )
             val rows = page.rows("Metadata")
-            records += rows
+            rows.mapTo(records, decode)
             val total = page.text("totalSize")?.toIntOrNull()
             if (rows.isEmpty() || (total?.let { records.size >= it } ?: (rows.size < pageSize))) break
         }
         return records
     }
 
+    private class CopyKey(
+        row: JsonObject,
+    ) {
+        val id = requireNotNull(row.text("ratingKey"))
+        val identities = row.identities()
+    }
+
     private fun readCopyIndex(kind: String): Map<String, List<String>> {
         val records =
-            libraryRecords(if (kind == "movie") "1" else "2") {
+            libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey) {
                 addQueryParameter(
                     "excludeFields",
                     listOf(
                         "addedAt,art,audienceRating,audienceRatingImage,chapterSource",
-                        "contentRating,contentRatingAge,duration,editionTitle,key,lastViewedAt",
+                        "contentRating,contentRatingAge,duration,key,lastViewedAt",
                         "librarySectionID,librarySectionKey,librarySectionTitle,loudnessAnalysisVersion",
                         "originalTitle,originallyAvailableAt,primaryExtraKey,rating,ratingImage",
                         "skipCount,slug,studio,summary,tagline,thumb,title,titleSort",
@@ -1111,9 +1180,9 @@ class PlexServer internal constructor(
                 )
             }
         return buildMap {
-            for (group in records.copyGroups()) {
+            for (group in records.copyGroups(CopyKey::id, CopyKey::identities)) {
                 if (group.size < 2) continue
-                val ids = group.map { requireNotNull(it.text("ratingKey")) }
+                val ids = group.map(CopyKey::id)
                 ids.forEach { put(it, ids) }
             }
         }
@@ -1202,7 +1271,7 @@ class PlexServer internal constructor(
                 .addPathSegment(id)
                 .addPathSegment("related")
                 .addQueryParameter("count", "20")
-                .addQueryParameter("includeGuids", "1")
+                .titleFields()
                 .build(),
         ).rows("Hub")
             .sortedByDescending { it.text("hubIdentifier")?.endsWith(".similar") == true }
@@ -1482,26 +1551,27 @@ class PlexServer internal constructor(
     }
 }
 
+private val searchableKinds = setOf("movie", "show", "episode")
+private val accents = Regex("\\p{Mn}+")
+private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")
+
 /**
- * Whether a title answers a search as typed: every word of [query] starts a word of the title, or of
+ * Whether a title answers a search as typed: every [wanted] word starts a word of the title, or of
  * its original title, ignoring case and accents. Punctuation is ignored too, so "911" finds "9-1-1".
  */
-internal fun matchesQuery(
-    query: String,
+private fun matchesQuery(
+    wanted: List<String>,
     vararg titles: String?,
-): Boolean {
-    val wanted = searchWords(query)
-    if (wanted.isEmpty()) return false
-    return titles.filterNotNull().any { title ->
+): Boolean =
+    titles.filterNotNull().any { title ->
         val words = searchWords(title)
         wanted.all { w -> words.any { it.startsWith(w) } } ||
             words.joinToString("").startsWith(wanted.joinToString(""))
     }
-}
 
 private fun searchWords(text: String): List<String> =
     java.text.Normalizer
         .normalize(text.lowercase(), java.text.Normalizer.Form.NFKD)
-        .replace(Regex("\\p{Mn}+"), "")
-        .split(Regex("[^\\p{L}\\p{N}]+"))
+        .replace(accents, "")
+        .split(wordBreaks)
         .filter { it.isNotEmpty() }

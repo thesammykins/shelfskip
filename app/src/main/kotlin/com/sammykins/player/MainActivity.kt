@@ -31,9 +31,8 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import coil3.ImageLoader
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
@@ -57,8 +56,11 @@ import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
+import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerPictureInPicture
 import com.sammykins.player.feature.player.PlayerStart
+import com.sammykins.player.feature.player.TitleStatus
+import com.sammykins.player.feature.player.rememberParty
 import com.sammykins.player.feature.player.syncBookmarks
 import com.sammykins.player.feature.search.SearchRoute
 import com.sammykins.player.feature.settings.Settings
@@ -68,16 +70,16 @@ import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.playback.PlaybackProgress
+import com.sammykins.player.playback.playbackTarget
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.shared.HomeActions
+import com.sammykins.player.shared.PlaybackSystemBars
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import java.io.IOException
 
 /** Back stack keys. A feature adds its key here and one `entry` below; see AGENTS.md. */
 private data object Home
@@ -96,6 +98,8 @@ private data object WatchlistPage
 
 private data object SettingsPage
 
+private data object PartyPage
+
 private data class LocalPlayer(
     val downloadId: Int,
 )
@@ -108,9 +112,8 @@ private class Details(
 )
 
 private class Person(
-    val name: String,
-    val job: Credit.Job,
-    val id: Long?,
+    val credit: Credit,
+    val title: String,
 )
 
 /** A trailer or other extra, played from its start. */
@@ -199,31 +202,25 @@ class MainActivity : ComponentActivity() {
         val app = application as PlayerApplication
         app.artworkServer = null
         val session = app.session
+        var freshLaunch = savedInstanceState == null
         setContent {
             var storageId by remember { mutableStateOf("") }
             var userName by remember { mutableStateOf("") }
             var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
             val downloads = app.downloads(storageId)
-            // Artwork loads through the connected server's client, so the token never leaves core:plex.
-            setSingletonImageLoaderFactory { context ->
-                ImageLoader
-                    .Builder(context)
-                    .components {
-                        add(
-                            OkHttpNetworkFetcherFactory(callFactory = {
-                                Call.Factory { request ->
-                                    app.artworkServer
-                                        ?.takeIf { it.ownsArtwork(request.url) }
-                                        ?.calls
-                                        ?.newCall(request)
-                                        ?: throw IOException("Plex is not connected")
-                                }
-                            }),
-                        )
-                    }.build()
-            }
             val settings by app.settings.values.collectAsState(Settings())
+            val quality =
+                remember(settings.quality, connected) {
+                    val calls = connected?.calls
+                    val screen = window.decorView.display
+                    settings.quality.copy(target = { app.playbackTarget(screen, calls) })
+                }
             val profile = settings.profile.resolve(rememberAttachedDisplay())
+            val headset =
+                remember {
+                    packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
+                        packageManager.hasSystemFeature("android.software.xr.api.openxr")
+                }
             val input = rememberInput()
             val pip =
                 remember(input) {
@@ -236,13 +233,30 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             if (input == Input.Touch && storageId.isNotEmpty()) AskForDownloadNotifications(downloads)
+            val back = remember { mutableStateListOf<Any>(HomeSession(0)) }
+            val openParty = {
+                if (back.last() != PartyPage) back.add(PartyPage)
+                Unit
+            }
+            val party = rememberParty(connected?.takeIf { settings.parties }, quality, openParty)
+            val video =
+                when (back.last()) {
+                    is Player, is LocalPlayer, is ExtraPlayer -> true
+                    PartyPage -> party?.watching == true
+                    else -> false
+                }
+            if (input == Input.Touch && video && !(headset && back.last() == PartyPage)) {
+                PlaybackSystemBars(window, immersive = !headset)
+            }
             PlayerTheme(
                 profile = profile,
                 layout = settings.layout.resolve(profile),
                 panelTheme = settings.theme,
+                background = settings.background.takeUnless { headset },
                 input = input,
+                playbackActive = video,
             ) {
-                val back = remember { mutableStateListOf<Any>(HomeSession(0)) }
+                val feedback = PlayerTheme.feedback
                 var viewerSession by remember { mutableIntStateOf(0) }
                 var switchServer by remember(viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
                 var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
@@ -267,7 +281,7 @@ class MainActivity : ComponentActivity() {
                     } else if (link.serverId == active.storageId) {
                         val resume =
                             try {
-                                link.resolve(active, settings.quality)
+                                link.resolve(active, quality)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -295,9 +309,19 @@ class MainActivity : ComponentActivity() {
                     watchIntent = null
                 }
                 val homePreferences = rememberHomePreferences(cached?.storageId ?: storageId)
+                val activeParty = party?.takeIf { it.active }
+                val partyLabel = party?.label
                 val catalogTabs =
-                    remember(homePreferences.showWatchlist) {
-                        allTabs.filter { it.first != WatchlistPage || homePreferences.showWatchlist }
+                    remember(homePreferences.showWatchlist, partyLabel) {
+                        buildList {
+                            for (tab in allTabs) {
+                                if (tab.first == WatchlistPage && !homePreferences.showWatchlist) continue
+                                if (tab.first == SettingsPage && partyLabel != null) {
+                                    add(PartyPage to NavDestination(partyLabel, PlayerIcons.Party))
+                                }
+                                add(tab)
+                            }
+                        }
                     }
                 val catalogDestinations = remember(catalogTabs) { catalogTabs.map { it.second } }
                 val selectCatalogTab: (Int) -> Unit = { index ->
@@ -315,7 +339,14 @@ class MainActivity : ComponentActivity() {
                 }
                 NavDisplay(
                     backStack = back,
-                    onBack = { if (back.size > 1) back.removeAt(back.lastIndex) else finish() },
+                    onBack = {
+                        if (back.size > 1) {
+                            feedback.play(Cue.Back)
+                            back.removeAt(back.lastIndex)
+                        } else {
+                            finish()
+                        }
+                    },
                     entryDecorators =
                         listOf(
                             rememberSaveableStateHolderNavEntryDecorator(),
@@ -324,8 +355,12 @@ class MainActivity : ComponentActivity() {
                     entryProvider =
                         entryProvider {
                             entry<HomeSession> {
+                                var arrival by remember { mutableStateOf<HomeArrival?>(null) }
                                 if (connected == null) {
-                                    OnboardingRoute(session, onConnect = { active, name, choose ->
+                                    OnboardingRoute(session, onConnect = { (active, name, welcome), choose ->
+                                        arrival =
+                                            welcome.takeIf { freshLaunch && watchIntent?.let(WatchLink::from) == null }
+                                        freshLaunch = false
                                         switchServer = choose
                                         storageId = active.storageId
                                         userName = name
@@ -349,6 +384,7 @@ class MainActivity : ComponentActivity() {
                                         catalogDestinations,
                                         0,
                                         selectCatalogTab,
+                                        arrival = arrival,
                                         preferences = homePreferences,
                                         onOpen = { destination ->
                                             actions.whenConnected(connected) {
@@ -365,7 +401,12 @@ class MainActivity : ComponentActivity() {
                                             actions.resume(connected, cached, title) { _, request ->
                                                 Log.d("PlayerPerf", "resume-home")
                                                 storageId = request.storageId
-                                                back.add(Player(request.titleId, home = request))
+                                                if (activeParty != null) {
+                                                    activeParty.play(request.titleId)
+                                                    openParty()
+                                                } else {
+                                                    back.add(Player(request.titleId, home = request))
+                                                }
                                             }
                                         },
                                         cached = cached,
@@ -437,16 +478,29 @@ class MainActivity : ComponentActivity() {
                                         Log.d("PlayerPerf", "play")
                                         // A version choice during a Home resume shouldn't add a Back stop.
                                         if (route.resumeFromHome) back.removeAt(back.lastIndex)
-                                        back.add(play(Player(id, PlayerStart(part, ms)), resolved))
+                                        if (activeParty != null) {
+                                            activeParty.play(id, part, resolved)
+                                            openParty()
+                                        } else {
+                                            back.add(play(Player(id, PlayerStart(part, ms)), resolved))
+                                        }
                                     },
                                     onOpenTitle = { back.add(Details(it)) },
-                                    onOpenPerson = { back.add(Person(it.name, it.job, it.id)) },
+                                    onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
                                     onWatchChange = ::setWatched,
-                                    quality = settings.quality,
+                                    quality = quality,
                                     downloadQuality = settings.downloadQuality,
                                     pickVersion = pickVersion == route.titleId,
                                     onPickVersion = { pickVersion = null },
                                     season = route.season,
+                                    partyStatus =
+                                        if (activeParty !=
+                                            null
+                                        ) {
+                                            { activeParty.TitleStatus() }
+                                        } else {
+                                            null
+                                        },
                                     onPlayExtra = { back.add(ExtraPlayer(it)) },
                                 )
                             }
@@ -459,13 +513,15 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             entry<Person> { route ->
-                                PersonRoute(server, route.name, route.job, route.id) { back.add(Details(it)) }
+                                PersonRoute(server, route.credit, route.title, onBack = { back.remove(route) }) {
+                                    back.add(Details(it))
+                                }
                             }
                             entry<Group> { route ->
                                 CollectionRoute(
                                     server,
                                     route.groupId,
-                                    settings.quality,
+                                    quality,
                                     onOpen = open,
                                     onPlay = {
                                         id,
@@ -477,6 +533,13 @@ class MainActivity : ComponentActivity() {
                                     },
                                     advance = advance == route.groupId,
                                     onAdvance = { advance = null },
+                                    onPartyPlay =
+                                        activeParty?.let { model ->
+                                            { details, part, rest ->
+                                                model.play(details.title.id, part, details, rest)
+                                                openParty()
+                                            }
+                                        },
                                 )
                             }
                             entry<Player> { route ->
@@ -507,7 +570,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         pickVersion = route.titleId
                                     },
-                                    quality = settings.quality,
+                                    quality = quality,
                                     cues = settings.cues,
                                     resolved = resolved,
                                     // The next episode takes this one's place, so Back still returns to where play began.
@@ -525,6 +588,13 @@ class MainActivity : ComponentActivity() {
                                         if (route.queued) advance = (back.last() as? Group)?.groupId
                                     },
                                 )
+                            }
+                            entry<PartyPage> {
+                                if (party != null) {
+                                    PartyRoute(party, settings.playback) {
+                                        if (back.last() == PartyPage) back.removeAt(back.lastIndex)
+                                    }
+                                }
                             }
                             entry<SettingsPage> {
                                 val app = application as PlayerApplication
@@ -558,6 +628,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                     homeSettings = { HomeSettings(homePreferences) },
+                                    onParty = { if (back.last() == SettingsPage) back.add(PartyPage) },
                                 )
                             }
                         },

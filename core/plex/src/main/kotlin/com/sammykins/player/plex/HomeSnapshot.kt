@@ -150,6 +150,7 @@ class HomeSnapshot private constructor(
                 "type",
                 "guid",
                 "Guid",
+                "editionTitle",
                 "duration",
                 "viewOffset",
                 "year",

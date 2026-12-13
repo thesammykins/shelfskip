@@ -25,6 +25,13 @@ internal class OfflineHome(
         get() = store.getBoolean("ask", false)
         set(value) = store.edit { putBoolean("ask", value) }
 
+    /** Like the launch preference, the welcome belongs to this installation, not a viewer. */
+    fun recordConnection(): Boolean {
+        if (store.getBoolean("connected", false)) return false
+        store.edit { putBoolean("connected", true) }
+        return true
+    }
+
     fun switchUser() =
         store.edit {
             putString("last", "")

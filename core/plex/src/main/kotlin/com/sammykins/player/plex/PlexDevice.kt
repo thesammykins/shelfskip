@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -42,12 +43,14 @@ class PlexSignInRequired : IOException("Link this device to Plex again")
 
 internal val Int.rejectsCredential: Boolean get() = this == 401 || this == 498
 
-internal fun OkHttpClient.read(request: Request): JsonElement =
-    newCall(request).execute().use {
+internal fun OkHttpClient.read(request: Request): JsonElement = newCall(request).read()
+
+internal fun Call.read(): JsonElement =
+    execute().use {
         if (!it.isSuccessful) {
             // A missing device key and a malformed signature both return 422.
             val plexCode =
-                if (it.code == 422 && request.url.encodedPath == "/api/v2/auth/token") {
+                if (it.code == 422 && request().url.encodedPath == "/api/v2/auth/token") {
                     val error = it.peekBody(4096).string()
                     runCatching {
                         json

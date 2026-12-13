@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -133,8 +134,8 @@ private fun Preview(
             selected = 0,
             onSelect = {},
             onRowClick = {},
-            onDeleteClick = {},
-            onDeleteBlur = {},
+            onDeleteClick = { _, _ -> },
+            onCancelDelete = {},
         )
     }
 }
@@ -180,6 +181,12 @@ private fun MeteredPhonePreview() {
 private fun TabletPreview() =
     Preview(DisplayProfile.Tv, DownloadsState.Ready(Rows, InternalStorage, offline = false), input = Input.Touch)
 
+@Preview(widthDp = 360, heightDp = 740)
+@Preview(widthDp = 320, heightDp = 720, fontScale = 1.6f)
+@Preview(widthDp = 1000, heightDp = 640)
+@Composable
+private fun ConfirmTouchPreview() = DialogPreview(input = Input.Touch) { DeleteConfirmation(Rows.first(), {}, {}) }
+
 @Preview(device = TV)
 @Composable
 private fun MeteredTvPreview(
@@ -194,7 +201,7 @@ private fun MeteredTvPreview(
 private fun DeleteArmedPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(Rows, InternalStorage, offline = false, armed = 1))
+    DialogPreview(profile = profile) { DeleteConfirmation(Rows.first(), {}, {}) }
 }
 
 @Preview(device = TV)

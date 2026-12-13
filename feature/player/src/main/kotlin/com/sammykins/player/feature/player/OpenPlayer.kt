@@ -26,6 +26,7 @@ import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.matchesSource
 import com.sammykins.player.core.downloads.nextEpisode
 import com.sammykins.player.core.downloads.offlineTitle
+import com.sammykins.player.core.downloads.subtitles
 import com.sammykins.player.core.downloads.titleAndPart
 import com.sammykins.player.core.downloads.trackRoles
 import com.sammykins.player.model.Chapter
@@ -52,6 +53,8 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
+
+internal fun PlexServer.stream(part: MediaPart) = Original.Stream(partUrl(part), calls, part.roles, subtitles(part))
 
 private fun Download.localTitle(): Title {
     val saved = offlineTitle()
@@ -150,24 +153,32 @@ private fun OpenSaved(
     load: suspend () -> Download?,
 ) {
     var saved by remember { mutableStateOf<Download?>(null) }
+    var local by remember { mutableStateOf<Original.Download?>(null) }
     var savedChapters by remember { mutableStateOf(emptyList<SavedChapter>()) }
     var loading by remember { mutableStateOf(true) }
     val loadRow by rememberUpdatedState(load)
     LaunchedEffect(Unit) {
-        val row = withContext(Dispatchers.IO) { loadRow() }
-        savedChapters = withContext(Dispatchers.IO) { (row?.state as? DownloadState.Ready)?.chapters().orEmpty() }
-        saved = row
+        saved =
+            withContext(Dispatchers.IO) {
+                val row = loadRow()
+                val ready = row?.state as? DownloadState.Ready
+                if (ready != null) {
+                    savedChapters = ready.chapters()
+                    local = Original.Download(ready.file.toFile(), row.trackRoles(), ready.subtitles())
+                }
+                row
+            }
         loading = false
     }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val row = saved
-        val ready = row?.state as? DownloadState.Ready
+        val original = local
         when {
             loading -> {
                 Loading()
             }
 
-            row == null || ready == null -> {
+            row == null || original == null -> {
                 PlayerButton(ButtonAction("Download unavailable · Go back", onExit))
             }
 
@@ -185,7 +196,6 @@ private fun OpenSaved(
                             )
                         if (homeOffset == null || position in 1 until title.durationMs) position else 0L
                     }
-                val original = remember(row) { Original.Download(ready.file.toFile(), row.trackRoles()) }
                 var nextId by remember(row) { mutableStateOf<Int?>(null) }
                 PlayerRoute(
                     original,
@@ -350,7 +360,7 @@ fun OpenPlayer(
                         val ready = saved.state as DownloadState.Ready
                         savedChapters = ready.chapters()
                         markers = saved.offlineTitle().markers
-                        val original = Original.Download(ready.file.toFile(), saved.trackRoles())
+                        val original = Original.Download(ready.file.toFile(), saved.trackRoles(), ready.subtitles())
                         Source(saved.localTitle(), original, selection, downloadBytes = saved.size)
                     } else {
                         val reused =
@@ -381,7 +391,7 @@ fun OpenPlayer(
                         facts = details.facts(part)
                         Source(
                             details.title.copy(id = part.titleId ?: owner),
-                            Original.Stream(server.partUrl(part), server.calls, part.roles),
+                            server.stream(part),
                             selection.copy(partId = part.id),
                             part,
                         )

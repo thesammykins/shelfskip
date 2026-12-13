@@ -2,8 +2,8 @@ package com.sammykins.player.feature.details
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,17 +14,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,6 +45,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -50,9 +57,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,28 +70,37 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
+import com.sammykins.player.core.designsystem.CatalogTheme
+import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.DetailHero
 import com.sammykins.player.core.designsystem.DetailShell
+import com.sammykins.player.core.designsystem.DialogPanel
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
-import com.sammykins.player.core.designsystem.ExpandableText
 import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.FormatBadge
 import com.sammykins.player.core.designsystem.FormatLogo
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
+import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
-import com.sammykins.player.core.designsystem.PosterTheme
+import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.PrefetchShelves
+import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
+import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
-import com.sammykins.player.core.designsystem.rememberPosterSeed
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.DownloadVolume
@@ -664,7 +681,7 @@ fun DetailsRoute(
     /** Also hands over the details this page read for the title, so the player needn't read them again. */
     onPlay: (titleId: String, partId: String, startMs: Long, resolved: TitleDetails?) -> Unit,
     onOpenTitle: (String) -> Unit,
-    onOpenPerson: (Credit) -> Unit,
+    onOpenPerson: (Credit, String) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
     quality: PlaybackQuality,
     downloadQuality: DownloadQuality,
@@ -673,6 +690,7 @@ fun DetailsRoute(
     onPickVersion: () -> Unit = {},
     season: Int? = null,
     onPlayExtra: (extraId: String) -> Unit = {},
+    partyStatus: (@Composable (Title) -> Unit)? = null,
 ) {
     val serverId = server.storageId
     val model =
@@ -724,7 +742,7 @@ fun DetailsRoute(
         val key = model.request(title, part, output)
         return rows.lastOrNull { it.part == key }?.state
     }
-    PosterTheme(rememberPosterSeed(model.poster)) {
+    CatalogTheme(model.poster) {
         Box(modifier) {
             var marking by remember(titleId) { mutableStateOf<Title?>(null) }
             marking?.let { target ->
@@ -783,6 +801,7 @@ fun DetailsRoute(
                 pickVersion,
                 onPickVersion,
                 watchlist = watchlist,
+                partyStatus = partyStatus,
                 refresh =
                     refreshAction("title") {
                         model.check(manual = true)
@@ -800,7 +819,7 @@ fun DetailsRoute(
                             restoringExtra = extraIndex >= 0,
                         ) {
                             model.returnCredit = it
-                            onOpenPerson(it)
+                            if (ready != null) onOpenPerson(it, ready.details.title.name)
                         }
                         MoreRows(
                             more.extras,
@@ -831,7 +850,7 @@ fun DetailsRoute(
                 }
             }
             model.seasonSave?.let { save ->
-                Dialog(onDismissRequest = model::closeSeasonSave) {
+                PlayerDialog(onDismissRequest = model::closeSeasonSave) {
                     SeasonSaveChoices(
                         save,
                         model::closeSeasonSave,
@@ -870,6 +889,7 @@ internal fun DetailsScreen(
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
     onMark: (Title) -> Unit = {},
     restoringExtra: Boolean = false,
+    partyStatus: (@Composable (Title) -> Unit)? = null,
     /** Full-width rows below the actions and any episodes, on both TV and touch. */
     rows: @Composable () -> Unit = {},
     artwork: @Composable (Title) -> Unit,
@@ -906,7 +926,7 @@ internal fun DetailsScreen(
                     val part = preferred ?: versions.firstNotNullOfOrNull { it.parts.singleOrNull() }
                     val offset = title.offsetMs.coerceIn(0, title.durationMs.coerceAtLeast(0))
                     picker?.let { action ->
-                        Dialog(onDismissRequest = { picker = null }) {
+                        PlayerDialog(onDismissRequest = { picker = null }) {
                             VersionChoices(versions, preferred, action, downloadState, {
                                 picker = null
                             }, downloadQuality, title.durationMs) { choice, output ->
@@ -924,17 +944,42 @@ internal fun DetailsScreen(
                     val focus = remember { FocusRequester() }
                     val play = remember { FocusRequester() }
                     val show = title.kind is TitleKind.Show
-
-                    // Touch adds icons, because there the secondary actions show only their icons.
-                    fun actions(touch: Boolean): List<ButtonAction> =
+                    var more by remember(title.id) { mutableStateOf(false) }
+                    if (more) {
+                        val choices =
+                            buildList {
+                                if (part != null && versions.size > 1) {
+                                    val version = { picker = VersionAction.Play }
+                                    add(ButtonAction("Play version", version, PlayerIcons.Versions, cue = Cue.Open))
+                                }
+                                if (part != null && offset > 0) {
+                                    val restart = {
+                                        if (preferred == null) {
+                                            picker = VersionAction.StartOver
+                                        } else {
+                                            onPlay(title, preferred, 0)
+                                        }
+                                    }
+                                    add(ButtonAction("Start over", restart, PlayerIcons.StartOver))
+                                }
+                                val mark = if (title.watched) "Mark unwatched" else "Mark watched"
+                                add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
+                                add(refresh)
+                            }
+                        PlayerDialog(onDismissRequest = { more = false }) {
+                            MoreActions(title.name, choices) { more = false }
+                        }
+                    }
+                    val actions =
                         buildList {
                             // A show plays its up-next episode, named so the viewer knows which.
                             val next = state.upNext.takeIf { show }
                             val number = next?.kind as? TitleKind.Episode
                             if (next != null && number?.season != null && number.episode != null) {
+                                val label = if (next.offsetMs > 0) "Resume" else "Play"
                                 add(
                                     ButtonAction(
-                                        "${if (next.offsetMs > 0) "Resume" else "Play"} S${number.season} E${number.episode}",
+                                        "$label S${number.season} E${number.episode}",
                                         { episodes.play(next) },
                                         PlayerIcons.Play,
                                         primary = true,
@@ -944,17 +989,9 @@ internal fun DetailsScreen(
                             if (part != null) {
                                 add(
                                     ButtonAction(
-                                        if (offset >
-                                            0
-                                        ) {
-                                            "Resume"
-                                        } else {
-                                            "Play"
-                                        },
+                                        if (offset > 0) "Resume" else "Play",
                                         {
-                                            if (preferred ==
-                                                null
-                                            ) {
+                                            if (preferred == null) {
                                                 picker = VersionAction.Play
                                             } else {
                                                 onPlay(title, preferred, offset)
@@ -963,47 +1000,11 @@ internal fun DetailsScreen(
                                         PlayerIcons.Play,
                                         true,
                                         { picker = VersionAction.Play },
+                                        cue = if (preferred == null) Cue.Open else Cue.Tap,
                                     ),
                                 )
-                                if (versions.size >
-                                    1
-                                ) {
-                                    add(
-                                        ButtonAction(
-                                            "Play Version",
-                                            { picker = VersionAction.Play },
-                                            if (touch) PlayerIcons.Versions else null,
-                                        ),
-                                    )
-                                }
-                                if (offset >
-                                    0
-                                ) {
-                                    add(
-                                        ButtonAction(
-                                            "Start over",
-                                            {
-                                                if (preferred == null) {
-                                                    picker = VersionAction.StartOver
-                                                } else {
-                                                    onPlay(title, preferred, 0)
-                                                }
-                                            },
-                                            if (touch) PlayerIcons.StartOver else null,
-                                        ),
-                                    )
-                                }
                             }
-                            add(
-                                ButtonAction(
-                                    if (title.watched) "Mark unwatched" else "Mark watched",
-                                    { onMark(title) },
-                                    title.watchIcon,
-                                    iconOnly = touch,
-                                ),
-                            )
-                            // Keep Download on the rounded end of the remote group without moving it on touch.
-                            val beforeDownload = size
+                            if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
                             if (part != null) {
                                 if (versions.size > 1) {
                                     add(
@@ -1012,6 +1013,7 @@ internal fun DetailsScreen(
                                             { picker = VersionAction.Download },
                                             PlayerIcons.Download,
                                             iconOnly = true,
+                                            cue = Cue.Open,
                                         ),
                                     )
                                 } else if ((part.size ?: 0) > 0) {
@@ -1036,6 +1038,7 @@ internal fun DetailsScreen(
                                                 PlayerIcons.Download
                                             },
                                             iconOnly = true,
+                                            cue = Cue.Open,
                                             progress =
                                                 when (download) {
                                                     is DownloadState.Downloading -> {
@@ -1057,145 +1060,52 @@ internal fun DetailsScreen(
                                     )
                                 }
                             }
-                            val insertAt = if (touch) size else beforeDownload
-                            add(insertAt, refresh)
-                            if (show || title.kind is TitleKind.Movie) watchlist?.let { add(insertAt, it) }
+                            add(
+                                ButtonAction(
+                                    "More actions",
+                                    { more = true },
+                                    PlayerIcons.More,
+                                    iconOnly = true,
+                                    cue = Cue.Open,
+                                ),
+                            )
                         }
-                    DetailShell(
-                        artwork = { artwork(title) },
-                        actions = actions(touch = true),
-                        touchContent = { TouchDetails(state, part, screenOutput, episodes, rows) },
-                    ) {
-                        Box(Modifier.fillMaxSize()) {
-                            val belowEpisodes = remember { FocusRequester() }
-                            val gap = if (title.kind is TitleKind.Episode) 8.dp else 12.dp
-                            val facts = facts(state.details).joinToString(" · ")
-                            if (!info) {
-                                val scroll = rememberScrollState()
-                                Column(
-                                    Modifier
-                                        .align(
-                                            Alignment.TopStart,
-                                        ).frostedEdges(scroll, vertical = true)
-                                        .verticalScroll(scroll),
-                                    verticalArrangement = Arrangement.spacedBy(gap),
-                                ) {
-                                    (title.kind as? TitleKind.Episode)?.let { kind ->
-                                        val label =
-                                            listOfNotNull(
-                                                kind.show.takeIf(String::isNotBlank),
-                                                kind.season?.let { season -> kind.episode?.let { "S$season E$it" } },
-                                            ).joinToString(" · ")
-                                        val showId = kind.showId?.takeIf { kind.show.isNotBlank() }
-                                        if (showId != null) {
-                                            PlayerButton(ButtonAction(label, { episodes.openShow(showId) }))
-                                        } else {
-                                            PlayerText(
-                                                label,
-                                                style = PlayerTheme.type.title,
-                                                color = PlayerTheme.colors.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    PlayerText(title.name, style = PlayerTheme.type.hero, maxLines = if (show) 1 else 2)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        part?.badges()?.forEach { name ->
-                                            badgeLogo(name)?.let { FormatBadge(it) } ?: FormatBadge(name)
-                                        }
-                                    }
-                                    TitleFacts(facts, state.details.ratings)
-                                    if (part == null &&
-                                        !show
-                                    ) {
-                                        PlayerText("No single-file original available for this version")
-                                    }
-                                    // Media info opens from a quiet icon beside the description, not a button in the group.
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        title.summary?.let {
-                                            PlayerText(
-                                                it,
-                                                Modifier.weight(1f, fill = false).widthIn(max = 450.dp),
-                                                maxLines = if (show) 2 else 3,
-                                            )
-                                        }
-                                        if (part != null || !title.summary.isNullOrBlank() ||
-                                            state.details.studios.isNotEmpty()
-                                        ) {
-                                            ToolbarButton(PlayerIcons.Info, null, { showInfo(true) })
-                                        }
-                                    }
-                                    ButtonGroup(
-                                        actions(touch = false),
-                                        Modifier.focusRequester(focus).focusRequester(play),
-                                    )
-                                    if (show) EpisodePicker(state, episodes, focus, belowEpisodes, restoringExtra)
-                                    Box(Modifier.focusRequester(belowEpisodes)) { rows() }
-                                }
-                            } else {
-                                BackHandler { showInfo(false) }
-                                val scroll = rememberScrollState()
-                                val scope = rememberCoroutineScope()
-                                Panel(Modifier.align(Alignment.Center).width(800.dp)) {
-                                    Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        Row(
-                                            Modifier.weight(1f, fill = false).verticalScroll(scroll),
-                                            horizontalArrangement = Arrangement.spacedBy(36.dp),
-                                        ) {
-                                            Column(
-                                                Modifier.weight(3f),
-                                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
-                                                PlayerText(title.name, style = PlayerTheme.type.headline)
-                                                if (facts.isNotEmpty()) {
-                                                    PlayerText(
-                                                        facts,
-                                                        color = PlayerTheme.colors.onSurfaceVariant,
-                                                    )
-                                                }
-                                                title.summary?.let { PlayerText(it) }
-                                                if (!show && title.durationMs > 0 &&
-                                                    (title.watched || title.offsetMs > 0)
-                                                ) {
-                                                    PlayerText("Runtime · ${duration(title.durationMs)}")
-                                                }
-                                            }
-                                            About(about(state.details, part, screenOutput), Modifier.weight(2f))
-                                        }
-                                        PlayerButton(
-                                            ButtonAction("Done", { showInfo(false) }),
-                                            Modifier.focusRequester(focus).onPreviewKeyEvent {
-                                                val direction =
-                                                    when (it.key) {
-                                                        Key.DirectionDown -> 1
-                                                        Key.DirectionUp -> -1
-                                                        else -> return@onPreviewKeyEvent false
-                                                    }
-                                                if (it.type == KeyEventType.KeyDown) {
-                                                    scope.launch {
-                                                        scroll.scrollBy(
-                                                            direction * scroll.viewportSize / 2f,
-                                                        )
-                                                    }
-                                                }
-                                                true
-                                            },
-                                        )
-                                    }
-                                }
+                    if (info) {
+                        MediaInfo(state.details, part, screenOutput) { showInfo(false) }
+                        return@Box
+                    }
+                    val header: @Composable () -> Unit = {
+                        DetailHero(artwork = { artwork(title) }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Heading(state, part, episodes) { showInfo(true) }
+                                partyStatus?.invoke(state.upNext ?: title)
+                                if (!touch()) ButtonGroup(actions, Modifier.focusRequester(focus).focusRequester(play))
                             }
-                            // A show focuses its Play button, unless the viewer is coming back to an episode.
-                            val playFirst = show && state.upNext != null && episodes.returnTo == null
-                            LaunchedEffect(info, state.episodes?.isEmpty(), playFirst) {
-                                if (restoringExtra) return@LaunchedEffect
-                                when {
-                                    // The season chip shares [focus] as its fallback, so Play needs its own.
-                                    playFirst && !info -> play.requestFocus()
+                        }
+                    }
+                    DetailShell(
+                        actions = actions,
+                        touchContent = { scroll, padding ->
+                            TouchDetails(state, episodes, rows, scroll, padding, header)
+                        },
+                    ) {
+                        val belowEpisodes = remember { FocusRequester() }
+                        Column(
+                            Modifier.fillMaxWidth().panelScroll(),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            header()
+                            if (show) EpisodePicker(state, episodes, focus, belowEpisodes, restoringExtra)
+                            Box(Modifier.focusRequester(belowEpisodes)) { rows() }
+                        }
+                        val playFirst = show && state.upNext != null && episodes.returnTo == null
+                        LaunchedEffect(state.episodes?.isEmpty(), playFirst) {
+                            if (restoringExtra) return@LaunchedEffect
+                            when {
+                                // The season chip shares [focus] as its fallback, so Play needs its own.
+                                playFirst -> play.requestFocus()
 
-                                    info || !show || state.episodes?.isEmpty() == true -> focus.requestFocus()
-                                }
+                                !show || state.episodes?.isEmpty() == true -> focus.requestFocus()
                             }
                         }
                     }
@@ -1205,44 +1115,134 @@ internal fun DetailsScreen(
     }
 }
 
-/**
- * Details on a touch screen. The actions float in the shell's toolbar, so the page is the title's
- * facts, its description, what its file is, a show's episodes, then [rows]. A window 600 dp or
- * wider puts the facts beside the description and the episodes in two columns.
- */
+/** Keep the toolbar in reach while long seasons scroll lazily below the title. */
 @Composable
 private fun TouchDetails(
     state: DetailsState.Ready,
-    part: MediaPart?,
-    screenOutput: (MediaPart) -> String,
     episodes: Episodes,
     rows: @Composable () -> Unit,
+    scroll: LazyListState,
+    padding: PaddingValues,
+    banner: @Composable () -> Unit,
 ) {
-    val details = state.details
-    val title = details.title
-    val show = title.kind is TitleKind.Show
+    val show = state.details.title.kind is TitleKind.Show
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val wide = maxWidth >= 600.dp
-        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                (title.kind as? TitleKind.Episode)?.let { kind ->
-                    // The show's name opens the show, as a tap on it would anywhere else in the app.
-                    val showId = kind.showId?.takeIf { kind.show.isNotBlank() }
-                    PlayerText(
-                        listOfNotNull(
-                            kind.show.takeIf(String::isNotBlank),
-                            kind.season?.let { season -> kind.episode?.let { "S$season E$it" } },
-                        ).joinToString(" · "),
-                        if (showId == null) {
-                            Modifier
+        val start = padding.calculateStartPadding(LocalLayoutDirection.current)
+        val end = padding.calculateEndPadding(LocalLayoutDirection.current)
+        val gutter = Modifier.padding(start = start, end = end)
+        val columns = if (maxWidth - start - end >= 600.dp * LocalDensity.current.fontScale) 2 else 1
+        val titles = if (show) state.episodes.orEmpty() else emptyList()
+        if (titles.isNotEmpty()) {
+            // The title and season picker precede the first episode row.
+            PrefetchShelves(scroll, columns) { row, card ->
+                titles.getOrNull((row - 2) * columns + card)?.let(episodes.still)
+            }
+        }
+        LazyColumn(state = scroll, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding())) {
+            item("banner") { Box(gutter.padding(top = 16.dp)) { banner() } }
+            if (show) {
+                item("seasons") { Box(gutter.padding(top = 20.dp)) { TouchSeasons(state, episodes) } }
+            }
+            items((titles.size + columns - 1) / columns) { row ->
+                Row(gutter.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(columns) { card ->
+                        val episode = titles.getOrNull(row * columns + card)
+                        if (episode == null) {
+                            Spacer(Modifier.weight(1f))
                         } else {
-                            Modifier.clickable(onClickLabel = "Open ${kind.show}") { episodes.openShow(showId) }
-                        },
-                        style = PlayerTheme.type.title,
-                        color = if (showId == null) PlayerTheme.colors.onSurfaceVariant else PlayerTheme.colors.primary,
-                    )
+                            EpisodeRow(episode, episodes, Modifier.weight(1f))
+                        }
+                    }
                 }
-                PlayerText(title.name, style = PlayerTheme.type.hero, maxLines = 3)
+            }
+            item("rows") {
+                Column(gutter.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) { rows() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Heading(
+    state: DetailsState.Ready,
+    part: MediaPart?,
+    episodes: Episodes,
+    onInfo: () -> Unit,
+) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val title = state.details.title
+    (title.kind as? TitleKind.Episode)?.let { kind ->
+        val label =
+            listOfNotNull(
+                kind.show.takeIf(String::isNotBlank),
+                kind.season?.let { season -> kind.episode?.let { "S$season E$it" } },
+            ).joinToString(" · ")
+        val showId = kind.showId?.takeIf { kind.show.isNotBlank() }
+        if (showId != null) {
+            PlayerButton(ButtonAction(label, { episodes.openShow(showId) }, cue = Cue.Open))
+        } else if (label.isNotEmpty()) {
+            PlayerText(label, style = PlayerTheme.type.title)
+        }
+    }
+    val large = LocalDensity.current.fontScale > 1.3f
+    val type = if (large) PlayerTheme.type.headline else PlayerTheme.type.hero
+    PlayerText(title.name, style = type, maxLines = 2)
+    val meta = facts(state.details).joinToString(" · ")
+    if (meta.isNotEmpty()) PlayerText(meta, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
+    val resume = state.upNext ?: title
+    ResumeLine(resume.offsetMs, resume.durationMs, Modifier.widthIn(max = 336.dp))
+    if (part == null && title.kind !is TitleKind.Show) {
+        PlayerText("No single-file original available for this version")
+    }
+    Row(
+        Modifier.widthIn(max = 512.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        title.summary?.let { PlayerText(it, Modifier.weight(1f, fill = false), maxLines = 2) }
+        ToolbarButton(PlayerIcons.Info, null, onInfo)
+    }
+}
+
+@Composable
+private fun MoreActions(
+    name: String,
+    choices: List<ButtonAction>,
+    close: () -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    DialogPanel(name) {
+        choices.forEachIndexed { i, choice ->
+            PlayerButton(
+                ButtonAction(choice.label, {
+                    close()
+                    choice.onClick()
+                }, choice.icon, cue = choice.cue),
+                if (i == 0) Modifier.focusRequester(first) else Modifier,
+            )
+        }
+        PlayerButton(ButtonAction("Back", close, cue = Cue.Back))
+        LaunchedEffect(Unit) { first.requestFocus() }
+    }
+}
+
+@Composable
+private fun MediaInfo(
+    details: TitleDetails,
+    part: MediaPart?,
+    screenOutput: (MediaPart) -> String,
+    close: () -> Unit,
+) {
+    BackHandler(onBack = PlayerTheme.feedback.action(Cue.Back, close))
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    Panel(Modifier.catalogInsets().widthIn(max = 800.dp)) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.weight(1f, fill = false).panelScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PlayerText(details.title.name, style = PlayerTheme.type.headline)
                 TitleFacts(facts(details).joinToString(" · "), details.ratings)
                 part?.badges()?.takeIf { it.isNotEmpty() }?.let { names ->
                     FlowRow(
@@ -1252,39 +1252,48 @@ private fun TouchDetails(
                         names.forEach { name -> badgeLogo(name)?.let { FormatBadge(it) } ?: FormatBadge(name) }
                     }
                 }
-                if (part == null && !show) PlayerText("No single-file original available for this version")
-            }
-            val about = about(details, part, screenOutput)
-            if (wide) {
-                Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                    title.summary?.let { ExpandableText(it, Modifier.weight(3f), collapsedLines = 6) }
-                        ?: Spacer(Modifier.weight(3f))
-                    About(about, Modifier.weight(2f))
+                val values = about(details, part, screenOutput)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 560.dp * LocalDensity.current.fontScale && values.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                            details.title.summary?.let { PlayerText(it, Modifier.weight(3f)) }
+                            About(values, Modifier.weight(2f))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            details.title.summary?.let { PlayerText(it) }
+                            About(values)
+                        }
+                    }
                 }
-            } else {
-                title.summary?.let { ExpandableText(it) }
-                About(about)
             }
-            if (show) TouchEpisodes(state, episodes, wide)
-            rows()
+            PlayerButton(
+                ButtonAction("Done", close, cue = Cue.Back),
+                Modifier.focusRequester(focus).onPreviewKeyEvent {
+                    val direction =
+                        when (it.key) {
+                            Key.DirectionDown -> 1
+                            Key.DirectionUp -> if (scroll.canScrollBackward) -1 else return@onPreviewKeyEvent false
+                            else -> return@onPreviewKeyEvent false
+                        }
+                    if (it.type == KeyEventType.KeyDown) {
+                        scope.launch { scroll.scrollBy(direction * scroll.viewportSize / 2f) }
+                    }
+                    true
+                },
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
         }
     }
 }
 
-/** The line under the name: year, content rating, running time or time left, and genres. */
 private fun facts(details: TitleDetails): List<String> {
     val title = details.title
     val year =
         details.year ?: (title.kind as? TitleKind.Movie)?.year ?: (title.kind as? TitleKind.Show)?.year
-    val left = title.durationMs - title.offsetMs
-    val time =
-        when {
-            title.kind is TitleKind.Show || title.durationMs <= 0 -> null
-            title.watched -> "Watched"
-            title.offsetMs > 0 && left > 0 -> "${duration(left)} left"
-            else -> duration(title.durationMs)
-        }
-    return listOfNotNull(year?.toString(), details.contentRating, time) + details.genres.take(3)
+    val runtime = title.durationMs.takeIf { title.kind !is TitleKind.Show && it > 0 }?.let(::duration)
+    val status = "Watched".takeIf { title.watched }
+    return listOfNotNull(year?.toString(), details.contentRating, runtime, status) + details.genres.take(3)
 }
 
 private fun duration(ms: Long): String {
@@ -1336,50 +1345,53 @@ private fun About(
     }
 }
 
-/** A show's seasons and episodes on a touch screen: tap an episode to open it, hold it to play. */
 @Composable
-private fun TouchEpisodes(
+private fun TouchSeasons(
     state: DetailsState.Ready,
     actions: Episodes,
-    wide: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.seasons.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (state.seasons.size > 1) {
-                    itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
-                        FilterChip(season.name, index == state.season, { actions.select(index) })
-                    }
-                } else {
-                    item(key = "name") { PlayerText(state.seasons.single().name, style = PlayerTheme.type.headline) }
-                }
-                item(key = "mark") { SeasonWatchButton(state, actions) }
-                // Saves the chosen season, as on the TV; its panel shows the space needed and offers the whole show.
-                item(key = "download") { ToolbarButton(PlayerIcons.Download, null, { actions.save(false) }) }
-            }
+        SeasonRow(state, actions)
+        when {
+            state.episodes == null -> Loading()
+            state.episodes.isEmpty() -> PlayerText("No episodes")
         }
-        when (val episodes = state.episodes) {
-            null -> {
-                Loading()
-            }
+    }
+}
 
-            emptyList<Title>() -> {
-                PlayerText("No episodes")
+/** When the chosen season is empty, the remote returns to its chip or the lone season's download button. */
+@Composable
+private fun SeasonRow(
+    state: DetailsState.Ready,
+    actions: Episodes,
+    fallback: FocusRequester? = null,
+) {
+    if (state.seasons.isEmpty()) return
+    val row = rememberLazyListState()
+    val focus = if (fallback != null) Modifier.focusRequester(fallback) else Modifier
+    LazyRow(
+        modifier = Modifier.frostedEdges(row),
+        state = row,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        contentPadding = PaddingValues(vertical = if (touch()) 0.dp else 8.dp),
+    ) {
+        if (state.seasons.size > 1) {
+            itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
+                val selected = index == state.season
+                FilterChip(season.name, selected, { actions.select(index) }, if (selected) focus else Modifier)
             }
-
-            else -> {
-                episodes.chunked(if (wide) 2 else 1).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        pair.forEach { episode ->
-                            EpisodeRow(episode, actions, Modifier.weight(1f))
-                        }
-                        if (pair.size == 1 && wide) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+        } else if (fallback == null) {
+            item(key = "name") { PlayerText(state.seasons.single().name, style = PlayerTheme.type.headline) }
+        }
+        item(key = "mark") { SeasonWatchButton(state, actions) }
+        item(key = "download") {
+            ToolbarButton(
+                PlayerIcons.Download,
+                null,
+                { actions.save(false) },
+                if (state.seasons.size == 1) focus else Modifier,
+            )
         }
     }
 }
@@ -1390,7 +1402,7 @@ private fun EpisodeRow(
     actions: Episodes,
     modifier: Modifier = Modifier,
 ) {
-    WideRow({ actions.open(episode) }, modifier, onLongClick = { actions.play(episode) }) {
+    WideRow({ actions.open(episode) }, modifier, onLongClick = { actions.play(episode) }, cue = Cue.Open) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
                 Modifier
@@ -1482,94 +1494,81 @@ private fun VersionChoices(
     choose: (MediaPart, DownloadQuality) -> Unit,
 ) {
     var output by remember(default) { mutableStateOf(default) }
-    Panel {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    DialogPanel(if (action == VersionAction.Download) "Download" else "Play version") {
+        if (action == VersionAction.Download) {
+            DownloadChoices(output) { output = it }
+            if (output != DownloadQuality.Original) {
+                val estimate = if (durationMs > 0) " · about ${gigabytes(output.estimate(durationMs, 0))}" else ""
+                PlayerText("Download: up to ${output.label}$estimate")
+            }
+        }
+        if (preferred == null &&
+            action != VersionAction.Download
         ) {
-            PlayerText(
-                if (action ==
-                    VersionAction.Download
-                ) {
-                    "Download"
-                } else {
-                    "Play Version"
-                },
-                style = PlayerTheme.type.headline,
-            )
-            if (action == VersionAction.Download) {
-                DownloadChoices(output) { output = it }
-                if (output != DownloadQuality.Original) {
-                    val estimate = if (durationMs > 0) " · about ${gigabytes(output.estimate(durationMs, 0))}" else ""
-                    PlayerText("Download: up to ${output.label}$estimate")
-                }
-            }
-            if (preferred == null &&
-                action != VersionAction.Download
-            ) {
-                PlayerText("No original matches your playback range.")
-            }
-            val focus = remember { FocusRequester() }
+            PlayerText("No original matches your playback range.")
+        }
+        val focus = remember { FocusRequester() }
 
-            fun available(part: MediaPart?) =
-                part != null &&
-                    (
-                        action != VersionAction.Download ||
-                            (
-                                (part.size ?: 0) > 0 &&
-                                    downloadState(part, output)?.let { it !is DownloadState.Failed } != true
-                            )
-                    )
-            val first =
-                versions
-                    .indexOfFirst {
-                        it.parts.singleOrNull() == preferred &&
-                            available(
-                                preferred,
-                            )
-                    }.takeIf { it >= 0 }
-                    ?: versions.indexOfFirst { available(it.parts.singleOrNull()) }
-            versions.forEachIndexed { i, version ->
-                val part = version.parts.singleOrNull()
-                val label =
-                    (
-                        version.parts
-                            .firstOrNull()
-                            ?.badges()
-                            .orEmpty() +
-                            listOfNotNull(
-                                version.library,
-                            )
-                    ).joinToString(" · ").ifEmpty {
-                        "Version ${i + 1}"
-                    }
-                if (part == null) {
-                    PlayerText("$label · Multi-part original")
-                } else if (!available(part)) {
-                    PlayerText("$label · Download unavailable or already added")
-                } else {
-                    val source =
+        fun available(part: MediaPart?) =
+            part != null &&
+                (
+                    action != VersionAction.Download ||
+                        (
+                            (part.size ?: 0) > 0 &&
+                                downloadState(part, output)?.let { it !is DownloadState.Failed } != true
+                        )
+                )
+        val first =
+            versions
+                .indexOfFirst {
+                    it.parts.singleOrNull() == preferred &&
+                        available(
+                            preferred,
+                        )
+                }.takeIf { it >= 0 }
+                ?: versions.indexOfFirst { available(it.parts.singleOrNull()) }
+        versions.forEachIndexed { i, version ->
+            val part = version.parts.singleOrNull()
+            val label =
+                (
+                    version.parts
+                        .firstOrNull()
+                        ?.badges()
+                        .orEmpty() +
+                        listOfNotNull(
+                            version.library,
+                        )
+                ).joinToString(" · ").ifEmpty {
+                    "Version ${i + 1}"
+                }
+            if (part == null) {
+                PlayerText("$label · Multi-part original")
+            } else if (!available(part)) {
+                PlayerText("$label · Download unavailable or already added")
+            } else {
+                val row = Modifier.fillMaxWidth()
+                WideRow({ choose(part, output) }, if (i == first) row.focusRequester(focus) else row) {
+                    Column {
+                        PlayerText(label, style = PlayerTheme.type.label)
                         if (action == VersionAction.Download) {
                             val prefix = if (output == DownloadQuality.Original) "" else "Source: "
-                            "$prefix${gigabytes(requireNotNull(part.size))} · $label"
-                        } else {
-                            label
+                            PlayerText("$prefix${gigabytes(requireNotNull(part.size))}", style = PlayerTheme.type.body)
                         }
-                    PlayerButton(
-                        ButtonAction(source, { choose(part, output) }),
-                        if (i ==
-                            first
-                        ) {
-                            Modifier.focusRequester(focus)
-                        } else {
-                            Modifier
-                        },
-                    )
+                    }
                 }
             }
-            PlayerButton(ButtonAction("Back", close), if (first < 0) Modifier.focusRequester(focus) else Modifier)
-            LaunchedEffect(Unit) { focus.requestFocus() }
         }
+        PlayerButton(
+            ButtonAction("Back", close, cue = Cue.Back),
+            if (first <
+                0
+            ) {
+                Modifier.focusRequester(focus)
+            } else {
+                Modifier
+            },
+        )
+        LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }
 
@@ -1583,88 +1582,118 @@ private fun SeasonSaveChoices(
     wholeShow: (() -> Unit)? = null,
     selectQuality: (DownloadQuality) -> Unit,
 ) {
-    Panel {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(24.dp).widthIn(max = 440.dp),
+    DialogPanel("Download ${save.name}") {
+        val focus = remember { FocusRequester() }
+        var action: ButtonAction? = null
+        when (save) {
+            is SeasonSave.Checking -> {
+                val total = save.total
+                if (total != null && total > 0) {
+                    PlayerText("Checking ${save.checked} of $total episodes", style = PlayerTheme.type.readout)
+                    MediaProgress(save.checked.toFloat() / total, active = true)
+                } else {
+                    PlayerText("Checking episodes")
+                }
+            }
+
+            is SeasonSave.Failed -> {
+                PlayerText("Couldn’t check the episodes")
+                action = ButtonAction("Retry", { retry(save) }, primary = true)
+            }
+
+            is SeasonSave.Plan -> {
+                DownloadChoices(save.quality, selectQuality)
+                val skipped =
+                    listOfNotNull(
+                        save.saved.takeIf { it > 0 }?.let { "$it already saved" },
+                        save.noOriginal.takeIf { it > 0 }?.let { "$it without a single-file original" },
+                    )
+                if (save.missing.isEmpty()) {
+                    PlayerText(if (save.saved > 0) "Every episode is saved or queued" else "No episodes to save")
+                } else {
+                    val estimate = if (save.quality == DownloadQuality.Original) "" else " · estimated"
+                    PlayerText(
+                        episodesAndSize(save.missing.size, save.neededBytes) + estimate,
+                        style = PlayerTheme.type.title,
+                    )
+                    val free = save.freeBytes
+                    if (free != null) EpisodeCapacity(save)
+                    val originals = save.missing.sumOf { requireNotNull(it.second.size) }
+                    if (originals <
+                        save.neededBytes
+                    ) {
+                        PlayerText("Originals take less space · ${gigabytes(originals)}")
+                    }
+                    PlayerText(
+                        (
+                            listOf(
+                                when {
+                                    free == null -> "Storage unavailable"
+                                    save.fits -> "${gigabytes(free - save.neededBytes)} left after"
+                                    else -> "${gigabytes(free.coerceAtLeast(0))} free on this device"
+                                },
+                            ) + fittingLine(save) + skipped
+                        ).joinToString(" · "),
+                        color = PlayerTheme.colors.onSurfaceVariant,
+                    )
+                    val fitting = save.fitting
+                    if (fitting.isNotEmpty()) {
+                        val label =
+                            if (save.fits) {
+                                "Download ${fitting.size}"
+                            } else {
+                                "Download ${fitting.size} that fit"
+                            }
+                        action = ButtonAction(label, { start(fitting) }, PlayerIcons.Download, primary = true)
+                    }
+                }
+                if (save.missing.isEmpty() && skipped.isNotEmpty()) {
+                    PlayerText(skipped.joinToString(" · "), color = PlayerTheme.colors.onSurfaceVariant)
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PlayerText("Download ${save.name}", style = PlayerTheme.type.headline)
-            val focus = remember { FocusRequester() }
-            var action: ButtonAction? = null
-            when (save) {
-                is SeasonSave.Checking -> {
-                    PlayerText(save.total?.let { "Checking ${save.checked} of $it episodes" } ?: "Checking episodes")
-                }
+            action?.let { PlayerButton(it, Modifier.focusRequester(focus)) }
+            wholeShow?.let { PlayerButton(ButtonAction("Whole show", it)) }
+            PlayerButton(
+                ButtonAction(if (action == null && save is SeasonSave.Plan) "Done" else "Back", close, cue = Cue.Back),
+                if (action == null) Modifier.focusRequester(focus) else Modifier,
+            )
+        }
+        // Focus moves to the main action once the check finishes.
+        LaunchedEffect(save::class, action != null) { focus.requestFocus() }
+    }
+}
 
-                is SeasonSave.Failed -> {
-                    PlayerText("Couldn’t check the episodes")
-                    action = ButtonAction("Retry", { retry(save) }, primary = true)
-                }
-
-                is SeasonSave.Plan -> {
-                    DownloadChoices(save.quality, selectQuality)
-                    val skipped =
-                        listOfNotNull(
-                            save.saved.takeIf { it > 0 }?.let { "$it already saved" },
-                            save.noOriginal.takeIf { it > 0 }?.let { "$it without a single-file original" },
-                        )
-                    if (save.missing.isEmpty()) {
-                        PlayerText(if (save.saved > 0) "Every episode is saved or queued" else "No episodes to save")
-                    } else {
-                        val estimate = if (save.quality == DownloadQuality.Original) "" else " · estimated"
-                        PlayerText(
-                            episodesAndSize(save.missing.size, save.neededBytes) + estimate,
-                            style = PlayerTheme.type.title,
-                        )
-                        val free = save.freeBytes
-                        val originals = save.missing.sumOf { requireNotNull(it.second.size) }
-                        if (originals <
-                            save.neededBytes
-                        ) {
-                            PlayerText("Originals take less space · ${gigabytes(originals)}")
-                        }
-                        PlayerText(
-                            (
-                                listOf(
-                                    when {
-                                        free == null -> "Storage unavailable"
-                                        save.fits -> "${gigabytes(free - save.neededBytes)} left after"
-                                        else -> "${gigabytes(free.coerceAtLeast(0))} free on this device"
-                                    },
-                                ) + fittingLine(save) + skipped
-                            ).joinToString(" · "),
-                            color = PlayerTheme.colors.onSurfaceVariant,
-                        )
-                        val fitting = save.fitting
-                        if (fitting.isNotEmpty()) {
-                            val label =
-                                if (save.fits) {
-                                    "Download ${fitting.size}"
-                                } else {
-                                    "Download ${fitting.size} that fit"
-                                }
-                            action = ButtonAction(label, { start(fitting) }, PlayerIcons.Download, primary = true)
-                        }
-                    }
-                    if (save.missing.isEmpty() && skipped.isNotEmpty()) {
-                        PlayerText(skipped.joinToString(" · "), color = PlayerTheme.colors.onSurfaceVariant)
-                    }
-                }
+/** One segment per episode in queue order, or a continuous track when the gaps wouldn't fit. */
+@Composable
+private fun EpisodeCapacity(save: SeasonSave.Plan) {
+    val fit = PlayerTheme.colors.primary
+    val rest = PlayerTheme.colors.onSurface.copy(alpha = 0.22f)
+    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+        val count = save.missing.size
+        val step = size.width / count
+        if (step < 5.dp.toPx()) {
+            val radius = CornerRadius(size.height / 2)
+            val filled = step * save.fitting.size
+            if (filled > 0f) drawRoundRect(fit, size = Size(filled, size.height), cornerRadius = radius)
+            val start = if (filled == 0f) 0f else filled + 2.dp.toPx()
+            if (start < size.width) {
+                drawRoundRect(rest, Offset(start, 0f), Size(size.width - start, size.height), radius)
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                action?.let { PlayerButton(it, Modifier.focusRequester(focus)) }
-                wholeShow?.let { PlayerButton(ButtonAction("Whole show", it)) }
-                PlayerButton(
-                    ButtonAction(if (action == null && save is SeasonSave.Plan) "Done" else "Back", close),
-                    if (action == null) Modifier.focusRequester(focus) else Modifier,
+        } else {
+            val width = step - 2.dp.toPx()
+            repeat(count) { i ->
+                drawRoundRect(
+                    if (i < save.fitting.size) fit else rest,
+                    Offset(step * i, 0f),
+                    Size(width, size.height),
+                    CornerRadius(3.dp.toPx()),
                 )
             }
-            // Focus moves to the main action once the check finishes.
-            LaunchedEffect(save::class, action != null) { focus.requestFocus() }
         }
     }
 }
@@ -1704,36 +1733,7 @@ private fun EpisodePicker(
     var focused by remember { mutableStateOf<Title?>(null) }
     var placed by remember { mutableStateOf(restoringExtra) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (state.seasons.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                // A lone season needs no chip; its download button still sits on this row.
-                if (state.seasons.size > 1) {
-                    itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
-                        FilterChip(
-                            season.name,
-                            index == state.season,
-                            { actions.select(index) },
-                            // Where focus lands when the chosen season has no episodes.
-                            if (index == state.season) Modifier.focusRequester(fallback) else Modifier,
-                        )
-                    }
-                }
-                item(key = "mark") { SeasonWatchButton(state, actions) }
-                // Saves the chosen season; its panel shows the space needed and offers the whole show.
-                item(key = "download") {
-                    ToolbarButton(
-                        PlayerIcons.Download,
-                        null,
-                        { actions.save(false) },
-                        if (state.seasons.size == 1) Modifier.focusRequester(fallback) else Modifier,
-                    )
-                }
-            }
-        }
+        SeasonRow(state, actions, fallback)
         when (val episodes = state.episodes) {
             null -> {
                 Loading()
@@ -1749,6 +1749,7 @@ private fun EpisodePicker(
                     returning ?: episodes.indexOfFirst { it.id == state.upNext?.id }.coerceAtLeast(0)
                 val requester = remember { FocusRequester() }
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = target)
+                PrefetchArtwork(row) { episodes.getOrNull(it)?.let(actions.still) }
                 LazyRow(
                     state = row,
                     modifier = Modifier.fillMaxWidth().frostedEdges(row),
@@ -2013,7 +2014,7 @@ private val episodeExample =
 @Preview(widthDp = 560, heightDp = 280)
 @Composable
 private fun VersionsPreview() =
-    PlayerTheme(DisplayProfile.Tv) {
+    DialogPreview {
         val versions = example.details.versions
         VersionChoices(versions, versions.first().parts.single(), VersionAction.Play, { _, _ -> null }, {
         }, DownloadQuality.Original, 0) { _, _ -> }
@@ -2022,7 +2023,7 @@ private fun VersionsPreview() =
 @Preview(widthDp = 480, heightDp = 380)
 @Composable
 private fun DownloadPreview() =
-    PlayerTheme(DisplayProfile.Tv) {
+    DialogPreview {
         val versions = example.details.versions
         VersionChoices(versions, versions.first().parts.single(), VersionAction.Download, { _, _ -> null }, {
         }, DownloadQuality.HD, 5_400_000) { _, _ -> }
@@ -2122,7 +2123,7 @@ private fun examplePlan(
 
 @Composable
 private fun SaveExample(save: SeasonSave) =
-    PlayerTheme(DisplayProfile.Tv) {
+    DialogPreview {
         SeasonSaveChoices(save, {}, {}, {}, {}.takeIf { save is SeasonSave.Plan && save.missing.isNotEmpty() }) {}
     }
 

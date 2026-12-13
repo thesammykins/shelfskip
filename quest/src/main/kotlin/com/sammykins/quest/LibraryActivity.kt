@@ -23,6 +23,8 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
@@ -37,7 +39,11 @@ import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.person.PersonRoute
+import com.sammykins.player.feature.player.PartyModel
+import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
+import com.sammykins.player.feature.player.TitleStatus
+import com.sammykins.player.feature.player.rememberParty
 import com.sammykins.player.feature.player.syncBookmarks
 import com.sammykins.player.feature.search.SearchRoute
 import com.sammykins.player.feature.settings.Settings
@@ -66,6 +72,8 @@ private data object Watchlist
 
 private data object SettingsPage
 
+private data object PartyPage
+
 private class Details(
     val id: String,
     val season: Int? = null,
@@ -77,10 +85,14 @@ private class Group(
 
 private class Person(
     val credit: Credit,
+    val title: String,
 )
 
 class LibraryActivity : ComponentActivity() {
     private val app get() = application as QuestApplication
+    private val back = mutableStateListOf<Any>(Home())
+    private var connected by mutableStateOf<PlexServer?>(null)
+    private var freshLaunch = false
 
     private fun showVideo() {
         startActivity(
@@ -94,18 +106,34 @@ class LibraryActivity : ComponentActivity() {
         showVideo()
     }
 
+    private fun openParty() {
+        app.video
+            ?.remote
+            ?.current
+            ?.close
+            ?.invoke()
+        app.video = null
+        if (back.last() != PartyPage) back.add(PartyPage)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        freshLaunch = savedInstanceState == null
         setContent {
             val settings by app.settings.values.collectAsState(Settings())
-            PlayerTheme(input = Input.Touch, panelTheme = settings.theme) {
+            val party = rememberParty(connected?.takeIf { settings.parties }, settings.quality, ::openParty)
+            // The library can stay open beside the video, including while it's starting or buffering.
+            val video = app.video
+            PlayerTheme(
+                input = Input.Touch,
+                panelTheme = settings.theme,
+                background = null,
+                playbackActive = video != null || (back.last() == PartyPage && party?.watching == true),
+            ) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Box(Modifier.weight(1f)) { Catalog(settings) }
-                    val video = app.video
+                    Box(Modifier.weight(1f)) { Catalog(settings, party) }
                     video?.remote?.current?.let { control ->
-                        key(video) {
-                            NowPlaying(control.title, control.playing, control.toggle, ::showVideo, control.close)
-                        }
+                        key(video) { NowPlaying(control, ::showVideo) }
                     }
                 }
             }
@@ -113,26 +141,31 @@ class LibraryActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Catalog(settings: Settings) {
+    private fun Catalog(
+        settings: Settings,
+        party: PartyModel?,
+    ) {
         val session = app.session
+        val feedback = PlayerTheme.feedback
         var userName by remember { mutableStateOf("") }
         var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
-        var connected by remember { mutableStateOf<PlexServer?>(null) }
         var switchServer by remember { mutableStateOf<(() -> Unit)?>(null) }
         var storageId by remember { mutableStateOf("") }
         var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
         val actions = remember { HomeActions() }
-        val back = remember { mutableStateListOf<Any>(Home()) }
         val downloads = app.downloads(storageId)
         val homePreferences = rememberHomePreferences(cached?.storageId ?: storageId)
+        val activeParty = party?.takeIf { it.active }
+        val partyLabel = party?.label
         val tabs =
-            remember(homePreferences.showWatchlist) {
+            remember(homePreferences.showWatchlist, partyLabel) {
                 buildList {
                     add(NavDestination("Home", PlayerIcons.Home))
                     add(NavDestination("Library", PlayerIcons.Library))
                     add(NavDestination("Search", PlayerIcons.Search))
                     add(NavDestination("Downloads", PlayerIcons.Download))
                     if (homePreferences.showWatchlist) add(NavDestination("Watchlist", PlayerIcons.Bookmark))
+                    if (partyLabel != null) add(NavDestination(partyLabel, PlayerIcons.Party))
                     add(NavDestination("Settings", PlayerIcons.Settings))
                 }
             }
@@ -168,11 +201,31 @@ class LibraryActivity : ComponentActivity() {
                 actions.whenConnected(server) {
                     if (back.size > 1) back.removeAt(back.lastIndex)
                     when (index) {
-                        1 -> back.add(Library)
-                        2 -> back.add(Search)
-                        3 -> back.add(Downloads)
-                        tabs.lastIndex -> back.add(SettingsPage)
-                        4 -> back.add(Watchlist)
+                        1 -> {
+                            back.add(Library)
+                        }
+
+                        2 -> {
+                            back.add(Search)
+                        }
+
+                        3 -> {
+                            back.add(Downloads)
+                        }
+
+                        tabs.lastIndex -> {
+                            back.add(SettingsPage)
+                        }
+
+                        else -> {
+                            if (index == 4 &&
+                                homePreferences.showWatchlist
+                            ) {
+                                back.add(Watchlist)
+                            } else if (index != 0) {
+                                openParty()
+                            }
+                        }
                     }
                 }
             }
@@ -189,7 +242,14 @@ class LibraryActivity : ComponentActivity() {
         }
         NavDisplay(
             backStack = back,
-            onBack = { if (back.size > 1) back.removeAt(back.lastIndex) else finish() },
+            onBack = {
+                if (back.size > 1) {
+                    feedback.play(Cue.Back)
+                    back.removeAt(back.lastIndex)
+                } else {
+                    finish()
+                }
+            },
             entryDecorators =
                 listOf(
                     rememberSaveableStateHolderNavEntryDecorator(),
@@ -198,10 +258,13 @@ class LibraryActivity : ComponentActivity() {
             entryProvider =
                 entryProvider {
                     entry<Home> {
+                        var arrival by remember { mutableStateOf<HomeArrival?>(null) }
                         if (server == null) {
                             OnboardingRoute(
                                 session,
-                                onConnect = { active, name, choose ->
+                                onConnect = { (active, name, welcome), choose ->
+                                    arrival = welcome.takeIf { freshLaunch }
+                                    freshLaunch = false
                                     userName = name
                                     switchServer = choose
                                     storageId = active.storageId
@@ -228,10 +291,16 @@ class LibraryActivity : ComponentActivity() {
                                 tabs,
                                 0,
                                 select,
+                                arrival = arrival,
                                 onOpen = { destination -> actions.whenConnected(server) { open(destination) } },
                                 onResume = { title ->
                                     actions.resume(server, cached, title) { active, request ->
-                                        play(Video.Stream(active, request.titleId, home = request))
+                                        if (activeParty != null) {
+                                            activeParty.play(request.titleId)
+                                            openParty()
+                                        } else {
+                                            play(Video.Stream(active, request.titleId, home = request))
+                                        }
                                     }
                                 },
                                 cached = cached,
@@ -254,6 +323,13 @@ class LibraryActivity : ComponentActivity() {
                         entry<Library> { LibraryRoute(server, tabs, 1, select, open, watched) }
                         entry<Search> { SearchRoute(server, tabs, 2, select) { back.add(Details(it)) } }
                         entry<Watchlist> { WatchlistRoute(server, tabs, 4, select, open) }
+                        entry<PartyPage> {
+                            if (party != null) {
+                                PartyRoute(party, settings.playback) {
+                                    if (back.last() == PartyPage) back.removeAt(back.lastIndex)
+                                }
+                            }
+                        }
                         entry<SettingsPage> {
                             SettingsRoute(
                                 app.settings,
@@ -276,6 +352,7 @@ class LibraryActivity : ComponentActivity() {
                                 onDownloadNetworkChange = { downloads.updateNetworkPolicy() },
                                 showUpdates = false,
                                 homeSettings = { HomeSettings(homePreferences) },
+                                onParty = ::openParty,
                             )
                         }
                         entry<Details> { route ->
@@ -289,22 +366,36 @@ class LibraryActivity : ComponentActivity() {
                                     ms,
                                     details,
                                     ->
-                                    play(Video.Stream(server, id, PlayerStart(part, ms), details))
+                                    if (activeParty != null) {
+                                        activeParty.play(id, part, details)
+                                        openParty()
+                                    } else {
+                                        play(Video.Stream(server, id, PlayerStart(part, ms), details))
+                                    }
                                 },
                                 onOpenTitle = { back.add(Details(it)) },
-                                onOpenPerson = { back.add(Person(it)) },
+                                onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
                                 onWatchChange = watched,
                                 quality = settings.quality,
                                 downloadQuality = settings.downloadQuality,
                                 pickVersion = app.chooseVersion == route.id,
                                 onPickVersion = { app.chooseVersion = null },
                                 season = route.season,
+                                partyStatus =
+                                    if (activeParty !=
+                                        null
+                                    ) {
+                                        { activeParty.TitleStatus() }
+                                    } else {
+                                        null
+                                    },
                                 onPlayExtra = { play(Video.Extra(server, it)) },
                             )
                         }
                         entry<Person> { route ->
-                            val person = route.credit
-                            PersonRoute(server, person.name, person.job, person.id) { back.add(Details(it)) }
+                            PersonRoute(server, route.credit, route.title, onBack = { back.remove(route) }) {
+                                back.add(Details(it))
+                            }
                         }
                         entry<Group> { group ->
                             CollectionRoute(
@@ -317,6 +408,13 @@ class LibraryActivity : ComponentActivity() {
                                 },
                                 advance = app.advance == group.id,
                                 onAdvance = { app.advance = null },
+                                onPartyPlay =
+                                    activeParty?.let { model ->
+                                        { details, part, rest ->
+                                            model.play(details.title.id, part, details, rest)
+                                            openParty()
+                                        }
+                                    },
                             )
                         }
                     }

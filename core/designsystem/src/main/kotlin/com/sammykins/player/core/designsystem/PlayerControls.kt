@@ -2,7 +2,6 @@ package com.sammykins.player.core.designsystem
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -11,10 +10,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,8 +34,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -45,24 +44,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ListItem
-import androidx.tv.material3.ListItemDefaults
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.LocalContentColor as TvLocalContentColor
-
-/*
- * The player's controls: a timeline drawn with Material's wavy progress indicator, Material's
- * floating toolbar, and tv-material list rows and tabs for the track sheet and the chapter shelf.
- */
 
 private val TimelineHeight = 20.dp
 private val PreviewGap = 12.dp
@@ -122,8 +116,10 @@ fun Timeline(
             Modifier
         }
     val focused by interaction.collectIsFocusedAsState()
-    val width by animateDpAsState(if (focused) 6.dp else 4.dp, PlayerTheme.fastSpatial(), label = "stroke")
-    val knob by animateFloatAsState(if (focused) 1f else 0f, PlayerTheme.fastSpatial(), label = "knob")
+    val active = focused || preview != null
+    val width by animateDpAsState(if (active) 6.dp else 4.dp, PlayerTheme.fastSpatial(), label = "stroke")
+    val knob by animateFloatAsState(if (active) 1f else 0f, PlayerTheme.fastSpatial(), label = "knob")
+    val stroke = Stroke(with(LocalDensity.current) { width.toPx() }, cap = StrokeCap.Round)
     Layout(
         content = {
             ClickSurface(
@@ -140,45 +136,56 @@ fun Timeline(
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
                 interactionSource = interaction,
             ) {
-                val px = with(LocalDensity.current) { width.toPx() }
-                val stroke = Stroke(px, cap = StrokeCap.Round)
-                LinearWavyProgressIndicator(
-                    progress = { at },
-                    modifier = Modifier.fillMaxWidth().height(TimelineHeight).align(Alignment.Center),
-                    color = colors.primary,
-                    trackColor = colors.onSurface.copy(alpha = 0.55f),
-                    stroke = stroke,
-                    trackStroke = stroke,
-                    // The track's end needs no dot: the playhead marks the position.
-                    stopSize = 0.dp,
-                    amplitude = { if (playing) 1f else 0f },
-                )
-                Canvas(Modifier.matchParentSize()) {
-                    val y = size.height / 2
-                    val gap = 3.dp.toPx()
-                    for (mark in marks) {
-                        if (mark > at + 0.004f && mark < 1f) {
-                            drawRect(Color.Black, Offset(mark * size.width - gap / 2, y - px), Size(gap, px * 2))
-                        }
-                    }
-                    if (preview != null) {
-                        val x = playback.coerceIn(0f, 1f) * size.width
-                        drawRect(
-                            colors.onSurface.copy(alpha = 0.7f),
-                            Offset(x - 1.dp.toPx(), 0f),
-                            Size(2.dp.toPx(), size.height),
-                        )
-                    }
-                    if (knob > 0f) {
-                        val center = Offset(at * size.width, y)
-                        drawCircle(colors.primary.copy(alpha = 0.35f * knob), 14.dp.toPx() * knob, center)
-                        drawCircle(colors.inverseSurface, 8.dp.toPx() * knob, center)
-                    }
+                // Time advances to the right, like the seek keys and touch coordinates.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    LinearWavyProgressIndicator(
+                        progress = { at },
+                        modifier = Modifier.fillMaxWidth().height(TimelineHeight).align(Alignment.Center),
+                        color = colors.primary,
+                        trackColor = Color.Transparent,
+                        stroke = stroke,
+                        trackStroke = stroke,
+                        stopSize = 0.dp,
+                        amplitude = { if (playing) 1f else 0f },
+                        waveSpeed = if (playing && LocalMotion.current) 40.dp else 0.dp,
+                    )
                 }
             }
-            if (preview != null) Box { preview() }
+            if (preview != null) {
+                // In a short landscape window the frame reaches the same height as Close and Lock.
+                Box(Modifier.padding(horizontal = if (touch()) 48.dp else 0.dp)) { preview() }
+            }
         },
-        modifier = modifier,
+        // Draw outside the clipped surface so the playhead stays round at both ends.
+        modifier =
+            modifier.drawWithContent {
+                drawContent()
+                val y = center.y
+                val gap = 4.dp.toPx()
+                val radius = stroke.width / 2
+                val end = size.width - radius
+                val track = colors.onSurface.copy(alpha = 0.55f)
+                var start = at * size.width + radius + minOf(at * size.width, gap)
+                val inset = radius + gap / 2
+                for (mark in marks) {
+                    val x = mark * size.width
+                    if (x - inset > start && x + inset < end) {
+                        drawLine(track, Offset(start, y), Offset(x - inset, y), stroke.width, StrokeCap.Round)
+                        start = x + inset
+                    }
+                }
+                if (start < end) drawLine(track, Offset(start, y), Offset(end, y), stroke.width, StrokeCap.Round)
+                if (preview != null) {
+                    val origin = Offset(playback.coerceIn(0f, 1f) * size.width, y)
+                    drawCircle(colors.surface, 8.dp.toPx(), origin)
+                    drawCircle(colors.onSurface, 6.dp.toPx(), origin, style = Stroke(2.dp.toPx()))
+                }
+                if (knob > 0f) {
+                    val head = Offset(at * size.width, y)
+                    drawCircle(colors.primary.copy(alpha = 0.35f * knob), 14.dp.toPx() * knob, head)
+                    drawCircle(colors.inverseSurface, 8.dp.toPx() * knob, head)
+                }
+            },
     ) { measurables, constraints ->
         val bar = measurables[0].measure(constraints)
         val above = measurables.getOrNull(1)?.measure(constraints.copy(minWidth = 0, minHeight = 0))
@@ -196,33 +203,61 @@ fun Timeline(
     }
 }
 
-/**
- * A frame from the film over the timeline while scrubbing, with [caption] under it, such as the chapter.
- * Without an [image], because the server has no preview frames, only the caption shows.
- */
+/** Keep the time even if there’s no frame or the chapter name doesn't fit beside it. */
 @Composable
 fun ScrubPreview(
+    position: Long,
     caption: String?,
     modifier: Modifier = Modifier,
     image: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.large
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (image != null) {
-            Box(
-                Modifier
-                    .width(224.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(shape)
-                    .background(Color.Black)
-                    .border(2.dp, colors.inverseSurface, shape),
-                contentAlignment = Alignment.Center,
-            ) { image() }
+    val height =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height
+                .toDp()
         }
-        if (caption != null) {
-            Spacer(Modifier.height(6.dp))
-            PlayerText(caption, style = PlayerTheme.type.caption, color = colors.onSurface, maxLines = 1)
+    val width = minOf(288.dp, height * 0.55f)
+    val frame = if (image == null) Modifier else Modifier.width(width).aspectRatio(16f / 9f)
+    Box(
+        modifier
+            .then(frame)
+            .clip(shape)
+            .background(Color.Black)
+            .border(2.dp, colors.inverseSurface, shape),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        image?.invoke()
+        val shade =
+            if (image == null) {
+                Modifier
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.5f to Color.Black.copy(alpha = 0.65f),
+                            1f to Color.Black.copy(alpha = 0.9f),
+                        ),
+                    ).padding(top = 20.dp)
+            }
+        FlowRow(
+            shade.padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            maxLines = 1,
+        ) {
+            PlayerText(time(position), style = PlayerTheme.type.readout, color = Color.White, maxLines = 1)
+            if (caption != null) {
+                PlayerText(
+                    caption,
+                    Modifier.align(Alignment.CenterVertically),
+                    PlayerTheme.type.caption,
+                    Color.White,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -274,6 +309,7 @@ fun ToolbarButton(
     val colors = MaterialTheme.colorScheme
     ClickSurface(
         onClick = onClick,
+        cue = Cue.Open,
         modifier = if (label == null) modifier.size(48.dp) else modifier.height(48.dp),
         shape = ClickableSurfaceDefaults.shape(shape = Pill),
         colors =
@@ -297,89 +333,6 @@ fun ToolbarButton(
             }
         }
     }
-}
-
-/** Put the codec below the language on touch so commentary tracks keep their distinguishing text. */
-@Composable
-fun ChoiceRow(
-    label: String,
-    detail: String?,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    val bridged: @Composable (@Composable () -> Unit) -> Unit = { inner ->
-        CompositionLocalProvider(LocalContentColor provides TvLocalContentColor.current) { inner() }
-    }
-    val interaction = remember { MutableInteractionSource() }
-    val focus = showsFocus()
-    val stacked = touch() && detail != null
-    ListItem(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.touchInput(interaction, onClick, null),
-        interactionSource = interaction,
-        headlineContent = {
-            bridged {
-                PlayerText(
-                    label,
-                    style = PlayerTheme.type.label,
-                    maxLines = if (stacked) 3 else 1,
-                )
-            }
-        },
-        supportingContent =
-            detail
-                ?.takeIf {
-                    stacked
-                }?.let { { bridged { PlayerText(it, style = PlayerTheme.type.caption) } } },
-        leadingContent = {
-            bridged {
-                if (selected) {
-                    Icon(PlayerIcons.Check, contentDescription = null, Modifier.size(20.dp))
-                } else {
-                    Spacer(Modifier.size(20.dp))
-                }
-            }
-        },
-        trailingContent =
-            detail?.takeUnless { stacked }?.let {
-                { bridged { PlayerText(it, style = PlayerTheme.type.caption, maxLines = 1) } }
-            },
-        shape = ListItemDefaults.shape(shape = Pill),
-        colors =
-            if (focus) {
-                ListItemDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = colors.onSurface,
-                    focusedContainerColor = colors.inverseSurface,
-                    focusedContentColor = colors.inverseOnSurface,
-                    selectedContainerColor = Color.Transparent,
-                    selectedContentColor = colors.onSurface,
-                    focusedSelectedContainerColor = colors.inverseSurface,
-                    focusedSelectedContentColor = colors.inverseOnSurface,
-                )
-            } else {
-                // A finger gets Material's ripple and no focus fill.
-                ListItemDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = colors.onSurface,
-                    focusedContainerColor = Color.Transparent,
-                    focusedContentColor = colors.onSurface,
-                    pressedContainerColor = Color.Transparent,
-                    pressedContentColor = colors.onSurface,
-                    selectedContainerColor = Color.Transparent,
-                    selectedContentColor = colors.onSurface,
-                    focusedSelectedContainerColor = Color.Transparent,
-                    focusedSelectedContentColor = colors.onSurface,
-                    pressedSelectedContainerColor = Color.Transparent,
-                    pressedSelectedContentColor = colors.onSurface,
-                )
-            },
-        scale = ListItemDefaults.scale(focusedScale = if (focus) FocusScale.ROW else 1f),
-        glow = if (focus) ListItemDefaults.glow(focusedGlow = focusGlow()) else ListItemDefaults.glow(),
-    )
 }
 
 /** Tabs that switch as focus moves along them, as on Google TV. [selectedTabModifier] lets a caller focus the open tab. */
