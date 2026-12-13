@@ -2,56 +2,65 @@
 
 **An open-source Plex client for Android TV, Google TV, phones, foldables and tablets.**
 
-Watch movies and TV shows from your Plex Media Server, pick up where you left off or download a season to watch offline.
+Watch movies and TV shows from your Plex Media Server, save a season for a trip or watch with friends. You’ll need a Plex account with access to a server.
 
-See [what changed](CHANGELOG.md) for the new design, subtitles and experimental watch parties. The screenshots below show the earlier design.
+**[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip-quest.apk) · [Release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
-## Android TV and Google TV
+The Android APK runs on ARM devices with Android 10 or later, including Android XR. **Offline downloads require Android 14 or later.**
 
-![Home on the Google TV emulator, with Inside Orion selected in Continue Watching](docs/screenshots/tv.webp)
+![Shelfskip on Google TV, with Low Tide selected in Continue Watching and 40 minutes 20 seconds left](docs/screenshots/tv.jpg)
 
-*Google TV emulator with a demo library. The titles and viewing history are fictional.*
+## Find something you can finish
 
-Use the remote to move through your shelves. The backdrop and synopsis follow the title you’ve selected. You can also browse collections and playlists, search your library or open a cast member’s page to see what else they’re in.
+Choose **Any length** in Continue Watching to cycle through time limits for that row. If you have 40 minutes, *Northbound* fits with 38:50 left. *Low Tide* needs another 20 seconds, so it appears at 41 minutes. Long-press the limit to clear it.
 
-In **Settings → Home**, you can reorder or hide shelves, choose wide cards or posters for each row and add Watchlist to the menu.
-
-## Phones, foldables and tablets
+On a phone, navigation moves to the bottom. Unfold the screen to see the other titles in progress beside the one you’ve selected.
 
 <p>
-  <img src="docs/screenshots/phone.webp" width="31%" alt="Home on a Pixel 9 emulator with navigation along the bottom">
-  <img src="docs/screenshots/fold.webp" width="67%" alt="Home on an unfolded Pixel 9 Pro Fold emulator with navigation down the side">
+  <img src="docs/screenshots/phone.jpg" width="31%" alt="Phone layout with bottom navigation and a horizontal Continue Watching row">
+  <img src="docs/screenshots/fold.jpg" width="66%" alt="Unfolded layout with four titles in progress beside the selected film">
 </p>
 
-*Pixel 9 and unfolded Pixel 9 Pro Fold, both running in the Android emulator.*
-
-On wider screens, navigation moves from the bottom to the side. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
-
-## Android XR
-
-![Shelfskip Home in a window above a rocky landscape in the Android XR emulator](docs/screenshots/android-xr.webp)
-
-*Candidate 190 demo in Android XR Home Space, captured on the Android XR emulator. This is the standard Android app, not a physical Quest capture.*
-
-## XR glasses and Meta Quest 3
-
-With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the TV box. The glasses act as an external display. The **Glasses** profile brings the shelves and controls closer to the centre of your view.
-
-![Glasses profile on the Google TV emulator with an inset shelf and a navigation rail](docs/screenshots/glasses.webp)
-
-*Glasses profile on the Google TV emulator. This shows the layout, not a view through the lenses.*
-
-The experimental **Meta Quest 3** app runs on the headset itself. It opens video in a separate 2D window so you can keep the library open beside it. Horizon OS manages the windows.
+*These native Compose previews use fictional titles and original AI-generated artwork. Progress bars and shelf edges differ slightly in the release.*
 
 ## Getting started
 
-You’ll need an ARM device running Android 10 or later and a Plex account with access to a Plex Media Server. **Downloads require Android 14 or later.**
-
-Once you’ve built and installed the app using the commands below, open it on your device.
+Install the APK for your device. If Android reports a signature conflict with a test build, stop. **Uninstalling removes your downloads.**
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
-3. Open a movie or episode and press **Play**. To watch offline, download it while you’re connected. If the server is unreachable later, choose **Downloads** on the connection screen.
+3. Open a movie or episode and press **Play**. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
+
+## Playback and downloads
+
+When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Different editions keep separate bookmarks.
+
+Save a movie, an episode, a season or a whole show. Shelfskip can also save external SRT and WebVTT subtitles for the selected file. If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
+
+## Watch together
+
+Turn on **Settings → Account → Watch parties (experimental)** on each device, then open **Party**. Each viewer plays a compatible copy from their own Plex library and chooses their own audio and subtitles. Guests can request a pause. The host decides whether to pause for everyone.
+
+Two people can connect directly over a local network or private VPN. For a group, [host a relay with Docker Compose](party-server/HOSTING.md). Hosted parties use end-to-end encrypted playback messages and 24-character invites. **Update the relay and all clients together.** Older 12-character invites won’t work. Finish active parties before restarting the relay.
+
+On TV, the remote may skip the invite field or jump from the timeline to **End party**. Avoid **Next** on the last episode, as guests can get stuck waiting. See [how to join and what you share](party-server/README.md).
+
+## Android XR, glasses and Meta Quest 3
+
+Use the standard Android APK in Android XR Home Space.
+
+With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the TV box. The glasses act as an external display. The **Glasses** profile brings the shelves and controls closer to the centre of your view.
+
+The experimental **Meta Quest 3** app runs on the headset itself. It opens video in a separate 2D window so you can keep the library open beside it. Horizon OS manages the windows.
+
+<details>
+<summary>Android XR and Glasses emulator screenshots from the earlier design</summary>
+
+![Android XR Home Space on the Android XR emulator](docs/screenshots/android-xr.webp)
+
+![Glasses profile on the Google TV emulator with an inset shelf and a navigation rail](docs/screenshots/glasses.webp)
+
+</details>
 
 ## Build from source
 
@@ -76,7 +85,7 @@ Use debug builds for development only. Run `./gradlew verify` to check compilati
 The app is licensed under [GPL-3.0-or-later](LICENSE). It’s an independent client and isn’t affiliated with Plex.
 
 <details>
-<summary>Screenshot credits</summary>
+<summary>Android XR and Glasses screenshot credits</summary>
 
 The screenshots show the running app with a fictional library and simulated watch progress. Library artwork comes from the [NASA Image and Video Library](https://images.nasa.gov/). The landscape and window controls in the Android XR screenshot are part of Google’s Android XR emulator.
 
