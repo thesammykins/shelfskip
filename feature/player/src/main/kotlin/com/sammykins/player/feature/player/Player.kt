@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +109,7 @@ import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.rememberHeadset
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.SavedChapter
@@ -119,13 +121,16 @@ import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import com.sammykins.player.playback.PlaybackStats
 import com.sammykins.player.playback.PlaybackTrack
+import com.sammykins.player.playback.ScreenStats
 import com.sammykins.player.playback.SubtitleStyle
+import com.sammykins.player.playback.VideoDecoder
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -221,6 +226,7 @@ fun PlayerRoute(
         }
     val engine = model.engine
     val state by model.state.collectAsState()
+    val mobileBack = if (touch() && remote == null && !rememberHeadset()) remember(engine) { MobileBack() } else null
     var controls by remember(engine) { mutableStateOf(Controls.Hidden) }
     var showStats by remember(engine) { mutableStateOf(false) }
     var position by remember(engine) { mutableLongStateOf(startMs) }
@@ -467,6 +473,7 @@ fun PlayerRoute(
                 return@onPreviewKeyEvent false
             }
             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                mobileBack?.cancel()
                 when (key) {
                     Key.MediaPause -> {
                         engine.pause()
@@ -510,24 +517,55 @@ fun PlayerRoute(
             position = position,
             rate = engine.speed.rate,
             tracks = tracks,
+            lookup =
+                if (keepsPlace) {
+                    { back ->
+                        key(engine, title.id) {
+                            SubtitleLookup(
+                                title,
+                                server,
+                                output.subtitleProvider,
+                                model.subtitleLanguage,
+                                back,
+                            ) { source ->
+                                engine.applySubtitle(source)
+                                tracks = engine.tracks
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
             options = { close ->
                 Box(Modifier.onGloballyPositioned { panelLeft = it.positionInWindow().x.toInt() }) {
-                    OptionsRoute(model, tracks, title.kind is TitleKind.Episode, close)
+                    OptionsRoute(model, tracks, title.kind is TitleKind.Episode, mobileBack != null, close)
                 }
             },
             chapters = shelfChapters,
             facts = remember(replacement, facts) { replacement?.let { it.details.facts(it.part) } ?: facts },
             videoOnly = videoOnly,
-            show = { controls = it },
-            toggle = { if (state == PlaybackState.Playing) engine.pause() else engine.play() },
+            onSwipeDown = pip?.let { it::enter },
+            mobileBack = mobileBack,
+            show = {
+                if (it != Controls.Hidden) mobileBack?.cancel()
+                controls = it
+            },
+            toggle = {
+                mobileBack?.cancel()
+                if (state == PlaybackState.Playing) engine.pause() else engine.play()
+            },
             seek = {
+                mobileBack?.cancel()
                 cue = null
                 engine.seekTo(it)
                 position = it
             },
             now = { engine.positionMs },
             // The sheet stays open, so the change can be heard or seen before closing it.
-            select = { if (it == null) engine.subtitlesOff() else engine.select(it) },
+            select = {
+                if (it == null) engine.subtitlesOff() else engine.select(it)
+                tracks = engine.tracks
+            },
             exit = { leave(exit) },
             retry = engine::retryOriginal,
             otherVersion = onOtherVersion?.let { version -> { leave(version) } },
@@ -617,6 +655,7 @@ private fun PlayerScreen(
     retry: () -> Unit,
     otherVersion: (() -> Unit)?,
     options: @Composable (() -> Unit) -> Unit,
+    lookup: (@Composable (() -> Unit) -> Unit)?,
     now: () -> Long = { position },
     rate: Float = 1f,
     frame: (@Composable (Long) -> Unit)? = null,
@@ -631,6 +670,8 @@ private fun PlayerScreen(
     dismissCue: () -> Unit = {},
     still: @Composable (Title) -> Unit = {},
     videoOnly: Boolean = false,
+    onSwipeDown: (() -> Unit)? = null,
+    mobileBack: MobileBack? = null,
     touchLocked: Boolean = false,
     onTouchLockChange: (Boolean) -> Unit = {},
     video: @Composable () -> Unit,
@@ -639,6 +680,8 @@ private fun PlayerScreen(
     val playing = state == PlaybackState.Playing
     val duration = title.durationMs.coerceAtLeast(1)
     var preview by remember { mutableStateOf(initialPreview) }
+    var scrubFrom by remember { mutableStateOf<Long?>(null) }
+    var gestureKey by remember { mutableIntStateOf(0) }
     var target by remember { mutableStateOf(if (initialPreview != null) Target.Timeline else Target.Play) }
     var touched by remember { mutableIntStateOf(0) }
     var timelineFocused by remember { mutableStateOf(false) }
@@ -652,18 +695,35 @@ private fun PlayerScreen(
         target = to
         show(Controls.Dock)
     }
+
+    // A pending tap or drag mustn't reopen the dock or seek when the finger lifts after Back.
+    fun cancelGesture() {
+        preview = null
+        scrubFrom = null
+        gestureKey++
+    }
+
     // Only while the dock is hidden; the up-next card waits for its episode.
     val shownCue = cue.takeIf { !terminal && controls == Controls.Hidden && (it !is Cue.UpNext || next != null) }
-    val touchBack = touch()
-    BackHandler(enabled = !videoOnly) {
+    val headsetBack = touch() && mobileBack == null
+    val confirmExit =
+        mobileBack != null && !videoOnly && !terminal && preview == null &&
+            (controls == Controls.Dock || controls == Controls.Hidden) &&
+            (touchLocked || (!showStats && shownCue == null))
+    mobileBack?.Handle(confirmExit, {
+        cancelGesture()
+        show(Controls.Hidden)
+    }, exit)
+    BackHandler(enabled = !videoOnly && !confirmExit) {
         when {
-            showStats && !terminal && controls == Controls.Hidden && !touchLocked -> toggleStats()
+            terminal -> exit()
+            showStats && controls == Controls.Hidden && !touchLocked -> toggleStats()
             showStats && controls == Controls.Dock && preview == null -> show(Controls.Hidden)
-            !terminal && controls == Controls.Shelf -> dock(target)
-            touchBack -> exit()
+            controls == Controls.Shelf -> dock(target)
+            headsetBack -> exit()
             shownCue != null -> dismissCue()
-            terminal || controls == Controls.Hidden -> exit()
-            controls == Controls.Dock && preview != null -> preview = null
+            controls == Controls.Hidden -> exit()
+            controls == Controls.Dock && preview != null -> cancelGesture()
             controls == Controls.Dock -> show(Controls.Hidden)
             else -> dock(target)
         }
@@ -688,6 +748,7 @@ private fun PlayerScreen(
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent {
             if (videoOnly) return@onPreviewKeyEvent false
+            if (it.key != Key.Back && it.key != Key.Escape) mobileBack?.cancel()
             touched++
             if (touchLocked || terminal || controls != Controls.Hidden) return@onPreviewKeyEvent false
             val key = it.key
@@ -744,7 +805,17 @@ private fun PlayerScreen(
             if (!terminal && controls == Controls.Options) {
                 { options { dock(Target.Options) } }
             } else if (!terminal && (controls == Controls.Audio || controls == Controls.Subtitles)) {
-                { TrackSheet(tracks, controls == Controls.Audio, select) { dock(target) } }
+                {
+                    TrackSheet(
+                        tracks,
+                        controls == Controls.Audio,
+                        select,
+                        lookup = lookup,
+                        mobile = mobileBack != null,
+                    ) {
+                        dock(target)
+                    }
+                }
             } else {
                 null
             }
@@ -806,13 +877,14 @@ private fun PlayerScreen(
             } else {
                 null
             }
-        // A drag across the film scrubs from where it started; letting go plays from there.
-        var scrubFrom by remember { mutableStateOf<Long?>(null) }
         PlayerShell(
             dockVisible = !terminal && (controls == Controls.Dock || controls == Controls.Shelf),
             overlay =
-                stats.takeIf {
-                    showStats && controls == Controls.Hidden && !videoOnly && !terminal && !touchLocked
+                when {
+                    videoOnly || terminal -> null
+                    showStats && controls == Controls.Hidden && !touchLocked -> stats
+                    mobileBack != null -> ({ mobileBack.Overlay(touchLocked) })
+                    else -> null
                 },
             video = video,
             videoOnly = videoOnly,
@@ -821,25 +893,18 @@ private fun PlayerScreen(
             onTouchClose = exit,
             touchLocked = touchLocked && !terminal,
             onTouchLockChange = { locked ->
-                preview = null
-                scrubFrom = null
+                mobileBack?.cancel()
+                cancelGesture()
                 onTouchLockChange(locked)
                 show(if (locked) Controls.Hidden else Controls.Dock)
             },
             gestures =
                 PlayerGestures(
+                    onSwipeDown = onSwipeDown.takeIf { playing && sheet == null },
+                    gestureKey = gestureKey,
+                    onTapRelease = { mobileBack?.cancel() },
                     onTap = {
-                        if (!terminal) {
-                            show(
-                                if (controls ==
-                                    Controls.Hidden
-                                ) {
-                                    Controls.Dock
-                                } else {
-                                    Controls.Hidden
-                                },
-                            )
-                        }
+                        if (!terminal) show(if (controls == Controls.Hidden) Controls.Dock else Controls.Hidden)
                     },
                     onSkip = { forward ->
                         if (!terminal) seek((now() + if (forward) SKIP_MS else -SKIP_MS).coerceIn(0, title.durationMs))
@@ -975,6 +1040,8 @@ private fun PlayerScreen(
                                     preview = to
                                 }
                             },
+                            onCancelPick = { preview = null },
+                            scrubKey = gestureKey,
                             preview =
                                 previewing?.let { ms ->
                                     {
@@ -1252,11 +1319,14 @@ private fun DockToolbar(
     }
 }
 
+internal enum class PanelAction { Close, Done, BackToPlayback }
+
 @Composable
 internal fun PlayerPanel(
     title: String,
     close: () -> Unit,
     modifier: Modifier = Modifier,
+    action: PanelAction = PanelAction.Close,
     content: @Composable () -> Unit,
 ) {
     val inspecting = LocalInspectionMode.current
@@ -1271,9 +1341,36 @@ internal fun PlayerPanel(
         shape = PanelShape.Floating,
     ) {
         Column(Modifier.padding(horizontal = 12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val top = if (action == PanelAction.Close) 0.dp else 12.dp
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = top),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 PlayerText(title, Modifier.weight(1f), style = PlayerTheme.type.title)
-                ToolbarButton(PlayerIcons.ClosePlayer, null, close, Modifier.semantics { contentDescription = "Back" })
+                when (action) {
+                    PanelAction.Done -> {
+                        PlayerButton(ButtonAction("Done", close))
+                    }
+
+                    PanelAction.BackToPlayback -> {
+                        ToolbarButton(
+                            PlayerIcons.Back,
+                            null,
+                            close,
+                            contentDescription = "Back to Playback",
+                        )
+                    }
+
+                    PanelAction.Close -> {
+                        ToolbarButton(
+                            PlayerIcons.ClosePlayer,
+                            null,
+                            close,
+                            contentDescription = "Back",
+                        )
+                    }
+                }
             }
             Column(
                 Modifier.panelScroll().padding(top = 4.dp, bottom = 16.dp),
@@ -1292,8 +1389,15 @@ internal fun TrackSheet(
     audioFirst: Boolean,
     select: (PlaybackTrack?) -> Unit,
     title: String = "Audio & subtitles",
+    lookup: (@Composable (() -> Unit) -> Unit)? = null,
+    mobile: Boolean = false,
     close: () -> Unit,
 ) {
+    var searching by remember { mutableStateOf(false) }
+    if (searching && lookup != null) {
+        lookup { searching = false }
+        return
+    }
     val start = remember { FocusRequester() }
     PlayerPanel(
         title,
@@ -1303,6 +1407,7 @@ internal fun TrackSheet(
             if (it.type == KeyEventType.KeyDown) close()
             true
         },
+        action = if (mobile) PanelAction.Done else PanelAction.Close,
     ) {
         val audio = tracks.filter { it.audio }
         val subtitles = tracks.filter { !it.audio }
@@ -1328,6 +1433,7 @@ internal fun TrackSheet(
             )
         }
         heading("Subtitles")
+        if (lookup != null) ChoiceRow("Find subtitles", null, false, { searching = true })
         val shownSubtitles = subtitles.indexOfFirst { it.selected }
         ChoiceRow(
             "Off",
@@ -1460,7 +1566,8 @@ private fun Example(
         showStats = stats != null,
         toggleStats = {},
         stats = { stats?.let { StatsPanel(it, false, 7_800_000_000L, 6240000) } },
-        options = { close -> OptionsSheet(options, {}, close) },
+        mobileBack = if (input == Input.Touch) remember { MobileBack() } else null,
+        options = { close -> OptionsSheet(options, {}, input == Input.Touch, close) },
         title =
             Title(
                 "sample",
@@ -1505,6 +1612,7 @@ private fun Example(
         toggle = {},
         seek = {},
         select = {},
+        lookup = {},
         exit = {},
         retry = {},
         otherVersion = {},
@@ -1555,15 +1663,19 @@ private fun Dock(
 private val exampleStats =
     PlaybackStats(
         PlaybackStats.Source.Network,
-        "HEVC",
+        "Dolby Vision",
         3840,
         2160,
-        DynamicRange.Hdr10,
+        DynamicRange.DolbyVision(8, DynamicRange.Hdr10),
         23.976f,
         18_600_000,
         24f,
         3,
         26_200,
+        file = VideoFormat(3840, 2160, 10, DynamicRange.DolbyVision(8, DynamicRange.Hdr10)),
+        inputTransfer = "PQ",
+        decoder = VideoDecoder("c2.vendor.hevc.decoder", "video/hevc", "PQ"),
+        screen = ScreenStats(1920, 1080, emptyList(), "System", null),
     )
 
 @Preview(widthDp = 960, heightDp = 540)
@@ -1579,7 +1691,31 @@ private fun PhoneStats() =
         PlaybackState.Playing,
         Controls.Hidden,
         input = Input.Touch,
-        stats = exampleStats.copy(source = PlaybackStats.Source.Offline, averageVideoBitsPerSecond = null),
+        stats =
+            exampleStats.copy(
+                source = PlaybackStats.Source.Offline,
+                averageVideoBitsPerSecond = null,
+                decoder = VideoDecoder("c2.exynos.hevc.decoder", "video/hevc", "PQ"),
+                screen = ScreenStats(2152, 2076, listOf("HDR10", "HDR10+", "HLG"), "System", 1.5f),
+            ),
+    )
+
+@Preview(device = "spec:width=740dp,height=360dp,orientation=landscape")
+@Composable
+private fun UnknownStats() =
+    Example(
+        PlaybackState.Playing,
+        Controls.Hidden,
+        input = Input.Touch,
+        stats =
+            exampleStats.copy(
+                file = null,
+                range = null,
+                videoCodec = "HEVC",
+                inputTransfer = null,
+                decoder = null,
+                screen = null,
+            ),
     )
 
 @Preview(widthDp = 960, heightDp = 540)
@@ -1783,7 +1919,9 @@ private fun PlaybackTrack.name(): String {
 /** A channel count alone doesn't distinguish 5.1 from 6.0. */
 private fun PlaybackTrack.format(): String? {
     val codec = mime?.substringAfter('/')?.removePrefix("x-")?.let { formatNames[it] ?: it }
-    return listOfNotNull(codec, channels?.let { "$it ch" }).joinToString(" · ").ifEmpty { null }
+    return listOfNotNull(if (onlineId != null) "Online" else null, codec, channels?.let { "$it ch" })
+        .joinToString(" · ")
+        .ifEmpty { null }
 }
 
 /** Keep the language readable when the toolbar has no room for the full audio format. */

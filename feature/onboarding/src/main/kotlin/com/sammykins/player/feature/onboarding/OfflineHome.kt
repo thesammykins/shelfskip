@@ -25,12 +25,10 @@ internal class OfflineHome(
         get() = store.getBoolean("ask", false)
         set(value) = store.edit { putBoolean("ask", value) }
 
-    /** Like the launch preference, the welcome belongs to this installation, not a viewer. */
-    fun recordConnection(): Boolean {
-        if (store.getBoolean("connected", false)) return false
-        store.edit { putBoolean("connected", true) }
-        return true
-    }
+    // Older builds set "connected" even when the installation had never shown the reveal.
+    var welcomeShown: Boolean
+        get() = store.getBoolean("welcomeShown", false)
+        set(value) = store.edit { putBoolean("welcomeShown", value) }
 
     fun switchUser() =
         store.edit {

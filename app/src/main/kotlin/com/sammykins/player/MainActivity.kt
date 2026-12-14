@@ -1,10 +1,8 @@
 package com.sammykins.player
 
 import android.Manifest
-import android.app.PictureInPictureUiState
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -25,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -38,6 +37,7 @@ import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
+import com.sammykins.player.core.designsystem.rememberHeadset
 import com.sammykins.player.core.designsystem.rememberInput
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
@@ -52,12 +52,7 @@ import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.person.PersonRoute
-import com.sammykins.player.feature.player.HomeResume
-import com.sammykins.player.feature.player.OpenDownload
-import com.sammykins.player.feature.player.OpenExtra
-import com.sammykins.player.feature.player.OpenPlayer
 import com.sammykins.player.feature.player.PartyRoute
-import com.sammykins.player.feature.player.PlayerPictureInPicture
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.TitleStatus
 import com.sammykins.player.feature.player.rememberParty
@@ -68,7 +63,6 @@ import com.sammykins.player.feature.settings.SettingsRoute
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Title
-import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.playbackTarget
 import com.sammykins.player.plex.HomeSnapshot
@@ -100,10 +94,6 @@ private data object SettingsPage
 
 private data object PartyPage
 
-private data class LocalPlayer(
-    val downloadId: Int,
-)
-
 // A person can lead back to the same title. Give each visit its own focus and scroll state.
 private class Details(
     val titleId: String,
@@ -116,23 +106,9 @@ private class Person(
     val title: String,
 )
 
-/** A trailer or other extra, played from its start. */
-private class ExtraPlayer(
-    val extraId: String,
-)
-
 /** A collection or video playlist. */
 private data class Group(
     val groupId: String,
-)
-
-private data class Player(
-    val titleId: String,
-    val start: PlayerStart? = null,
-    val launcherVisit: Long? = null,
-    /** Started from a collection or playlist, which plays the next title when this one ends. */
-    val queued: Boolean = false,
-    val home: HomeResume? = null,
 )
 
 private val allTabs =
@@ -149,33 +125,7 @@ class MainActivity : ComponentActivity() {
     /** The selected viewer's connection. Saved Home can render before this is ready. */
     private var connected by mutableStateOf<PlexServer?>(null)
 
-    /**
-     * Details a screen read for the Player it just pushed, kept out of the key so the key holds only ids.
-     * The Player entry takes it once, and only for that same key and server, so another launch or viewer reads afresh.
-     */
-    private var handoff: Triple<PlexServer, Player, TitleDetails>? = null
-
-    private fun play(
-        player: Player,
-        resolved: TitleDetails?,
-    ): Player {
-        val start = player.start
-        val part =
-            resolved?.versions?.firstNotNullOfOrNull { version ->
-                version.parts.singleOrNull()?.takeIf { it.id == start?.partId }
-            }
-        val route =
-            if (start != null && part != null) {
-                player.copy(start = start.copy(rendition = part.rendition, guid = resolved.title.guid))
-            } else {
-                player
-            }
-        handoff = resolved?.let { Triple(server, route, it) }
-        return route
-    }
-
     private var watchIntent by mutableStateOf<Intent?>(null)
-    private var playerPip: PlayerPictureInPicture? = null
 
     private val server: PlexServer get() = checkNotNull(connected) { "A route ran before sign-in connected" }
 
@@ -209,28 +159,19 @@ class MainActivity : ComponentActivity() {
             var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
             val downloads = app.downloads(storageId)
             val settings by app.settings.values.collectAsState(Settings())
+            val screen = window.decorView.display
             val quality =
-                remember(settings.quality, connected) {
+                remember(settings.quality, connected, screen, LocalConfiguration.current) {
                     val calls = connected?.calls
-                    val screen = window.decorView.display
                     settings.quality.copy(target = { app.playbackTarget(screen, calls) })
                 }
             val profile = settings.profile.resolve(rememberAttachedDisplay())
-            val headset =
-                remember {
-                    packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
-                        packageManager.hasSystemFeature("android.software.xr.api.openxr")
-                }
+            val headset = rememberHeadset()
             val input = rememberInput()
-            val pip =
+            val separatePlayer =
                 remember(input) {
-                    if (input == Input.Touch &&
+                    input == Input.Touch &&
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-                    ) {
-                        PlayerPictureInPicture(this).also { playerPip = it }
-                    } else {
-                        null
-                    }
                 }
             if (input == Input.Touch && storageId.isNotEmpty()) AskForDownloadNotifications(downloads)
             val back = remember { mutableStateListOf<Any>(HomeSession(0)) }
@@ -241,10 +182,13 @@ class MainActivity : ComponentActivity() {
             val party = rememberParty(connected?.takeIf { settings.parties }, quality, openParty)
             val video =
                 when (back.last()) {
-                    is Player, is LocalPlayer, is ExtraPlayer -> true
+                    is Video -> true
                     PartyPage -> party?.watching == true
                     else -> false
                 }
+            if (separatePlayer && video && back.last() == PartyPage) {
+                LaunchedEffect(Unit) { app.playback = null }
+            }
             if (input == Input.Touch && video && !(headset && back.last() == PartyPage)) {
                 PlaybackSystemBars(window, immersive = !headset)
             }
@@ -265,6 +209,45 @@ class MainActivity : ComponentActivity() {
                 var pickVersion by remember { mutableStateOf<String?>(null) }
                 // A collection or playlist whose queued title just ended, so it plays the next one.
                 var advance by remember { mutableStateOf<String?>(null) }
+
+                fun chooseVersion(
+                    title: String,
+                    resume: Boolean,
+                ) {
+                    if ((back.last() as? Details)?.titleId != title) {
+                        back.add(Details(title, resumeFromHome = resume))
+                    }
+                    pickVersion = title
+                }
+                val handoff = remember(viewerSession) { PlayerHandoff() }
+                var launched by remember(viewerSession) { mutableStateOf<Pair<Long, Any>?>(null) }
+                val playback =
+                    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                        val data = result.data ?: return@rememberLauncherForActivityResult
+                        val source = launched ?: return@rememberLauncherForActivityResult
+                        if (source.first == data.getLongExtra("playback", -1) && source.second === back.last()) {
+                            val title = data.getStringExtra("title")
+                            if (title != null) {
+                                chooseVersion(title, data.getBooleanExtra("resume", false))
+                            } else {
+                                advance = (back.last() as? Group)?.groupId
+                            }
+                        }
+                    }
+
+                fun play(route: Video) {
+                    if (!separatePlayer) {
+                        back.add(route)
+                        return
+                    }
+                    val request =
+                        TouchPlayback(route, connected, app.downloads(storageId), settings, quality, headset, handoff)
+                    app.playback = request
+                    launched = request.id to back.last()
+                    playback.launch(
+                        Intent(this@MainActivity, PlaybackActivity::class.java).putExtra("playback", request.id),
+                    )
+                }
                 val open: (Destination) -> Unit = {
                     when (it) {
                         is Destination.Details -> back.add(Details(it.titleId, it.season))
@@ -293,8 +276,9 @@ class MainActivity : ComponentActivity() {
                         back.add(Details(link.titleId))
                         if (resume != null) {
                             val visit = SystemClock.elapsedRealtimeNanos()
-                            back.add(
-                                play(
+                            play(
+                                handoff.prepare(
+                                    active,
                                     Player(
                                         resume.titleId,
                                         PlayerStart(resume.partId, resume.positionMs),
@@ -356,11 +340,17 @@ class MainActivity : ComponentActivity() {
                         entryProvider {
                             entry<HomeSession> {
                                 var arrival by remember { mutableStateOf<HomeArrival?>(null) }
+
+                                fun arrive(welcome: HomeArrival) {
+                                    if (cached != null) return
+                                    arrival =
+                                        welcome.takeIf { freshLaunch && watchIntent?.let(WatchLink::from) == null }
+                                    freshLaunch = false
+                                }
+
                                 if (connected == null) {
                                     OnboardingRoute(session, onConnect = { (active, name, welcome), choose ->
-                                        arrival =
-                                            welcome.takeIf { freshLaunch && watchIntent?.let(WatchLink::from) == null }
-                                        freshLaunch = false
+                                        arrive(welcome)
                                         switchServer = choose
                                         storageId = active.storageId
                                         userName = name
@@ -371,9 +361,11 @@ class MainActivity : ComponentActivity() {
                                         actions.finish(active)
                                         cached = null
                                     }, onDownloads = {
+                                        freshLaunch = false
                                         storageId = it
                                         back.add(DownloadsPage)
-                                    }, onCachedHome = { snapshot, offlineId ->
+                                    }, onCachedHome = { (snapshot, offlineId, welcome) ->
+                                        if (welcome != null) arrive(welcome)
                                         cached = snapshot
                                         if (snapshot == null) actions.finish(offlineId = offlineId)
                                     }, show = cached == null)
@@ -405,7 +397,7 @@ class MainActivity : ComponentActivity() {
                                                     activeParty.play(request.titleId)
                                                     openParty()
                                                 } else {
-                                                    back.add(Player(request.titleId, home = request))
+                                                    play(Player(request.titleId, home = request))
                                                 }
                                             }
                                         },
@@ -414,6 +406,7 @@ class MainActivity : ComponentActivity() {
                                         onSwitchServer =
                                             switchServer?.let { choose ->
                                                 {
+                                                    app.playback = null
                                                     choose()
                                                     switchServer = null
                                                     app.tvHome.connect(null)
@@ -453,20 +446,7 @@ class MainActivity : ComponentActivity() {
                                     catalogDestinations,
                                     3,
                                     selectCatalogTab,
-                                    onPlay = { back.add(LocalPlayer(it)) },
-                                )
-                            }
-                            entry<LocalPlayer> {
-                                OpenDownload(
-                                    downloads,
-                                    it.downloadId,
-                                    connected,
-                                    { back.removeAt(back.lastIndex) },
-                                    output = settings.playback,
-                                    pip = pip,
-                                    cues = settings.cues,
-                                    // The next saved episode takes this one's place, so Back returns to Downloads.
-                                    onNext = { id -> back[back.lastIndex] = LocalPlayer(id) },
+                                    onPlay = { play(LocalPlayer(it)) },
                                 )
                             }
                             entry<Details> { route ->
@@ -482,7 +462,7 @@ class MainActivity : ComponentActivity() {
                                             activeParty.play(id, part, resolved)
                                             openParty()
                                         } else {
-                                            back.add(play(Player(id, PlayerStart(part, ms)), resolved))
+                                            play(handoff.prepare(server, Player(id, PlayerStart(part, ms)), resolved))
                                         }
                                     },
                                     onOpenTitle = { back.add(Details(it)) },
@@ -501,15 +481,7 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             null
                                         },
-                                    onPlayExtra = { back.add(ExtraPlayer(it)) },
-                                )
-                            }
-                            entry<ExtraPlayer> { route ->
-                                OpenExtra(
-                                    server,
-                                    route.extraId,
-                                    { back.removeAt(back.lastIndex) },
-                                    output = settings.playback,
+                                    onPlayExtra = { play(ExtraPlayer(it)) },
                                 )
                             }
                             entry<Person> { route ->
@@ -529,7 +501,13 @@ class MainActivity : ComponentActivity() {
                                         ms,
                                         details,
                                         ->
-                                        back.add(play(Player(id, PlayerStart(part, ms), queued = true), details))
+                                        play(
+                                            handoff.prepare(
+                                                server,
+                                                Player(id, PlayerStart(part, ms), queued = true),
+                                                details,
+                                            ),
+                                        )
                                     },
                                     advance = advance == route.groupId,
                                     onAdvance = { advance = null },
@@ -542,53 +520,23 @@ class MainActivity : ComponentActivity() {
                                         },
                                 )
                             }
-                            entry<Player> { route ->
-                                val resolved =
-                                    remember(route) {
-                                        handoff
-                                            ?.takeIf { (from, player) -> from === connected && player == route }
-                                            ?.third
-                                            .also { handoff = null }
-                                    }
-                                OpenPlayer(
-                                    connected,
-                                    route.titleId,
-                                    route.start,
-                                    downloads,
-                                    { back.removeAt(back.lastIndex) },
-                                    home = route.home,
-                                    onNextDownload = { id -> back[back.lastIndex] = LocalPlayer(id) },
-                                    output = settings.playback,
-                                    pip = pip,
-                                    onOtherVersion = {
-                                        back.removeAt(back.lastIndex)
-                                        // An episode played from its show's Details picks among its own versions.
-                                        if ((back.last() as? Details)?.titleId !=
-                                            route.titleId
-                                        ) {
-                                            back.add(Details(route.titleId, resumeFromHome = route.start == null))
-                                        }
-                                        pickVersion = route.titleId
-                                    },
-                                    quality = quality,
-                                    cues = settings.cues,
-                                    resolved = resolved,
-                                    // The next episode takes this one's place, so Back still returns to where play began.
-                                    // A collection or playlist plays its own next title instead.
-                                    onNext =
-                                        if (route.queued) {
-                                            null
-                                        } else {
-                                            { id, part, ms, details ->
-                                                back[back.lastIndex] = play(Player(id, PlayerStart(part, ms)), details)
-                                            }
-                                        },
-                                    onEnd = {
-                                        back.removeAt(back.lastIndex)
-                                        if (route.queued) advance = (back.last() as? Group)?.groupId
-                                    },
-                                )
-                            }
+                            players(
+                                connected,
+                                downloads,
+                                settings,
+                                quality,
+                                handoff,
+                                replace = { back[back.lastIndex] = it },
+                                exit = { back.removeAt(back.lastIndex) },
+                                otherVersion = {
+                                    back.removeAt(back.lastIndex)
+                                    chooseVersion(it.titleId, it.start == null)
+                                },
+                                advance = {
+                                    back.removeAt(back.lastIndex)
+                                    advance = (back.last() as? Group)?.groupId
+                                },
+                            )
                             entry<PartyPage> {
                                 if (party != null) {
                                     PartyRoute(party, settings.playback) {
@@ -611,6 +559,7 @@ class MainActivity : ComponentActivity() {
                                         session.askAtLaunch = askAtLaunch
                                     },
                                     onSwitchUser = {
+                                        app.playback = null
                                         session.switchUser()
                                         app.tvHome.connect(null)
                                         app.artworkServer = null
@@ -635,24 +584,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        playerPip?.onUserLeaveHint()
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration,
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        playerPip?.onModeChanged(isInPictureInPictureMode)
-    }
-
-    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
-        super.onPictureInPictureUiStateChanged(pipState)
-        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip) playerPip?.onEntering()
     }
 
     private suspend fun setWatched(

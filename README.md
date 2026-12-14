@@ -41,7 +41,11 @@ In **Settings → Appearance → Home shelves**, you can reorder or hide rows, c
 
 ## Playback and downloads
 
+On supported Android phones and tablets, swipe down while a video is playing to watch in picture-in-picture while you browse Shelfskip. Tap the floating video to bring up Android’s controls.
+
 When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
+
+To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
 Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
 
@@ -53,9 +57,7 @@ Turn on **Settings → Account → Watch parties (experimental)** on each device
 
 Two people can connect directly over a local network or private VPN. For a group, [host a relay with Docker Compose](party-server/HOSTING.md). The guide includes a [two-client check](party-server/HOSTING.md#check-two-clients) and examples for [Nginx](party-server/HOSTING.md#nginx), [Caddy](party-server/HOSTING.md#caddy) and [Pangolin](party-server/HOSTING.md#pangolin).
 
-Hosted parties use end-to-end encrypted playback messages and 24-character invites. **Update the relay and all clients together.** Older 12-character invites won’t work. Finish active parties before restarting the relay.
-
-On TV, the remote may skip the invite field or jump from the timeline to **End party**. Avoid **Next** on the last episode, as guests can get stuck waiting. See [how to join and what you share](party-server/README.md).
+Hosted parties use end-to-end encrypted playback messages and 24-character invites. If you still use 12-character invites, finish active parties before updating the relay and all devices together. See [how to join and what you share](party-server/README.md).
 
 ## Android XR, glasses and Meta Quest 3
 

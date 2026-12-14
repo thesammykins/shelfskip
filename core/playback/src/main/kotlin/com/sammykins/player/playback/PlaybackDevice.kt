@@ -1,8 +1,6 @@
 package com.sammykins.player.playback
 
 import android.content.Context
-import android.hardware.display.DisplayManager
-import android.hardware.display.HdrConversionMode
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -11,7 +9,6 @@ import android.view.Display
 import com.sammykins.player.model.Decoding
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.PlaybackTarget
-import com.sammykins.player.model.RangeSupport
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
 import okhttp3.Call
@@ -24,37 +21,14 @@ fun Context.playbackTarget(
     val bandwidth = recentThroughput(calls)
     val mode =
         display?.takeIf { it.isValid }?.mode ?: return PlaybackTarget(decoding = ::decode, bandwidthKbps = bandwidth)
-    val screen = VideoFormat(mode.physicalWidth, mode.physicalHeight, null, DynamicRange.Sdr).resolution
+    val width = maxOf(mode.physicalWidth, mode.physicalHeight)
+    val height = minOf(mode.physicalWidth, mode.physicalHeight)
+    val screen = VideoFormat(width, height, null, null).resolution
 
     @Suppress("DEPRECATION") // Before API 34 only the display, not its active mode, exposes HDR types.
     val types = if (Build.VERSION.SDK_INT >= 34) mode.supportedHdrTypes else display.hdrCapabilities?.supportedHdrTypes
-    val conversion =
-        if (Build.VERSION.SDK_INT >= 34) {
-            runCatching { getSystemService(DisplayManager::class.java).hdrConversionMode.conversionMode }.getOrNull()
-        } else {
-            null
-        }
-
-    fun output(range: DynamicRange): RangeSupport {
-        val accepted = range.hdrTypes()
-        return when {
-            range == DynamicRange.Sdr -> RangeSupport.Native
-
-            types == null -> RangeSupport.Unknown
-
-            types.any { it in accepted } -> RangeSupport.Native
-
-            conversion == null -> RangeSupport.Unknown
-
-            conversion == HdrConversionMode.HDR_CONVERSION_SYSTEM ||
-                conversion == HdrConversionMode.HDR_CONVERSION_FORCE -> RangeSupport.Converted
-
-            range is DynamicRange.DolbyVision && range.profile == 8 -> RangeSupport.Unknown
-
-            else -> RangeSupport.Unsupported
-        }
-    }
-    return PlaybackTarget(screen, ::output, ::decode, bandwidth)
+    val conversion = conversionMode()
+    return PlaybackTarget(screen, { it.support(types, conversion) }, ::decode, bandwidth)
 }
 
 private val hardware by lazy {
@@ -89,7 +63,7 @@ private fun decode(video: Track.Video): Decoding {
         return decoders.any { type in it.supportedTypes && it.getCapabilitiesForType(type).isFormatSupported(request) }
     }
     return try {
-        val tenBit = (format.bitDepth ?: 8) > 8 || format.range != DynamicRange.Sdr
+        val tenBit = (format.bitDepth ?: 8) > 8 || (format.range.isHdr() && dv?.profile != 9)
         val profile =
             if (!tenBit) {
                 null
@@ -107,13 +81,16 @@ private fun decode(video: Track.Video): Decoding {
                 5 -> CodecProfileLevel.DolbyVisionProfileDvheStn
                 7 -> CodecProfileLevel.DolbyVisionProfileDvheDtb
                 8 -> CodecProfileLevel.DolbyVisionProfileDvheSt
+                9 -> CodecProfileLevel.DolbyVisionProfileDvavSe
                 else -> null
             }
         when {
             dv != null && supports(MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION, dvProfile) -> Decoding.Hardware
             dv?.profile == 5 -> Decoding.Fallback
-            supports(mime, profile) -> Decoding.Hardware
-            else -> Decoding.Fallback
+            dv != null && dv.base == null -> Decoding.Unknown
+            !supports(mime, profile) -> Decoding.Fallback
+            dv != null -> Decoding.BaseLayer
+            else -> Decoding.Hardware
         }
     } catch (_: RuntimeException) {
         // A vendor failing a capability query isn't evidence that the stream cannot play.

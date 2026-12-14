@@ -166,7 +166,7 @@ fun HomeRoute(
             }
         }
     OpeningHome(
-        arrival.takeIf { cached == null },
+        arrival,
         loading = display == HomeState.Loading,
         hasTitles = display is HomeState.Hubs,
         modifier = modifier,
@@ -202,6 +202,27 @@ fun HomeRoute(
             firstFrame = frame,
         )
     }
+}
+
+/** The screenshot library has local artwork and no server or navigation stack. */
+@Composable
+fun DemoHome(
+    hubs: List<Hub>,
+    destinations: List<NavDestination>,
+    modifier: Modifier = Modifier,
+) {
+    HomeScreen(
+        state = HomeState.Hubs(hubs),
+        destinations = destinations,
+        selected = 0,
+        onSelect = {},
+        onRetry = {},
+        restore = null,
+        artwork = { art, _, _ -> art.path },
+        onOpenTitle = {},
+        onResume = {},
+        modifier = modifier,
+    )
 }
 
 @OptIn(ExperimentalCoilApi::class)
@@ -402,7 +423,7 @@ private fun Rows(
         modifier =
             Modifier
                 .fillMaxSize()
-                .frostedEdges(column, vertical = true)
+                .frostedEdges(column, vertical = true, overPoster = true)
                 .onFocusChanged { rowsHaveFocus = it.hasFocus }
                 .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -441,6 +462,9 @@ private fun Rows(
                         return@Column
                     }
                     if (wide) {
+                        val active by remember(hubs, targetHub) {
+                            derivedStateOf { (focused?.first ?: hubs[targetHub].id) == CONTINUE_WATCHING }
+                        }
                         ContinueWatching(
                             titles = hub.titles,
                             restore = target.takeIf { hubIndex == targetHub },
@@ -453,7 +477,7 @@ private fun Rows(
                                 focused = hub.id to id
                                 onPoster(image)
                             },
-                            active = (focused?.first ?: hubs[targetHub].id) == hub.id,
+                            active = active,
                             modifier =
                                 Modifier.drawWithContent {
                                     drawContent()
@@ -486,7 +510,13 @@ private fun Rows(
                 val endPadding = if (wide && focusRoom > 0.dp) 15.dp else focusRoom
                 LazyRow(
                     state = row,
-                    modifier = Modifier.bleed(bleed).frostedEdges(row).drawWithContent { if (showCards) drawContent() },
+                    modifier =
+                        Modifier
+                            .bleed(bleed)
+                            .frostedEdges(row, overPoster = true)
+                            .drawWithContent {
+                                if (showCards) drawContent()
+                            },
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding =
                         PaddingValues(
@@ -499,7 +529,6 @@ private fun Rows(
                         val isTarget = hubIndex == targetHub && index == targetIndex
                         val card = remember(hub.id, title.id) { hub.id to title.id }
                         val url = remember(title, wide, artwork) { title.thumbnail(wide, artwork) }
-                        var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
                         val candidate =
                             firstFrame?.takeIf {
                                 if (hasContinueWatching) {
@@ -513,7 +542,7 @@ private fun Rows(
                             wide = wide,
                             width = width,
                             url = url,
-                            artworkModifier = Modifier.openingArtwork(candidate, title.id) { image },
+                            firstFrame = candidate,
                             onOpen = { onOpenTitle(title) },
                             onResume =
                                 if (hub.id == CONTINUE_WATCHING &&
@@ -533,10 +562,9 @@ private fun Rows(
                                 val tag = "PlayerFocus"
                                 if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "home")
                                 focused = card
-                                onPoster(image)
+                                onPoster(it)
                             },
                             onImage = {
-                                image = it
                                 if (focused == card || (focused == null && isTarget)) onPoster(it)
                             },
                             focusModifier = if (isTarget) Modifier.focusRequester(requester) else Modifier,
@@ -556,15 +584,16 @@ private fun TitleCard(
     wide: Boolean,
     width: Dp,
     url: String?,
+    firstFrame: FirstFrame?,
     onOpen: () -> Unit,
     onResume: (() -> Unit)?,
-    onFocus: () -> Unit,
+    onFocus: (ImageBitmap?) -> Unit,
     onImage: (ImageBitmap) -> Unit,
     cacheOnly: Boolean,
     modifier: Modifier = Modifier,
     focusModifier: Modifier = Modifier,
-    artworkModifier: Modifier = Modifier,
 ) {
+    var image by remember(url, cacheOnly) { mutableStateOf<ImageBitmap?>(null) }
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
@@ -597,20 +626,36 @@ private fun TitleCard(
                         contentDescription = "$action$heading, $caption"
                     }.onFocusChanged {
                         focused = it.isFocused
-                        if (focused) onFocus()
+                        if (focused) onFocus(image)
                     },
             aspectRatio = if (wide) 16f / 9f else 2f / 3f,
         ) {
-            Box(Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer)) {
-                PlayerText(
-                    heading,
-                    Modifier.padding(10.dp).clearAndSetSemantics {},
-                    // A single word wider than the card breaks at a syllable instead of its last letter.
-                    style = PlayerTheme.type.label.copy(hyphens = Hyphens.Auto),
-                    color = PlayerTheme.colors.onPrimaryContainer,
-                    maxLines = 3,
+            Box(Modifier.fillMaxSize()) {
+                // Opaque art covers the entire fallback. Skip its fill and lettering without relaying out the row.
+                val fallback =
+                    Modifier.matchParentSize().drawWithContent {
+                        val opaque = image?.hasAlpha == false
+                        if (!opaque) drawContent()
+                    }
+                Box(fallback.background(PlayerTheme.colors.primaryContainer)) {
+                    PlayerText(
+                        heading,
+                        Modifier.padding(10.dp).clearAndSetSemantics {},
+                        // A single word wider than the card breaks at a syllable instead of its last letter.
+                        style = PlayerTheme.type.label.copy(hyphens = Hyphens.Auto),
+                        color = PlayerTheme.colors.onPrimaryContainer,
+                        maxLines = 3,
+                    )
+                }
+                CatalogThumbnail(
+                    url,
+                    {
+                        image = it
+                        onImage(it)
+                    },
+                    Modifier.openingArtwork(firstFrame, title.id) { image },
+                    cacheOnly = cacheOnly,
                 )
-                CatalogThumbnail(url, onImage, artworkModifier, cacheOnly = cacheOnly)
                 if (onResume != null) {
                     Image(
                         PlayerIcons.Play,
@@ -635,6 +680,8 @@ private fun TitleCard(
         }
         val details = resumable && touch()
         val lines = if (touch() || (resumable && !wide)) 2 else 1
+        // LazyRow measures only visible posters. Keep the shelf below in place as captions wrap.
+        val reserved = if (details) lines else 1
         Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier
@@ -644,12 +691,13 @@ private fun TitleCard(
                         bottom = if (details && !wide) 48.dp else 0.dp,
                     ).clearAndSetSemantics {},
             ) {
-                PlayerText(heading, style = PlayerTheme.type.label, maxLines = lines)
+                PlayerText(heading, style = PlayerTheme.type.label, maxLines = lines, minLines = reserved)
                 PlayerText(
                     caption,
                     style = PlayerTheme.type.caption,
                     color = PlayerTheme.colors.onSurfaceVariant,
                     maxLines = lines,
+                    minLines = reserved,
                 )
             }
             if (details) {

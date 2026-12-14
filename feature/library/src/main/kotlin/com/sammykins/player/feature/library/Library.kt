@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -514,13 +515,14 @@ internal fun LibraryScreen(
 ) {
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
     var focused by remember(titles.isEmpty()) { mutableStateOf<Pair<Int, String>?>(null) }
-    val focusedIndex =
-        remember(titles, focused) {
+    // Read focus in the artwork callbacks, without rebuilding every visible card on each move.
+    val focusedIndex by remember(titles) {
+        derivedStateOf {
             focused?.let { (position, id) ->
-                // Only a refresh or a merge can move an existing card to a different position.
                 if (titles.getOrNull(position)?.id == id) position else titles.indexOfFirst { it.id == id }
             } ?: -1
         }
+    }
     var bitmap by remember(titles.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     val readCollectionSize by rememberUpdatedState(collectionSize)
     CatalogFrame(

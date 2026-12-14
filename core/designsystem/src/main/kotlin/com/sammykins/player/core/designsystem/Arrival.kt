@@ -58,7 +58,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 @Immutable
 data class HomeArrival(
     val serverName: String,
-    val firstSignIn: Boolean,
+    /** Present until the poster has actually opened, even for an already signed-in viewer. */
+    val onFirstReveal: (() -> Unit)?,
 )
 
 internal class Landing(
@@ -123,7 +124,7 @@ fun OpeningHome(
     }
 
     val frames =
-        if (welcome?.firstSignIn == true && motion && PlayerTheme.hasPosterBackground) {
+        if (welcome?.onFirstReveal != null && motion && PlayerTheme.hasPosterBackground) {
             remember { FirstFrame() }
         } else {
             null
@@ -187,10 +188,11 @@ fun OpeningHome(
                 }
                 if (opening == null) return@LaunchedEffect
                 if (landing != null && motion) {
-                    feedback.arrive(firstSignIn = true)
+                    feedback.arrive(reveal = true)
                     elapsed.animateTo(920f, tween(760, easing = LinearEasing))
+                    welcome.onFirstReveal?.invoke()
                 } else if (motion) {
-                    if (!welcome.firstSignIn && hasTitles) feedback.arrive(firstSignIn = false)
+                    if (hasTitles) feedback.arrive(reveal = false)
                     opacity.animateTo(0f, tween(160))
                 }
                 opening = null

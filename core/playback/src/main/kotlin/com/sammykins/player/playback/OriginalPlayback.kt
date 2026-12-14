@@ -7,9 +7,11 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -29,18 +31,26 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.text.Subtitle
+import androidx.media3.extractor.text.subrip.SubripParser
+import androidx.media3.extractor.text.webvtt.WebvttParser
 import androidx.media3.ui.compose.state.rememberCuesState
+import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
+import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl
 import java.io.File
@@ -48,18 +58,21 @@ import java.io.File
 sealed interface Original {
     val roles: Map<TrackSignature, TrackRoles>
     val subtitles: List<SubtitleSource>
+    val video: VideoFormat?
 
     class Stream(
         val url: HttpUrl,
         val calls: Call.Factory,
         override val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
         override val subtitles: List<SubtitleSource> = emptyList(),
+        override val video: VideoFormat? = null,
     ) : Original
 
     class Download(
         val file: File,
         override val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
         override val subtitles: List<SubtitleSource> = emptyList(),
+        override val video: VideoFormat? = null,
     ) : Original
 }
 
@@ -94,6 +107,7 @@ data class PlaybackTrack(
     val commentary: Boolean = false,
     val forced: Boolean = false,
     val sdh: Boolean = false,
+    val onlineId: Long? = null,
 )
 
 /** Owns one original for its lifetime. All commands run on the main thread. */
@@ -110,6 +124,7 @@ class OriginalPlayback(
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private var roles = original.roles
+    private var online by mutableStateOf<Pair<PlaybackTrack, Subtitle>?>(null)
     private val preferences = showTracks?.applyTo(languages) ?: languages
     private val decoders = DecoderManager()
     private var triedSoftware = false
@@ -156,7 +171,18 @@ class OriginalPlayback(
 
     val positionMs get() = player.currentPosition
     val durationMs get() = player.duration.takeIf { it > 0 }
-    val stats = player.playbackStats()
+    private var picture: FitPicture? = null
+    private var fileVideo = original.video
+    private var videoRetry = false
+    private var decoderName: String? = null
+    val stats =
+        player.playbackStats(
+            appContext,
+            display = { picture?.display },
+            file = { fileVideo },
+            decoder = { renderers.videoDecoder ?: decoderName?.let { VideoDecoder(it, null) } },
+            videoRetry = { videoRetry },
+        )
     val droppedFrames get() =
         player.videoDecoderCounters?.run {
             ensureUpdated()
@@ -203,7 +229,7 @@ class OriginalPlayback(
                         mime,
                         format.language,
                         format.label,
-                        group.isTrackSelected(it),
+                        group.isTrackSelected(it) && (!text || online?.first?.selected != true),
                         channels = channels,
                         commentary = flags?.commentary == true || format.roleFlags and C.ROLE_FLAG_COMMENTARY != 0,
                         forced = text && format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
@@ -212,7 +238,7 @@ class OriginalPlayback(
                                 (text && format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0),
                     )
                 }
-        }
+        } + listOfNotNull(online?.first)
 
     init {
         require(startMs >= 0)
@@ -241,6 +267,22 @@ class OriginalPlayback(
         // A compressed source may still decode to PCM. Only the output track tells us.
         player.addAnalyticsListener(
             object : AnalyticsListener {
+                override fun onVideoDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    this@OriginalPlayback.decoderName = decoderName
+                }
+
+                override fun onVideoDecoderReleased(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                ) {
+                    this@OriginalPlayback.decoderName = null
+                }
+
                 override fun onAudioTrackInitialized(
                     eventTime: AnalyticsListener.EventTime,
                     audioTrackConfig: AudioSink.AudioTrackConfig,
@@ -279,6 +321,7 @@ class OriginalPlayback(
                                 MimeTypes.isVideo(
                                     mime,
                                 ) && decoders.activeVideoMode != DecoderMode.FFMPEG -> {
+                                videoRetry = true
                                 decoders.selectVideoDecoder(DecoderMode.FFMPEG)
                             }
 
@@ -291,7 +334,7 @@ class OriginalPlayback(
 
                             else -> {
                                 current.value =
-                                    if (format?.hdrTypes()?.isNotEmpty() == true) {
+                                    if (format?.sourceRange().isHdr()) {
                                         PlaybackState.CannotShowHdrCorrectly
                                     } else {
                                         PlaybackState.Failed(error.errorCodeName, Recovery.ChooseVersion)
@@ -325,8 +368,8 @@ class OriginalPlayback(
                     if (videos.isNotEmpty() &&
                         videos.all { group ->
                             (0 until group.length).all { i ->
-                                val types = group.getTrackFormat(i).hdrTypes()
-                                types.isNotEmpty() && (!group.isTrackSupported(i, true) || context.cannotOutput(types))
+                                val range = group.getTrackFormat(i).sourceRange()
+                                range.isHdr() && (!group.isTrackSupported(i, true) || context.cannotOutput(range))
                             }
                         }
                     ) {
@@ -352,6 +395,9 @@ class OriginalPlayback(
         position: Long,
     ) {
         roles = stream.roles
+        online = null
+        fileVideo = stream.video
+        videoRetry = false
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -396,9 +442,37 @@ class OriginalPlayback(
         player.prepare()
     }
 
+    /** Parse before swapping cues. The original, its clock and its selected streams keep running. */
+    suspend fun applySubtitle(source: SubtitleSource) {
+        val track = source.track
+        val srt = track.format == Sidecar.Format.Srt
+        val parsed =
+            withContext(Dispatchers.Default) {
+                val data = requireNotNull(source.read())
+                val parser = if (srt) SubripParser() else WebvttParser()
+                parser.parseToLegacySubtitle(data, 0, data.size).also { require(it.eventTimeCount > 0) }
+            }
+        online = PlaybackTrack(
+            -1,
+            0,
+            if (srt) MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT,
+            track.language,
+            track.label,
+            true,
+            forced = track.forced,
+            sdh = track.sdh,
+            onlineId = track.id,
+        ) to parsed
+    }
+
     fun select(track: PlaybackTrack) {
-        require(track in tracks)
+        if (track !in tracks) return
+        if (track.onlineId != null) {
+            online = online?.let { track.copy(selected = true) to it.second }
+            return
+        }
         val group = player.currentTracks.groups[track.group]
+        if (group.type == C.TRACK_TYPE_TEXT) hideOnlineSubtitle()
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -408,7 +482,12 @@ class OriginalPlayback(
         showTracks?.rememberLanguage(group.type, track.language)
     }
 
+    private fun hideOnlineSubtitle() {
+        online = online?.let { it.first.copy(selected = false) to it.second }
+    }
+
     fun subtitlesOff() {
+        hideOnlineSubtitle()
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -437,13 +516,28 @@ class OriginalPlayback(
         subtitleRight: Int = Int.MAX_VALUE,
     ) {
         val cues = rememberCuesState(player)
+        val subtitle = online?.takeIf { it.first.selected }?.second
+
+        fun currentCues() = subtitle?.getCues((positionMs - subtitleDelayMs) * 1000L)?.toList()
+        var external by remember(subtitle) { mutableStateOf(currentCues()) }
+        LaunchedEffect(subtitle) {
+            if (subtitle != null) {
+                while (true) {
+                    external = currentCues()
+                    delay(50)
+                }
+            }
+        }
         key(player) {
             AndroidView(
-                factory = { FitPicture(it, player, output.matchFrameRate, onFrame) },
+                factory = { FitPicture(it, player, output.matchFrameRate, onFrame).also { view -> picture = view } },
                 modifier = modifier.fillMaxSize(),
-                onRelease = { it.release() },
+                onRelease = {
+                    if (picture === it) picture = null
+                    it.release()
+                },
                 onReset = null,
-                update = { it.showSubtitles(subtitleStyle, cues.cues, subtitleRight) },
+                update = { it.showSubtitles(subtitleStyle, external ?: cues.cues, subtitleRight) },
             )
         }
     }

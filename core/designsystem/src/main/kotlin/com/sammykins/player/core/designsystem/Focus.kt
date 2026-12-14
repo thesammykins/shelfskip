@@ -198,10 +198,11 @@ private fun PlayerButton(
     val colors = MaterialTheme.colorScheme
     val size =
         if (action.iconOnly) {
-            modifier.size(
-                IconButtonWidth,
-                ButtonHeight,
-            )
+            modifier
+                .size(
+                    IconButtonWidth,
+                    ButtonHeight,
+                ).semantics { contentDescription = action.label }
         } else {
             modifier.heightIn(min = ButtonHeight)
         }
@@ -240,7 +241,7 @@ private fun PlayerButton(
                     action.icon?.let {
                         Icon(
                             it,
-                            contentDescription = action.label,
+                            contentDescription = null,
                             Modifier.size(if (action.progress == null) 22.dp else 18.dp),
                         )
                     }

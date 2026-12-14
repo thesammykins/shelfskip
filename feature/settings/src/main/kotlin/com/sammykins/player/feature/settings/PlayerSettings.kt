@@ -18,6 +18,7 @@ import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.SubtitleProvider
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.SubtitleStyle
@@ -63,6 +64,7 @@ class PlayerSettings(
                             matchFrameRate = prefs[MatchFrameRate] ?: true,
                             audioPassthrough = prefs[AudioPassthrough] ?: true,
                             speed = prefs[Speed].parse(PlaybackSpeed.Normal),
+                            subtitleProvider = prefs[Provider].parse(SubtitleProvider.Plex),
                             subtitles =
                                 SubtitleStyle(
                                     size = prefs[Size].parse(SubtitleStyle.Size.Original),
@@ -127,6 +129,7 @@ class PlayerSettings(
             it[MatchFrameRate] = playback.matchFrameRate
             it[AudioPassthrough] = playback.audioPassthrough
             it[Speed] = playback.speed.name
+            it[Provider] = playback.subtitleProvider.name
             it[Size] = playback.subtitles.size.name
             it[Colour] = playback.subtitles.colour.name
             it[Background] = playback.subtitles.background.name
@@ -143,6 +146,7 @@ class PlayerSettings(
         val MatchFrameRate = booleanPreferencesKey("match_frame_rate")
         val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
         val Speed = stringPreferencesKey("playback_speed")
+        val Provider = stringPreferencesKey("subtitle_provider")
         val Size = stringPreferencesKey("subtitle_size")
         val Colour = stringPreferencesKey("subtitle_colour")
         val Background = stringPreferencesKey("subtitle_background")

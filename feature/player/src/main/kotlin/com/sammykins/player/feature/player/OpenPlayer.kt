@@ -54,7 +54,10 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
 
-internal fun PlexServer.stream(part: MediaPart) = Original.Stream(partUrl(part), calls, part.roles, subtitles(part))
+private val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
+
+internal fun PlexServer.stream(part: MediaPart) =
+    Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo)
 
 private fun Download.localTitle(): Title {
     val saved = offlineTitle()
@@ -360,7 +363,13 @@ fun OpenPlayer(
                         val ready = saved.state as DownloadState.Ready
                         savedChapters = ready.chapters()
                         markers = saved.offlineTitle().markers
-                        val original = Original.Download(ready.file.toFile(), saved.trackRoles(), ready.subtitles())
+                        val original =
+                            Original.Download(
+                                ready.file.toFile(),
+                                saved.trackRoles(),
+                                ready.subtitles(),
+                                known?.fileVideo,
+                            )
                         Source(saved.localTitle(), original, selection, downloadBytes = saved.size)
                     } else {
                         val reused =
@@ -481,6 +490,7 @@ fun OpenExtra(
     modifier: Modifier = Modifier,
     output: PlaybackOutput = PlaybackOutput(),
     remote: PlaybackRemote? = null,
+    pip: PlayerPictureInPicture? = null,
 ) {
     var stream by remember(server, extraId) { mutableStateOf<ExtraStream?>(null) }
     var failed by remember(server, extraId) { mutableStateOf(false) }
@@ -509,6 +519,7 @@ fun OpenExtra(
                     output = output,
                     keepsPlace = false,
                     remote = remote,
+                    pip = pip,
                 )
             }
 

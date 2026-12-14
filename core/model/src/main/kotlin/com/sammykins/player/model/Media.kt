@@ -170,22 +170,29 @@ data class PlaybackQuality(
 }
 
 sealed interface DynamicRange {
-    data object Sdr : DynamicRange
+    sealed interface Standard : DynamicRange
 
-    data object Hdr10 : DynamicRange
+    data object Sdr : Standard
 
-    data object Hlg : DynamicRange
+    data object Hdr10 : Standard
+
+    data object Hlg : Standard
 
     data class DolbyVision(
         val profile: Int?,
-    ) : DynamicRange
+        val base: Standard? = null,
+    ) : DynamicRange {
+        init {
+            require(profile != 5 || base == null)
+        }
+    }
 }
 
 data class VideoFormat(
     val width: Int,
     val height: Int,
     val bitDepth: Int?,
-    val range: DynamicRange,
+    val range: DynamicRange?,
 ) {
     val resolution: Resolution get() =
         when {
@@ -267,7 +274,17 @@ data class MediaPart(
             val video = video ?: return null
             if (video.format.resolution == Resolution.UNKNOWN) return null
             val audio = tracks.filterIsInstance<Track.Audio>().map { it.language to it.format }
-            return listOf(edition, video.codec, video.format, audio).toString()
+            // Saved downloads predate base-layer detection and recorded unspecified transfers as SDR.
+            val format = video.format
+            val range =
+                when (val source = format.range) {
+                    is DynamicRange.DolbyVision -> "DolbyVision(profile=${source.profile})"
+                    else -> source ?: DynamicRange.Sdr
+                }
+            val key =
+                "VideoFormat(width=${format.width}, height=${format.height}, " +
+                    "bitDepth=${format.bitDepth}, range=$range)"
+            return listOf(edition, video.codec, key, audio).toString()
         }
 }
 

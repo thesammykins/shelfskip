@@ -49,6 +49,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.SocketFactory
 
+/** Download only on explicit selection. Plex saves its downloads for the current account. */
+class SubtitleMatch(
+    val track: Sidecar,
+    val provider: String?,
+    val download: suspend () -> SubtitleSource,
+)
+
 /** Where a saved part's file is on Plex now, from [PlexServer.locate]. */
 sealed interface Located {
     /** [part] is the same file at its current address, or the closest version when that file has gone. */
@@ -639,26 +646,95 @@ class PlexServer internal constructor(
             .map { it.mergedTitle() }
     }
 
-    fun subtitles(part: MediaPart): List<SubtitleSource> =
-        part.sidecars.map { track ->
-            val extension = if (track.format == Sidecar.Format.Srt) "srt" else "vtt"
-            val url =
-                base
-                    .newBuilder()
-                    .encodedPath("/library/streams/${track.id}.$extension")
-                    .addQueryParameter("encoding", "utf-8")
-                    .build()
-            SubtitleSource(track) {
-                val call = http.newCall(Request.Builder().url(url).build())
-                call.timeout().timeout(10, TimeUnit.SECONDS)
-                call.execute().use { response ->
-                    if (response.code != 200) return@use null
-                    val source = response.body.source()
-                    if (source.request(SubtitleSource.MAX_BYTES + 1L)) return@use null
-                    source.readByteArray()
+    /** Resolve the public identifier locally on PMS, without asking Plex's subtitle provider. */
+    suspend fun stremioSubtitles(
+        title: Title,
+        language: String,
+    ): List<SubtitleMatch> =
+        withContext(Dispatchers.IO) {
+            val item = metadata(title.id).singleOrNull() ?: return@withContext emptyList()
+            if (item.text("ratingKey") != title.id || (title.guid != null && item.text("guid") != title.guid)) {
+                return@withContext emptyList()
+            }
+            // A saved movie has no kind in its offline snapshot. Use the matched server metadata.
+            val kind = item.title().kind
+            val owner =
+                if (kind is TitleKind.Episode) {
+                    val show = item.text("grandparentRatingKey")?.toLongOrNull() ?: return@withContext emptyList()
+                    metadata(show.toString()).singleOrNull { it.text("ratingKey") == show.toString() }
+                } else {
+                    item
                 }
+            val imdb =
+                owner?.rows("Guid")?.firstNotNullOfOrNull { row ->
+                    row.text("id")?.takeIf { it.startsWith("imdb://tt") }?.removePrefix("imdb://")
+                } ?: return@withContext emptyList()
+            StremioSubtitles.search(imdb, kind, language)
+        }
+
+    suspend fun findSubtitles(
+        titleId: String,
+        language: String,
+    ): List<SubtitleMatch> =
+        withContext(Dispatchers.IO) {
+            require(titleId.toLongOrNull()?.let { it > 0 } == true)
+            require(language.matches(Regex("[a-z]{2}")))
+            val endpoint = base.newBuilder().addPathSegments("library/metadata/$titleId/subtitles").build()
+            val search =
+                endpoint
+                    .newBuilder()
+                    .addQueryParameter("language", language)
+                    .addQueryParameter("hearingImpaired", "0")
+                    .addQueryParameter("forced", "0")
+                    .build()
+            val results = container(search)
+            if (results["Stream"] == null && results.text("size") != "0") throw IOException("Invalid subtitle results")
+            results
+                .rows("Stream")
+                .mapNotNull { row ->
+                    val track = row.sidecar() ?: return@mapNotNull null
+                    SubtitleMatch(track, row.text("providerTitle")) {
+                        withContext(Dispatchers.IO) {
+                            val url = endpoint.newBuilder().addQueryParameter("key", row.text("key")).build()
+                            send("PUT", url)
+                            awaitSubtitle(track)
+                        }
+                    }
+                }.distinctBy { it.track.id }
+        }
+
+    // Plex acknowledges the download before the stream is readable. Never substitute another result.
+    private suspend fun awaitSubtitle(track: Sidecar): SubtitleSource {
+        val source = subtitle(track)
+        repeat(6) { attempt ->
+            if (attempt > 0) delay(250L shl (attempt - 1))
+            val bytes = source.read()
+            if (bytes != null) return SubtitleSource(track) { bytes }
+        }
+        throw IOException("Subtitle unavailable")
+    }
+
+    fun subtitles(part: MediaPart): List<SubtitleSource> = part.sidecars.map(::subtitle)
+
+    private fun subtitle(track: Sidecar): SubtitleSource {
+        val extension = if (track.format == Sidecar.Format.Srt) "srt" else "vtt"
+        val url =
+            base
+                .newBuilder()
+                .encodedPath("/library/streams/${track.id}.$extension")
+                .addQueryParameter("encoding", "utf-8")
+                .build()
+        return SubtitleSource(track) {
+            val call = http.newCall(Request.Builder().url(url).build())
+            call.timeout().timeout(10, TimeUnit.SECONDS)
+            call.execute().use { response ->
+                if (response.code != 200) return@use null
+                val source = response.body.source()
+                if (source.request(SubtitleSource.MAX_BYTES + 1L)) return@use null
+                source.readByteArray()
             }
         }
+    }
 
     fun partUrl(
         part: MediaPart,

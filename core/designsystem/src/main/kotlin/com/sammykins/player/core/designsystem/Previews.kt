@@ -363,6 +363,20 @@ private fun HomeShellPreview(
     }
 }
 
+@Preview(widthDp = 840, heightDp = 390)
+@Composable
+private fun PlayerBackPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(profile = look.profile, panelTheme = look.theme, input = Input.Touch) {
+        Box(Modifier.fillMaxSize()) {
+            FakeArtwork(PreviewSeeds[1])
+            PlaybackBackHint(BackSwipe(true, 0f), true, { 0.72f }, Modifier.padding(16.dp))
+            PlaybackBackHint(BackSwipe(false, Float.MAX_VALUE), false, { 0.33f }, Modifier.padding(16.dp))
+        }
+    }
+}
+
 @Preview(device = TV)
 @Composable
 private fun PlayerShellPreview(

@@ -10,7 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
@@ -83,9 +84,12 @@ const val SKIP_MS = 10_000L
 @Immutable
 class PlayerGestures(
     val onTap: () -> Unit,
+    val onTapRelease: () -> Unit,
     val onSkip: (forward: Boolean) -> Unit,
     val onScrub: (Float) -> Unit,
     val onScrubEnd: (commit: Boolean) -> Unit,
+    val gestureKey: Int,
+    val onSwipeDown: (() -> Unit)? = null,
 )
 
 /** The top and bottom of a horizontal hinge, in window pixels, while a foldable is half open flat. */
@@ -166,8 +170,10 @@ internal fun GestureLayer(
     Box(
         modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(gestures.gestureKey) {
                 detectTapGestures(
+                    // Disarm Back immediately, before the wait for a possible second tap.
+                    onPress = { if (tryAwaitRelease()) current.onTapRelease() },
                     onTap = { current.onTap() },
                     onDoubleTap = { offset ->
                         val side = offset.x / size.width
@@ -181,16 +187,37 @@ internal fun GestureLayer(
                     },
                 )
             }.windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal))
-            .pointerInput(Unit) {
+            .pointerInput(gestures.gestureKey) {
+                var horizontal: Boolean? = null
                 var dragged = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { dragged = 0f },
-                    onDragEnd = { current.onScrubEnd(true) },
-                    onDragCancel = { current.onScrubEnd(false) },
+                val threshold = 64.dp.toPx()
+                detectDragGestures(
+                    onDragStart = {
+                        horizontal = null
+                        dragged = 0f
+                    },
+                    onDragEnd = {
+                        if (horizontal == true) {
+                            current.onScrubEnd(true)
+                        } else if (dragged >= threshold) {
+                            current.onSwipeDown?.invoke()
+                        }
+                    },
+                    onDragCancel = { if (horizontal == true) current.onScrubEnd(false) },
                 ) { change, amount ->
                     change.consume()
-                    dragged += amount
-                    current.onScrub(dragged / size.width)
+                    // Lock the axis once past touch slop. A scrub that curves down must never pin the player.
+                    if (horizontal == null &&
+                        amount.getDistanceSquared() > 0
+                    ) {
+                        horizontal = abs(amount.x) >= abs(amount.y)
+                    }
+                    if (horizontal == true) {
+                        dragged += amount.x
+                        current.onScrub(dragged / size.width)
+                    } else {
+                        dragged += amount.y
+                    }
                 }
             },
     ) {

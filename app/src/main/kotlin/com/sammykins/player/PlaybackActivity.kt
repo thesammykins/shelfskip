@@ -1,0 +1,241 @@
+package com.sammykins.player
+
+import android.app.PictureInPictureUiState
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.EntryProviderScope
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import com.sammykins.player.core.designsystem.Input
+import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.rememberAttachedDisplay
+import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.feature.player.HomeResume
+import com.sammykins.player.feature.player.OpenDownload
+import com.sammykins.player.feature.player.OpenExtra
+import com.sammykins.player.feature.player.OpenPlayer
+import com.sammykins.player.feature.player.PlayerPictureInPicture
+import com.sammykins.player.feature.player.PlayerStart
+import com.sammykins.player.feature.settings.Settings
+import com.sammykins.player.model.PlaybackQuality
+import com.sammykins.player.model.TitleDetails
+import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.shared.PlaybackSystemBars
+
+internal sealed interface Video
+
+internal data class LocalPlayer(
+    val downloadId: Int,
+) : Video
+
+internal class ExtraPlayer(
+    val extraId: String,
+) : Video
+
+internal data class Player(
+    val titleId: String,
+    val start: PlayerStart? = null,
+    val launcherVisit: Long? = null,
+    val queued: Boolean = false,
+    val home: HomeResume? = null,
+) : Video
+
+/** Keep resolved Plex data out of navigation keys and Android intents. */
+internal class PlayerHandoff {
+    private var pending: Triple<PlexServer, Player, TitleDetails>? = null
+
+    fun prepare(
+        server: PlexServer,
+        player: Player,
+        resolved: TitleDetails?,
+    ): Player {
+        val start = player.start
+        val part =
+            resolved?.versions?.firstNotNullOfOrNull { version ->
+                version.parts.singleOrNull()?.takeIf { it.id == start?.partId }
+            }
+        val route =
+            if (start != null && part != null) {
+                player.copy(start = start.copy(rendition = part.rendition, guid = resolved.title.guid))
+            } else {
+                player
+            }
+        pending = resolved?.let { Triple(server, route, it) }
+        return route
+    }
+
+    fun take(
+        server: PlexServer?,
+        player: Player,
+    ): TitleDetails? = pending?.takeIf { it.first === server && it.second == player }?.third.also { pending = null }
+}
+
+internal fun EntryProviderScope<Any>.players(
+    server: PlexServer?,
+    downloads: Downloads,
+    settings: Settings,
+    quality: PlaybackQuality,
+    handoff: PlayerHandoff,
+    replace: (Video) -> Unit,
+    exit: () -> Unit,
+    otherVersion: (Player) -> Unit,
+    advance: () -> Unit,
+    pip: PlayerPictureInPicture? = null,
+) {
+    val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
+    entry<LocalPlayer> {
+        OpenDownload(
+            downloads,
+            it.downloadId,
+            server,
+            exit,
+            output = settings.playback,
+            pip = pip,
+            cues = settings.cues,
+            onNext = nextDownload,
+        )
+    }
+    entry<ExtraPlayer> {
+        OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip)
+    }
+    entry<Player> { route ->
+        val resolved = remember(route) { handoff.take(server, route) }
+        OpenPlayer(
+            server,
+            route.titleId,
+            route.start,
+            downloads,
+            exit,
+            home = route.home,
+            onNextDownload = nextDownload,
+            output = settings.playback,
+            pip = pip,
+            onOtherVersion = { otherVersion(route) },
+            quality = quality,
+            cues = settings.cues,
+            resolved = resolved,
+            onNext =
+                if (route.queued) {
+                    null
+                } else {
+                    { id, part, ms, details ->
+                        replace(handoff.prepare(checkNotNull(server), Player(id, PlayerStart(part, ms)), details))
+                    }
+                },
+            onEnd = if (route.queued) advance else exit,
+        )
+    }
+}
+
+/** The same process owns both windows. A replacement or a viewer change invalidates the old window. */
+internal class TouchPlayback(
+    val initial: Video,
+    val server: PlexServer?,
+    val downloads: Downloads,
+    val settings: Settings,
+    val quality: PlaybackQuality,
+    val headset: Boolean,
+    val handoff: PlayerHandoff,
+) {
+    val id = SystemClock.elapsedRealtimeNanos()
+}
+
+/** Android pins an entire activity. Keep the catalogue in MainActivity underneath this one. */
+class PlaybackActivity : ComponentActivity() {
+    private val pip = PlayerPictureInPicture(this)
+    private val app get() = application as PlayerApplication
+    private val requestId get() = intent.getLongExtra("playback", -1)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val request = app.playback?.takeIf { it.id == requestId } ?: return finish()
+        val settings = request.settings
+        setContent {
+            if (app.playback !== request) {
+                LaunchedEffect(Unit) { finish() }
+                return@setContent
+            }
+            val back = remember { mutableStateListOf<Any>(request.initial) }
+            val profile = settings.profile.resolve(rememberAttachedDisplay())
+            PlaybackSystemBars(window, immersive = !request.headset)
+            PlayerTheme(
+                profile = profile,
+                layout = settings.layout.resolve(profile),
+                panelTheme = settings.theme,
+                background = settings.background.takeUnless { request.headset },
+                input = Input.Touch,
+                playbackActive = true,
+            ) {
+                NavDisplay(
+                    backStack = back,
+                    onBack = { finish() },
+                    entryDecorators =
+                        listOf(
+                            rememberSaveableStateHolderNavEntryDecorator(),
+                            rememberViewModelStoreNavEntryDecorator(),
+                        ),
+                    entryProvider =
+                        entryProvider {
+                            players(
+                                request.server,
+                                request.downloads,
+                                settings,
+                                request.quality,
+                                request.handoff,
+                                replace = { back[0] = it },
+                                exit = ::finish,
+                                otherVersion = {
+                                    setResult(
+                                        RESULT_OK,
+                                        Intent()
+                                            .putExtra("title", it.titleId)
+                                            .putExtra("resume", it.start == null)
+                                            .putExtra("playback", request.id),
+                                    )
+                                    finish()
+                                },
+                                advance = {
+                                    setResult(RESULT_OK, Intent().putExtra("playback", request.id))
+                                    finish()
+                                },
+                                pip = pip,
+                            )
+                        },
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && app.playback?.id == requestId) app.playback = null
+        super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pip.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pip.onModeChanged(isInPictureInPictureMode)
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip) pip.onEntering()
+    }
+}

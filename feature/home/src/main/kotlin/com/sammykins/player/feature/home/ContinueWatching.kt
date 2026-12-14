@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,25 +21,35 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -46,6 +57,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -53,11 +65,16 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
+import com.sammykins.player.core.designsystem.CatalogStill
 import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.FirstFrame
@@ -71,13 +88,17 @@ import com.sammykins.player.core.designsystem.RatingButton
 import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.frostedEnd
 import com.sammykins.player.core.designsystem.openingArtwork
+import com.sammykins.player.core.designsystem.rememberCatalogStill
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import kotlin.math.abs
+import kotlin.math.ceil
 
 private val Title.timeLeft get() = durationMs - offsetMs.coerceAtLeast(0)
 
@@ -145,93 +166,129 @@ internal fun ContinueWatching(
 ) {
     var picked by rememberSaveable { mutableStateOf(restore) }
     val index = titles.indexOfFirst { it.id == picked }.coerceAtLeast(0)
-    val current = titles[index]
-    val url = remember(current, artwork) { current.thumbnail(true, artwork) }
-    var image by remember(current.id, url) { mutableStateOf<ImageBitmap?>(null) }
-    val select by rememberUpdatedState(onSelection)
-    val play = remember { FocusRequester() }
-    val info = remember { FocusRequester() }
     val isTouch = touch()
-    val feedback = PlayerTheme.feedback
     val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
     val large = density.fontScale > 1.3f
-    val reveal = remember { BringIntoViewRequester() }
-    var focused by remember { mutableStateOf(false) }
+    val select by rememberUpdatedState(onSelection)
     val placed by rememberUpdatedState(requestFocus)
-    LaunchedEffect(focused, current.id) {
-        if (focused) {
-            select(current.id, image)
-            val tag = "PlayerFocus"
-            if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "home")
-            reveal.bringIntoView()
-        }
-    }
-    LaunchedEffect(active, current.id, image) {
-        if (active) select(current.id, image)
-    }
-
-    fun choose(title: Title) {
-        if (current.id != title.id) {
-            picked = title.id
-            select(title.id, null)
-        }
-    }
-
-    fun move(direction: Int) = choose(titles[(index + direction + titles.size) % titles.size])
-
-    val gestures =
-        if (isTouch && titles.size > 1) {
-            var drag by remember { mutableFloatStateOf(0f) }
-            val distance = with(density) { 36.dp.toPx() }
-            Modifier.draggable(
-                state = rememberDraggableState { drag += it },
-                orientation = Orientation.Horizontal,
-                onDragStarted = { drag = 0f },
-                onDragStopped = {
-                    if (kotlin.math.abs(drag) > distance) {
-                        move(if (drag < 0) 1 else -1)
-                        feedback.play(Cue.Move)
-                    }
-                },
-            )
-        } else {
-            Modifier
-        }
-    val queue = remember(titles, index) { titles.drop(index + 1) + titles.take(index) }
-    val open = { onOpen(current) }
-    val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
-    val label =
-        if (!playable) {
-            "Details"
-        } else if (current.offsetMs in 1 until current.durationMs) {
-            "Resume"
-        } else {
-            "Play"
-        }
-    val primary =
-        ButtonAction(
-            label,
-            if (playable) ({ onResume(current) }) else open,
-            if (playable) PlayerIcons.Play else PlayerIcons.Info,
-            primary = true,
-            onLongClick = open,
-            cue = if (playable) Cue.Tap else Cue.Open,
-        )
-    val details =
-        ButtonAction("Details for ${current.heading()}", open, PlayerIcons.Info, iconOnly = true, cue = Cue.Open)
-    val actions =
-        when {
-            !playable -> listOf(primary)
-            isTouch -> listOf(details, primary)
-            else -> listOf(primary, details)
-        }
-
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        val narrow = maxWidth < 560.dp
+        val shape = RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp, topEnd = 16.dp, bottomEnd = 16.dp)
+        if (isTouch && narrow) {
+            val pager = rememberPagerState(initialPage = index) { titles.size }
+            val height = if (large) 350.dp else 296.dp
+            val peek = if (large || titles.size == 1) 0.dp else maxWidth * 0.09f
+            val width = maxWidth - peek
+            LaunchedEffect(requestFocus != null) { placed?.invoke() }
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxWidth().height(height),
+                contentPadding = PaddingValues(end = peek),
+                pageSpacing = 8.dp,
+                key = { titles[it].id },
+                flingBehavior =
+                    PagerDefaults.flingBehavior(
+                        pager,
+                        pagerSnapDistance = PagerSnapDistance.atMost(titles.size),
+                    ),
+            ) { page ->
+                val title = titles[page]
+                val source = remember(title, artwork) { title.thumbnail(true, artwork) }
+                var bitmap by remember(source) { mutableStateOf<ImageBitmap?>(null) }
+                val selected = pager.currentPage == page
+                val settled by remember(pager, page) {
+                    derivedStateOf { !pager.isScrollInProgress && pager.settledPage == page }
+                }
+                if (selected) {
+                    LaunchedEffect(title.id, source, active, page) {
+                        if (pager.currentPage != page) return@LaunchedEffect
+                        if (picked != title.id) {
+                            if (picked != null || active) select(title.id, null)
+                            picked = title.id
+                        }
+                        if (active) {
+                            snapshotFlow { bitmap }.collect {
+                                if (pager.currentPage == page) select(title.id, it)
+                            }
+                        }
+                    }
+                }
+                Box(
+                    Modifier.fillMaxSize().clip(shape).background(PlayerTheme.colors.primaryContainer),
+                    contentAlignment = Alignment.BottomStart,
+                ) {
+                    CatalogThumbnail(
+                        source,
+                        { bitmap = it },
+                        Modifier.openingArtwork(firstFrame.takeIf { selected }, title.id, expanded = true) { bitmap },
+                        cacheOnly = cacheOnly,
+                    )
+                    ContinueOverlay(
+                        title,
+                        width,
+                        height,
+                        onOpen = { if (settled) onOpen(it) },
+                        onResume = { if (settled) onResume(it) },
+                        settled = settled,
+                    ) { _ ->
+                        Modifier.focusProperties { canFocus = settled }.graphicsLayer {
+                            val distance = abs(pager.getOffsetDistanceInPages(page)).coerceAtMost(1f)
+                            alpha = 1f - distance
+                            scaleX = 1f - 0.35f * distance
+                            scaleY = scaleX
+                        }
+                    }
+                }
+            }
+            return@BoxWithConstraints
+        }
+        val current = titles[index]
+        val play = remember { FocusRequester() }
+        val info = remember { FocusRequester() }
+        val feedback = PlayerTheme.feedback
+        val window = LocalWindowInfo.current.containerSize
+        val reveal = remember { BringIntoViewRequester() }
+        var focused by remember { mutableStateOf(false) }
+        LaunchedEffect(focused, window) { if (focused) reveal.bringIntoView() }
+        LaunchedEffect(focused, current.id) {
+            if (focused) {
+                val tag = "PlayerFocus"
+                if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "home")
+            }
+        }
+
+        fun choose(
+            title: Title,
+            image: ImageBitmap? = null,
+        ) {
+            picked = title.id
+            select(title.id, image)
+        }
+
+        fun neighbour(direction: Int) = titles[(index + direction + titles.size) % titles.size]
+
+        val gestures =
+            if (isTouch && titles.size > 1) {
+                var drag by remember { mutableFloatStateOf(0f) }
+                val distance = with(density) { 36.dp.toPx() }
+                Modifier.draggable(
+                    state = rememberDraggableState { drag += it },
+                    orientation = Orientation.Horizontal,
+                    onDragStarted = { drag = 0f },
+                    onDragStopped = {
+                        if (kotlin.math.abs(drag) > distance) {
+                            choose(neighbour(if (drag < 0) 1 else -1))
+                            feedback.play(Cue.Move)
+                        }
+                    },
+                )
+            } else {
+                Modifier
+            }
+        val queue = remember(titles, index) { titles.drop(index + 1) + titles.take(index) }
         LaunchedEffect(requestFocus != null, window) {
             if (placed != null && play.requestFocus()) placed?.invoke()
         }
-        val narrow = maxWidth < 560.dp
         val book =
             isTouch && !large && maxWidth >= 630.dp &&
                 window.height >= window.width * 0.92f && queue.isNotEmpty()
@@ -249,8 +306,26 @@ internal fun ContinueWatching(
                 large -> maxWidth * 0.73f
                 else -> maxWidth * 0.58f
             }
-        val shape = RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp, topEnd = 16.dp, bottomEnd = 16.dp)
         val edge = if (focused && !isTouch) Modifier.border(3.dp, PlayerTheme.colors.primary, shape) else Modifier
+        val cardWidth = height * 0.7f
+        val slots = (maxWidth - width) / (cardWidth + 8.dp)
+        val visible = ceil(slots).toInt().coerceAtMost(queue.size)
+        val motion = PlayerTheme.motionEnabled
+        // The hero and the previews use the same still. Keep the request with the title while it's visible.
+        val stills =
+            if (isTouch || motion) {
+                emptyMap()
+            } else {
+                val size = with(density) { IntSize(maxOf(width, cardWidth).roundToPx(), height.roundToPx()) }
+                (0..visible).associate { offset ->
+                    val title = neighbour(offset)
+                    key(title.id) {
+                        val source = remember(title, artwork) { title.thumbnail(true, artwork) }
+                        title.id to rememberCatalogStill(source, size, cacheOnly)
+                    }
+                }
+            }
+        val hero = stills[current.id]
         Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier
@@ -259,7 +334,7 @@ internal fun ContinueWatching(
                     .bringIntoViewRequester(reveal)
                     .then(edge)
                     .clip(shape)
-                    .background(PlayerTheme.colors.primaryContainer)
+                    .stillBackground(hero)
                     .then(gestures)
                     .onFocusChanged { focused = it.hasFocus }
                     .focusGroup()
@@ -273,53 +348,59 @@ internal fun ContinueWatching(
                         // At the first title Left must still be able to reach a navigation rail.
                         if (queue.isEmpty() || (step < 0 && index == 0)) return@onPreviewKeyEvent false
                         if (it.type == KeyEventType.KeyDown) {
-                            move(step)
+                            val title = neighbour(step)
+                            choose(title, stills[title.id]?.image)
                             feedback.move(it)
                         }
                         true
                     },
                 contentAlignment = Alignment.BottomStart,
             ) {
-                Crossfade(url, animationSpec = PlayerTheme.effects(), label = "Continue Watching") { source ->
-                    CatalogThumbnail(
-                        source,
-                        { if (source == url) image = it },
-                        Modifier.openingArtwork(firstFrame, current.id, expanded = true) { image },
-                        cacheOnly = cacheOnly,
-                    )
-                }
-                val bottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))
-                val side = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.67f), Color.Transparent))
-                Box(Modifier.fillMaxSize().background(bottom).background(side))
-                val padding = if (width < 410.dp || height < 230.dp || large) 16.dp else 24.dp
-                Column(Modifier.fillMaxWidth().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PlayerText(current.meta(), style = PlayerTheme.type.label, maxLines = 1, color = Color.White)
-                        val style =
-                            when {
-                                large -> PlayerTheme.type.headline
-                                width < 410.dp || height < 230.dp -> PlayerTheme.type.hero
-                                else -> PlayerTheme.type.feature
-                            }
-                        PlayerText(current.heading(), style = style, color = Color.White, maxLines = 2)
-                    }
-                    ResumeLine(
-                        current.offsetMs,
-                        current.durationMs,
-                        Modifier.widthIn(max = 326.dp).padding(vertical = 6.dp),
-                    )
-                    ButtonGroup(actions, Modifier.align(if (isTouch) Alignment.End else Alignment.Start)) { i ->
-                        if (actions[i].primary) {
-                            Modifier
-                                .focusRequester(play)
-                                .focusProperties {
-                                    if (playable) down = info
-                                }.semantics {
-                                    contentDescription = "$label ${current.heading()}, ${current.meta()}"
-                                }
-                        } else {
-                            Modifier.focusRequester(info).focusProperties { up = play }
+                if (hero != null) {
+                    if (active || focused) {
+                        LaunchedEffect(current.id, hero) {
+                            snapshotFlow { hero.image }.collect { select(current.id, it) }
                         }
+                    }
+                    CatalogThumbnail(hero)
+                } else {
+                    val url = remember(current, artwork) { current.thumbnail(true, artwork) }
+                    val still: @Composable (String?) -> Unit = { source ->
+                        // Reversing a crossfade reuses the outgoing picture without another Coil callback.
+                        var image by remember(source) { mutableStateOf<ImageBitmap?>(null) }
+                        val selected = source == url
+                        if (selected && (active || focused)) {
+                            LaunchedEffect(current.id, source) {
+                                snapshotFlow { image }.collect { select(current.id, it) }
+                            }
+                        }
+                        val frame = if (selected) firstFrame else null
+                        CatalogThumbnail(
+                            source,
+                            { image = it },
+                            Modifier.openingArtwork(frame, current.id, expanded = true) { image },
+                            cacheOnly = cacheOnly,
+                        )
+                    }
+                    if (motion) {
+                        Crossfade(
+                            url,
+                            animationSpec = PlayerTheme.effects(),
+                            label = "Continue Watching",
+                            content = still,
+                        )
+                    } else {
+                        still(url)
+                    }
+                }
+                val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
+                ContinueOverlay(current, width, height, onOpen, onResume) { primary ->
+                    if (primary) {
+                        Modifier.focusRequester(play).focusProperties {
+                            if (playable) down = info
+                        }
+                    } else {
+                        Modifier.focusRequester(info).focusProperties { up = play }
                     }
                 }
             }
@@ -339,7 +420,7 @@ internal fun ContinueWatching(
                             } else {
                                 Modifier
                             }
-                        WideRow(onClick = { choose(title) }, modifier = ring) {
+                        WideRow(onClick = { if (!here) choose(title) }, modifier = ring) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -353,35 +434,73 @@ internal fun ContinueWatching(
                     }
                 }
             } else if (queue.isNotEmpty() && width < this@BoxWithConstraints.maxWidth) {
-                val row = rememberLazyListState()
-                LaunchedEffect(current.id) { row.scrollToItem(0) }
-                if (!cacheOnly) PrefetchArtwork(row) { queue.getOrNull(it)?.thumbnail(true, artwork) }
-                val cardWidth = height * 0.7f
-                LazyRow(
-                    Modifier.weight(1f).frostedEdges(row),
-                    state = row,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(queue, key = Title::id) { title ->
-                        MediaCard(
-                            onClick = { choose(title) },
-                            modifier = Modifier.width(cardWidth).focusProperties { canFocus = isTouch },
-                            aspectRatio = 0.7f,
-                            cue = Cue.Move,
-                        ) {
-                            Box(
-                                Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer),
-                                contentAlignment = Alignment.BottomStart,
-                            ) {
-                                CatalogThumbnail(title.thumbnail(true, artwork), {}, cacheOnly = cacheOnly)
+                val picture: @Composable (Title, CatalogStill?) -> Unit = { title, still ->
+                    Box(
+                        Modifier.fillMaxSize().stillBackground(still),
+                        contentAlignment = Alignment.BottomStart,
+                    ) {
+                        if (still != null) {
+                            CatalogThumbnail(still)
+                        } else {
+                            val thumbnail = remember(title, artwork) { title.thumbnail(true, artwork) }
+                            CatalogThumbnail(thumbnail, {}, cacheOnly = cacheOnly)
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.95f)),
+                                ),
+                            ),
+                        )
+                        QueueLabel(title, Modifier.padding(14.dp), Color.White)
+                    }
+                }
+                if (isTouch) {
+                    val row = rememberLazyListState()
+                    LaunchedEffect(current.id) { row.scrollToItem(0) }
+                    if (!cacheOnly) PrefetchArtwork(row) { queue.getOrNull(it)?.thumbnail(true, artwork) }
+                    LazyRow(
+                        Modifier.weight(1f).frostedEdges(row),
+                        state = row,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(queue, key = Title::id) { title ->
+                            MediaCard(
+                                onClick = { choose(title) },
+                                modifier = Modifier.width(cardWidth),
+                                aspectRatio = 0.7f,
+                                cue = Cue.Move,
+                            ) { picture(title, null) }
+                        }
+                    }
+                } else {
+                    // The remote never focuses or scrolls the queue. Compose only the visible stills.
+                    val crop = if (queue.size > slots) Modifier.frostedEnd() else Modifier
+                    Row(
+                        Modifier
+                            .weight(
+                                1f,
+                            ).clipToBounds()
+                            .then(crop)
+                            .wrapContentWidth(Alignment.Start, unbounded = true),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        queue.take(visible).forEach { title ->
+                            key(title.id) {
+                                val still = stills[title.id]
                                 Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.95f)),
-                                        ),
-                                    ),
-                                )
-                                QueueLabel(title, Modifier.padding(14.dp), Color.White)
+                                    Modifier
+                                        .width(cardWidth)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .semantics(mergeDescendants = true) {
+                                            onClick {
+                                                choose(title, still?.image)
+                                                feedback.play(Cue.Move)
+                                                true
+                                            }
+                                        },
+                                ) { picture(title, still) }
                             }
                         }
                     }
@@ -389,6 +508,90 @@ internal fun ContinueWatching(
             }
         }
     }
+}
+
+@Composable
+private fun ContinueOverlay(
+    current: Title,
+    width: Dp,
+    height: Dp,
+    onOpen: (Title) -> Unit,
+    onResume: (Title) -> Unit,
+    settled: Boolean = true,
+    actionModifier: (Boolean) -> Modifier,
+) {
+    val isTouch = touch()
+    val large = LocalDensity.current.fontScale > 1.3f
+    // The focused button can stay put across titles. Read its target on click and in accessibility.
+    val target by rememberUpdatedState(current)
+    val open = { onOpen(target) }
+    val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
+    val label =
+        when {
+            !playable -> "Details"
+            current.offsetMs in 1 until current.durationMs -> "Resume"
+            else -> "Play"
+        }
+    val primary =
+        remember(label, playable, open, onResume) {
+            ButtonAction(
+                label,
+                if (playable) ({ onResume(target) }) else open,
+                if (playable) PlayerIcons.Play else PlayerIcons.Info,
+                primary = true,
+                onLongClick = open,
+                cue = if (playable) Cue.Tap else Cue.Open,
+            )
+        }
+    val primaryFocus =
+        remember(label, playable, actionModifier) {
+            actionModifier(true).semantics { contentDescription = "$label ${target.heading()}, ${target.meta()}" }
+        }
+    val detailsFocus =
+        remember(actionModifier) {
+            actionModifier(false).semantics { contentDescription = "Details for ${target.heading()}" }
+        }
+    val actions =
+        remember(primary, isTouch) {
+            if (!playable) return@remember listOf(primary)
+            val details = ButtonAction("Details", open, PlayerIcons.Info, iconOnly = true, cue = Cue.Open)
+            if (isTouch) listOf(details, primary) else listOf(primary, details)
+        }
+    val bottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))
+    val side = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.67f), Color.Transparent))
+    val compact = width < 410.dp || height < 230.dp
+    val padding = if (compact || large) 16.dp else 24.dp
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(bottom)
+            .background(side)
+            .padding(padding),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+    ) {
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            PlayerText(current.meta(), style = PlayerTheme.type.label, maxLines = 1, color = Color.White)
+            val style =
+                when {
+                    large -> PlayerTheme.type.headline
+                    compact -> PlayerTheme.type.hero
+                    else -> PlayerTheme.type.feature
+                }
+            PlayerText(current.heading(), style = style, color = Color.White, maxLines = 2)
+        }
+        ResumeLine(current.offsetMs, current.durationMs, Modifier.widthIn(max = 326.dp).padding(vertical = 6.dp))
+        val controls = if (settled) Modifier else Modifier.clearAndSetSemantics {}
+        ButtonGroup(actions, controls.align(if (isTouch) Alignment.End else Alignment.Start)) { i ->
+            if (actions[i].primary) primaryFocus else detailsFocus
+        }
+    }
+}
+
+@Composable
+private fun Modifier.stillBackground(still: CatalogStill?): Modifier {
+    val colour = PlayerTheme.colors.primaryContainer
+    if (still == null) return background(colour)
+    return drawBehind { if (still.image?.hasAlpha != false) drawRect(colour) }
 }
 
 @Composable

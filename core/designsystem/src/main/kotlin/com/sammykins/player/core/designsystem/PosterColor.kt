@@ -4,43 +4,67 @@ package com.sammykins.player.core.designsystem
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
+import android.os.Build
 import android.util.LruCache
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositeShader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toIntSize
 import com.materialkolor.ktx.samplePixels
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
-private const val SEED_SETTLE_MILLIS = 400L
+private const val TOUCH_SETTLE_MILLIS = 64L
+private const val REMOTE_SETTLE_MILLIS = 140L
+private const val REMOTE_REPEAT_MILLIS = 600L
+private const val MISSING_POSTER_GRACE_MILLIS = 400L
 private const val LONG_EDGE = 128
+private const val FIELD_OPACITY = 0.9f
+private const val GRAIN_OPACITY = 0.162f
 private val LocalField = compositionLocalOf<ImageBitmap?> { null }
+internal val LocalStillPoster = compositionLocalOf<StillPoster?> { null }
 private val fields =
     object : LruCache<IntSize, PosterField>(2) {
         override fun create(key: IntSize) = PosterField(key.width, key.height)
@@ -102,10 +126,37 @@ private fun <T : Any> CatalogTheme(
             (window.width * scale).roundToInt().coerceAtLeast(1),
             (window.height * scale).roundToInt().coerceAtLeast(1),
         )
+    val touch = touch()
+    var lastMove by remember(touch) { mutableStateOf<TimeMark?>(null) }
     var current by remember(mode, projector) { mutableStateOf<Palette?>(null) }
-    LaunchedEffect(poster, mode, size, projector, decode) {
-        // The first picture colours immediately. Rapid traversal cancels the previous selection.
-        if (current != null) delay(SEED_SETTLE_MILLIS)
+    LaunchedEffect(poster, mode, size, projector, decode, touch) {
+        if (current != null) {
+            when {
+                // A selection can arrive before its thumbnail. Don't flash the default theme in between.
+                poster == null -> {
+                    delay(MISSING_POSTER_GRACE_MILLIS)
+                }
+
+                touch -> {
+                    delay(TOUCH_SETTLE_MILLIS)
+                }
+
+                else -> {
+                    // Respond to a single press quickly, but skip intermediate palettes while scrolling.
+                    val elapsed = lastMove?.elapsedNow()?.inWholeMilliseconds
+                    lastMove = TimeSource.Monotonic.markNow()
+                    delay(
+                        if (elapsed != null &&
+                            elapsed < REMOTE_REPEAT_MILLIS
+                        ) {
+                            REMOTE_REPEAT_MILLIS
+                        } else {
+                            REMOTE_SETTLE_MILLIS
+                        },
+                    )
+                }
+            }
+        }
         current =
             if (poster == null) {
                 null
@@ -128,29 +179,100 @@ private val noise by lazy {
 }
 
 @Composable
+internal fun rememberStillPoster(base: Color): StillPoster? {
+    // A nested bitmap shader can't request smooth scaling before Android 13. Use the Image path there.
+    if (Build.VERSION.SDK_INT < 33 || LocalMotion.current || touch()) return null
+    val image = LocalField.current
+    val grain = LocalBackground.current == PosterBackground.Grain
+    return remember(base, image, grain) {
+        StillPoster { size ->
+            fun solid(color: Color) = LinearGradientShader(Offset.Zero, Offset(1f, 0f), listOf(color, color))
+            if (image == null || size.isEmpty()) return@StillPoster solid(base)
+            val field = BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            field.filterMode = BitmapShader.FILTER_MODE_LINEAR
+            field.setLocalMatrix(Matrix().apply { setScale(size.width / image.width, size.height / image.height) })
+            // The field is opaque. Blending the base over it by the remaining fraction takes just one source-over.
+            val tinted = CompositeShader(field, solid(base.copy(alpha = 1f - FIELD_OPACITY)), BlendMode.SrcOver)
+            if (!grain) return@StillPoster tinted
+            val opacity = solid(Color.Black.copy(alpha = GRAIN_OPACITY))
+            val speckle = CompositeShader(noise.createShader(size), opacity, BlendMode.DstIn)
+            CompositeShader(tinted, speckle, BlendMode.Overlay)
+        }
+    }
+}
+
+/** TV shelves can sample a stationary background without copying it into a screen-sized texture. */
+internal class StillPoster(
+    shaderFor: (Size) -> Shader,
+) {
+    var bounds by mutableStateOf(Rect.Zero)
+    val shader by derivedStateOf { shaderFor(bounds.size) }
+}
+
+private class PosterFade(
+    image: ImageBitmap?,
+) {
+    private var from by mutableStateOf<ImageBitmap?>(null)
+    private var to by mutableStateOf(image)
+    private var fraction by mutableFloatStateOf(1f)
+    private var fromAlpha = FIELD_OPACITY
+    private val paint = Paint()
+
+    suspend fun fadeTo(
+        image: ImageBitmap?,
+        effects: FiniteAnimationSpec<Float>,
+    ) {
+        if (image === to) return
+        // Flatten an interrupted fade at thumbnail resolution. Never stack full-screen layers.
+        val field = to ?: from
+        if (fraction == 1f || field == null) {
+            from = to
+            fromAlpha = FIELD_OPACITY
+        } else {
+            from =
+                ImageBitmap(field.width, field.height).also {
+                    draw(Canvas(it), IntSize(it.width, it.height))
+                }
+            fromAlpha = 1f // The snapshot already includes the surface opacity.
+        }
+        to = image
+        fraction = 0f
+        val system = coroutineContext[MotionDurationScale]
+        val slow =
+            object : MotionDurationScale {
+                override val scaleFactor get() = 4f * (system?.scaleFactor ?: 1f)
+            }
+        withContext(slow) { animate(0f, 1f, animationSpec = effects) { value, _ -> fraction = value } }
+        from = null
+    }
+
+    fun draw(
+        canvas: Canvas,
+        size: IntSize,
+    ) {
+        from?.let {
+            paint.alpha = fromAlpha * (1f - fraction)
+            canvas.drawImageRect(it, dstSize = size, paint = paint)
+        }
+        to?.let {
+            paint.alpha = FIELD_OPACITY * fraction
+            canvas.drawImageRect(it, dstSize = size, paint = paint)
+        }
+    }
+}
+
+@Composable
 internal fun PosterSurface() {
     val image = LocalField.current
     val grain = LocalBackground.current == PosterBackground.Grain
-    Box(
-        Modifier.fillMaxSize().drawWithContent {
-            drawContent()
-            if (image != null && grain) drawRect(noise, alpha = 0.162f, blendMode = BlendMode.Overlay)
-        },
-    ) {
-        if (LocalMotion.current) {
-            Crossfade(image, animationSpec = PlayerTheme.effects(), label = "Poster") { layer ->
-                layer?.let {
-                    Image(
-                        it,
-                        null,
-                        Modifier.fillMaxSize(),
-                        contentScale = ContentScale.FillBounds,
-                        alpha = 0.9f,
-                    )
-                }
-            }
-        } else if (image != null) {
-            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, alpha = 0.9f)
-        }
+    val motion = LocalMotion.current
+    val fade = remember(motion, if (motion) null else image) { PosterFade(image) }
+    if (motion) {
+        val effects = PlayerTheme.effects<Float>()
+        LaunchedEffect(image) { fade.fadeTo(image, effects) }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        drawIntoCanvas { fade.draw(it, size.toIntSize()) }
+        if (image != null && grain) drawRect(noise, alpha = GRAIN_OPACITY, blendMode = BlendMode.Overlay)
     }
 }

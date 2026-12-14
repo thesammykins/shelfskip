@@ -73,9 +73,12 @@ class PlayerPictureInPicture(
     }
 
     fun onUserLeaveHint() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && session?.state == PlaybackState.Playing && frame != null) {
-            if (activity.enterPictureInPictureMode(params())) videoOnly = true
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) enter()
+    }
+
+    internal fun enter() {
+        if (videoOnly || activity.isFinishing || session?.state != PlaybackState.Playing || frame == null) return
+        if (activity.enterPictureInPictureMode(params())) videoOnly = true
     }
 
     fun onEntering() {

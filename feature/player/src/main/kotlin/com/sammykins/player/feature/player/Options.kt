@@ -54,6 +54,7 @@ internal fun OptionsRoute(
     model: PlayerModel,
     tracks: List<PlaybackTrack>,
     episode: Boolean,
+    mobile: Boolean,
     close: () -> Unit,
 ) {
     val engine = model.engine
@@ -84,7 +85,7 @@ internal fun OptionsRoute(
         if (next.style != current.style) engine.subtitleStyle = next.style
         if (next.sleep != sleep) model.setSleepTimer(next.sleep)
         current = next
-    }, close)
+    }, mobile, close)
 }
 
 private enum class Setting(
@@ -102,6 +103,7 @@ private enum class Setting(
 internal fun OptionsSheet(
     value: Options,
     change: (Options) -> Unit,
+    mobile: Boolean,
     close: () -> Unit,
 ) {
     val first = if (value.passthrough) Setting.Sleep else Setting.Speed
@@ -109,8 +111,14 @@ internal fun OptionsSheet(
     var choosing by remember(value.passthrough, value.fixedColours) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val back = { if (choosing) choosing = false else close() }
-    BackHandler(enabled = choosing && !touch()) { choosing = false }
-    PlayerPanel(if (choosing) selected.label else "Playback", back) {
+    BackHandler(enabled = choosing && (mobile || !touch())) { choosing = false }
+    val action =
+        when {
+            !mobile -> PanelAction.Close
+            choosing -> PanelAction.BackToPlayback
+            else -> PanelAction.Done
+        }
+    PlayerPanel(if (choosing) selected.label else "Playback", back, action = action) {
         val style = value.style
         val timers =
             listOf(SleepTimer.Off, SleepTimer.EndOfTitle) + listOf(15, 30, 45, 60, 90).map { SleepTimer.Minutes(it) }

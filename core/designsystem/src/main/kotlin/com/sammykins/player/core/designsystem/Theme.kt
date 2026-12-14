@@ -26,7 +26,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -34,9 +39,9 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import com.materialkolor.PaletteStyle
 import com.materialkolor.material3.dynamicColorScheme
-import com.materialkolor.material3.ktx.animateColorScheme
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.Shapes as TvShapes
 import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
@@ -90,12 +95,12 @@ fun PlayerTheme(
     background: PosterBackground? = PosterBackground.Grain,
     content: @Composable () -> Unit,
 ) {
-    val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val motion = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
     CompositionLocalProvider(
         LocalInput provides input,
         LocalPlaybackActive provides playbackActive,
-        LocalFeedback provides rememberFeedback(input, playbackActive),
-        LocalMotion provides (duration?.scaleFactor != 0f),
+        LocalFeedback provides rememberFeedback(input, playbackActive, motion),
+        LocalMotion provides motion,
         LocalDisplayProfile provides profile,
         LocalBackground provides background.takeUnless { profile == DisplayProfile.Glasses },
         LocalLayout provides layout,
@@ -106,15 +111,13 @@ fun PlayerTheme(
     }
 }
 
-/** Every role keeps Material's tested contrast; changing [seed] animates the whole scheme. */
+/** Apply one scheme per poster so only the backdrop redraws during the fade. */
 @Composable
 internal fun PosterTheme(
     seed: Color?,
     content: @Composable () -> Unit,
 ) {
-    val target = remember(seed) { schemeFor(seed ?: DefaultSeed) }
-    // With system animations off there are no intermediate colours to present.
-    val scheme = if (LocalMotion.current) animateColorScheme(target) else target
+    val scheme = remember(seed) { schemeFor(seed ?: DefaultSeed) }
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
@@ -258,6 +261,10 @@ object PlayerTheme {
         @Composable @ReadOnlyComposable
         get() = LocalFeedback.current
 
+    val motionEnabled: Boolean
+        @Composable @ReadOnlyComposable
+        get() = LocalMotion.current
+
     val hasPosterBackground: Boolean
         @Composable @ReadOnlyComposable
         get() = LocalBackground.current != null
@@ -289,6 +296,7 @@ fun PlayerText(
     color: Color = Color.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     marquee: Boolean = false,
+    minLines: Int = 1,
 ) {
     val scroll = marquee && LocalMotion.current
     Text(
@@ -308,6 +316,7 @@ fun PlayerText(
         style = style,
         color = color.takeOrElse { LocalContentColor.current },
         maxLines = if (marquee) 1 else maxLines,
+        minLines = if (marquee) 1 else minLines,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
 }
@@ -322,9 +331,27 @@ fun PlayerBackground(
 ) {
     val dark = LocalDisplayProfile.current == DisplayProfile.Glasses
     val base = if (dark) Color.Black else MaterialTheme.colorScheme.background
+    val still = rememberStillPoster(base)
     Box(modifier.fillMaxSize()) {
         val surface = if (LocalGlassSource.current is GlassSource.Still) Modifier.artworkSource() else Modifier
-        Box(surface.matchParentSize().background(base)) { PosterSurface() }
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
+        if (still == null) {
+            Box(surface.matchParentSize().background(base)) { PosterSurface() }
+        } else {
+            Box(
+                surface
+                    .matchParentSize()
+                    .onGloballyPositioned {
+                        still.bounds = Rect(it.positionInRoot(), it.size.toSize())
+                    }.drawWithCache {
+                        val brush = ShaderBrush(still.shader)
+                        onDrawBehind { drawRect(brush) }
+                    },
+            )
+        }
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+            LocalStillPoster provides still,
+            content = content,
+        )
     }
 }

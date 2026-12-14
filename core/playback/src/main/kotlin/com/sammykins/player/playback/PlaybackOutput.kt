@@ -1,6 +1,7 @@
 package com.sammykins.player.playback
 
 import android.content.Context
+import android.media.MediaFormat
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -8,6 +9,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.mediacodec.ForwardingMediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import com.sammykins.player.model.SubtitleProvider
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /** Applied when an original opens. Passthrough always requires support from the current route. */
@@ -16,6 +20,7 @@ data class PlaybackOutput(
     val audioPassthrough: Boolean = true,
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
     val subtitles: SubtitleStyle = SubtitleStyle(),
+    val subtitleProvider: SubtitleProvider = SubtitleProvider.Plex,
 )
 
 enum class PlaybackSpeed(
@@ -37,6 +42,33 @@ internal class OutputRenderers(
 ) : NextRenderersFactory(context) {
     @Volatile
     var audioDelayMs = 0L
+
+    @Volatile
+    var videoDecoder: VideoDecoder? = null
+        private set
+
+    // Media3 can configure HEVC even when videoFormat still says Dolby Vision.
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory {
+        val factory = super.getCodecAdapterFactory()
+        return MediaCodecAdapter.Factory { config ->
+            val adapter = factory.createAdapter(config)
+            if (!MimeTypes.isVideo(config.format.sampleMimeType)) return@Factory adapter
+            val decoder = VideoDecoder(config.codecInfo.name, config.mediaFormat.getString(MediaFormat.KEY_MIME))
+            videoDecoder = decoder
+            object : ForwardingMediaCodecAdapter(adapter) {
+                override fun getOutputFormat(): MediaFormat =
+                    super.getOutputFormat().also { format ->
+                        val transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER, -1)
+                        videoDecoder = decoder.copy(outputTransfer = transfer.transferName())
+                    }
+
+                override fun release() {
+                    videoDecoder = null
+                    super.release()
+                }
+            }
+        }
+    }
 
     override fun buildAudioSink(
         context: Context,

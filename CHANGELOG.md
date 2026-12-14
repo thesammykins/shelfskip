@@ -1,5 +1,15 @@
 # Shelfskip changes
 
+## 0.1.208
+
+- On supported Android phones and tablets, swipe down while a video is playing to keep watching in Android’s picture-in-picture window above the catalogue. Back closes one layer at a time.
+- In **Audio & subtitles → Find subtitles**, pick a language and select a match. Plex saves your selection. You can also choose OpenSubtitles via Stremio in **Settings → Subtitles → Subtitle provider**.
+- On phones, Continue Watching follows your swipe. Resume and Details wait for the card to settle. When you scroll quickly with a remote, Home skips intermediate backdrop colours.
+- Playback stats now show the file, decoder and display separately, including any reported fallback. An HDR file alone doesn’t tell you what the panel is showing.
+- On TV, **Join** focuses the party invite first. Down from the host’s timeline goes to the playback control. **Next** only appears when another item is available.
+
+Watch parties remain experimental. The 0.1.202 relay works with 0.1.208. If you still use 12-character invites, upgrade the relay and all devices together.
+
 ## [0.1.202](https://github.com/thesammykins/shelfskip/releases/tag/build-202)
 
 - Shelfskip has a new sign-in screen, library and player. Navigation includes sound effects and tactile feedback on supported devices.

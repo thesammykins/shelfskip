@@ -439,6 +439,24 @@ internal class DetailsModel(
                 updated = System.nanoTime()
                 revision = server.libraryRevision
                 if (!keep || loaded.details.title.kind !is TitleKind.Show) state = loaded
+                loaded.details.title.poster?.let { artwork ->
+                    launch {
+                        poster =
+                            withContext(Dispatchers.IO) {
+                                val request = Request.Builder().url(server.artworkUrl(artwork, 200, 300)).build()
+                                try {
+                                    server.calls.newCall(request).execute().use { response ->
+                                        if (!response.isSuccessful) return@use null
+                                        val source = response.body.source()
+                                        if (source.request(1_048_577)) return@use null
+                                        source.readByteArray().takeIf { it.isNotEmpty() }
+                                    }
+                                } catch (_: IOException) {
+                                    null
+                                }
+                            }
+                    }
+                }
                 loaded.takeIf { it.details.title.kind is TitleKind.Show }?.let { ready ->
                     val seasons =
                         try {
@@ -467,21 +485,6 @@ internal class DetailsModel(
                         )
                     selectSeason(start, next?.episodes?.takeIf { next.season == start })
                 }
-                val artwork = (state as? DetailsState.Ready)?.details?.title?.poster ?: return@launch
-                poster =
-                    withContext(Dispatchers.IO) {
-                        val request = Request.Builder().url(server.artworkUrl(artwork, 200, 300)).build()
-                        try {
-                            server.calls.newCall(request).execute().use { response ->
-                                if (!response.isSuccessful) return@use null
-                                val source = response.body.source()
-                                if (source.request(1_048_577)) return@use null
-                                source.readByteArray().takeIf { it.isNotEmpty() }
-                            }
-                        } catch (_: IOException) {
-                            null
-                        }
-                    }
             }
     }
 

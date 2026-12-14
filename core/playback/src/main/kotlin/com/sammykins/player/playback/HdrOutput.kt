@@ -11,70 +11,95 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.RangeSupport
 import com.sammykins.player.model.VideoFormat
 
-internal fun DynamicRange.hdrTypes(): Set<Int> =
-    when (this) {
-        DynamicRange.Sdr -> {
-            emptySet()
-        }
-
-        DynamicRange.Hdr10 -> {
-            setOf(HdrCapabilities.HDR_TYPE_HDR10)
-        }
-
-        DynamicRange.Hlg -> {
-            setOf(HdrCapabilities.HDR_TYPE_HLG)
-        }
-
-        is DynamicRange.DolbyVision -> {
-            if (profile == 7) {
-                setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION, HdrCapabilities.HDR_TYPE_HDR10)
-            } else {
-                setOf(HdrCapabilities.HDR_TYPE_DOLBY_VISION)
-            }
-        }
+internal fun Context.conversionMode(): Int? =
+    if (Build.VERSION.SDK_INT >= 34) {
+        runCatching { getSystemService(DisplayManager::class.java).hdrConversionMode.conversionMode }.getOrNull()
+    } else {
+        null
     }
 
-/** Predict the attached display's output, without starting a decoder. Unknowns are left to playback. */
+internal fun DynamicRange.support(
+    types: IntArray?,
+    conversion: Int?,
+): RangeSupport {
+    if (types == null) return RangeSupport.Unknown
+    val hdr =
+        when (this) {
+            DynamicRange.Sdr -> return RangeSupport.Native
+            DynamicRange.Hdr10 -> HdrCapabilities.HDR_TYPE_HDR10
+            DynamicRange.Hlg -> HdrCapabilities.HDR_TYPE_HLG
+            is DynamicRange.DolbyVision -> HdrCapabilities.HDR_TYPE_DOLBY_VISION
+        }
+    if (hdr in types) return RangeSupport.Native
+    if (this is DynamicRange.DolbyVision && profile != 5 && base == null) return RangeSupport.Unknown
+    return when (conversion) {
+        HdrConversionMode.HDR_CONVERSION_PASSTHROUGH,
+        HdrConversionMode.HDR_CONVERSION_UNSUPPORTED,
+        -> RangeSupport.Unsupported
+
+        HdrConversionMode.HDR_CONVERSION_SYSTEM, HdrConversionMode.HDR_CONVERSION_FORCE -> RangeSupport.Converted
+
+        else -> RangeSupport.Unknown
+    }
+}
+
+/** Predict the attached display's output, without starting a decoder. */
 fun Context.screenOutput(format: VideoFormat): String {
     if (Build.VERSION.SDK_INT < 30) return "Uses this screen’s display mode"
     val mode = display.mode
-    val range = format.range
-    val types = range.hdrTypes()
     val resolution = "${mode.physicalWidth} × ${mode.physicalHeight}"
-    if (Build.VERSION.SDK_INT < 34) return "$resolution on this screen"
-    if (cannotOutput(types) && !(range is DynamicRange.DolbyVision && range.profile == 8)) {
-        return "Can’t be shown correctly on this screen"
-    }
-    return if (mode.supportedHdrTypes.isEmpty() ||
-        range == DynamicRange.Sdr
-    ) {
+    val range = format.range
+    if (Build.VERSION.SDK_INT < 34 || range == null) return "$resolution on this screen"
+    val types = mode.supportedHdrTypes
+    val output = range.outputSupport(types, conversionMode())
+    if (output == RangeSupport.Unsupported) return "Can’t be shown correctly on this screen"
+    return if (range == DynamicRange.Sdr || (types.isEmpty() && output != RangeSupport.Unknown)) {
         "$resolution SDR on this screen"
     } else {
         "$resolution on this screen"
     }
 }
 
+/** Media3 reports the source format even when the renderer uses the compatible base layer. */
 @OptIn(UnstableApi::class)
-internal fun Format.hdrTypes(): Set<Int> {
-    val types = mutableSetOf<Int>()
-    if (sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
-        types.add(HdrCapabilities.HDR_TYPE_DOLBY_VISION)
-        // Profile 5 has no backwards-compatible base layer, even when tagged PQ.
-        if (codecs?.split('.')?.getOrNull(1)?.toIntOrNull() == 5) return types
-    }
-    if (colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084) types.add(HdrCapabilities.HDR_TYPE_HDR10)
-    if (colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG) types.add(HdrCapabilities.HDR_TYPE_HLG)
-    return types
+internal fun Format.sourceRange(): DynamicRange? {
+    val transfer =
+        when (colorInfo?.colorTransfer) {
+            C.COLOR_TRANSFER_ST2084 -> DynamicRange.Hdr10
+            C.COLOR_TRANSFER_HLG -> DynamicRange.Hlg
+            C.COLOR_TRANSFER_SDR -> DynamicRange.Sdr
+            else -> null
+        }
+    if (sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION) return transfer
+    val profile = codecs?.split('.')?.getOrNull(1)?.toIntOrNull()
+    val base =
+        when (profile) {
+            7 -> DynamicRange.Hdr10
+            8 -> transfer
+            9 -> DynamicRange.Sdr
+            else -> null
+        }
+    return DynamicRange.DolbyVision(profile, base)
 }
 
-/** Unknown conversion support isn't grounds for a warning. Let the renderer try the original. */
-internal fun Context.cannotOutput(types: Set<Int>): Boolean {
-    if (types.isEmpty() || Build.VERSION.SDK_INT < 34) return false
-    val display = display ?: return false
-    if (display.mode.supportedHdrTypes.any { it in types }) return false
-    val conversion = getSystemService(DisplayManager::class.java).hdrConversionMode.conversionMode
-    return conversion == HdrConversionMode.HDR_CONVERSION_PASSTHROUGH ||
-        conversion == HdrConversionMode.HDR_CONVERSION_UNSUPPORTED
+internal fun DynamicRange?.isHdr() = this != null && this != DynamicRange.Sdr
+
+/** An unknown base or conversion path isn't grounds for stopping a supported track. */
+internal fun Context.cannotOutput(range: DynamicRange?): Boolean {
+    if (range == null || Build.VERSION.SDK_INT < 34) return false
+    val types = display.mode.supportedHdrTypes
+    if (range.outputSupport(types, null) == RangeSupport.Native) return false
+    return range.outputSupport(types, conversionMode()) == RangeSupport.Unsupported
+}
+
+private fun DynamicRange.outputSupport(
+    types: IntArray,
+    conversion: Int?,
+): RangeSupport {
+    val direct = support(types, conversion)
+    if (direct == RangeSupport.Native || this !is DynamicRange.DolbyVision) return direct
+    return base?.support(types, conversion) ?: direct
 }

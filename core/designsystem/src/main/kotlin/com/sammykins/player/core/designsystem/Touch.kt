@@ -60,6 +60,16 @@ fun rememberInput(): Input {
     return remember(context) { context.input() }
 }
 
+/** Android XR reports touch input, but the headset owns system navigation. */
+@Composable
+fun rememberHeadset(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        context.packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
+            context.packageManager.hasSystemFeature("android.software.xr.api.openxr")
+    }
+}
+
 private fun Context.input(): Input {
     val tv =
         getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||

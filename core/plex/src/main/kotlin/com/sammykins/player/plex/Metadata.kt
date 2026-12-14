@@ -245,7 +245,7 @@ private fun JsonObject.version(
     return MediaVersion(required("id").toLong(), text("container"), parts, library, chapters, markers)
 }
 
-private fun JsonObject.sidecar(): Sidecar? {
+internal fun JsonObject.sidecar(): Sidecar? {
     if (number("streamType") != 3) return null
     val id = text("id")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
     val path = "/library/streams/$id"
@@ -299,6 +299,47 @@ private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
     return roles.mapNotNull { (key, flags) -> flags?.let { key to it } }.toMap()
 }
 
+private fun JsonObject.dynamicRange(): DynamicRange? {
+    val transfer =
+        when (text("colorTrc")?.lowercase()) {
+            "smpte2084", "16" -> DynamicRange.Hdr10
+            "arib-std-b67", "18" -> DynamicRange.Hlg
+            "bt709", "smpte170m", "bt470bg", "iec61966-2-1", "1", "6" -> DynamicRange.Sdr
+            else -> null
+        }
+    val profile = number("DOVIProfile")
+    if (profile == null && !flag("DOVIPresent")) return transfer
+    val base =
+        when {
+            text("DOVIBLPresent") in listOf("false", "0") -> {
+                null
+            }
+
+            profile == 7 -> {
+                DynamicRange.Hdr10
+            }
+
+            profile == 8 -> {
+                when (number("DOVIBLCompatID")) {
+                    1, 6 -> DynamicRange.Hdr10
+                    2 -> DynamicRange.Sdr
+                    4 -> DynamicRange.Hlg
+                    null -> transfer
+                    else -> null
+                }
+            }
+
+            profile == 9 -> {
+                DynamicRange.Sdr
+            }
+
+            else -> {
+                null
+            }
+        }
+    return DynamicRange.DolbyVision(profile, base)
+}
+
 private fun JsonObject.track(media: JsonObject): Track? {
     val id = if (number("streamType") == 3) text("id")?.toLongOrNull() ?: return null else required("id").toLong()
     val title = text("title")
@@ -307,14 +348,7 @@ private fun JsonObject.track(media: JsonObject): Track? {
     val codec = text("codec")
     return when (number("streamType")) {
         1 -> {
-            val profile = number("DOVIProfile")
-            val range =
-                when {
-                    flag("DOVIPresent") || profile != null -> DynamicRange.DolbyVision(profile)
-                    text("colorTrc") == "smpte2084" -> DynamicRange.Hdr10
-                    text("colorTrc") == "arib-std-b67" -> DynamicRange.Hlg
-                    else -> DynamicRange.Sdr
-                }
+            val range = dynamicRange()
             val width = number("width") ?: media.number("width") ?: 0
             val height = number("height") ?: media.number("height") ?: 0
             val rate = text("frameRate")?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0 }

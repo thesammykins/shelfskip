@@ -54,7 +54,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -64,13 +64,19 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositeShader
+import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -508,11 +514,12 @@ internal fun Modifier.actionScroll(): Modifier {
     return frostedEdges(state).horizontalScroll(state)
 }
 
-/** Fade only the overflowing ends into the actual artwork or video. Keep the saved layers narrow on TV. */
+/** Use [overPoster] only for shelves directly on the page background, never over a panel or video. */
 @Composable
 fun Modifier.frostedEdges(
     state: ScrollableState,
     vertical: Boolean = false,
+    overPoster: Boolean = false,
 ): Modifier {
     val remote = !touch()
     val width =
@@ -531,16 +538,35 @@ fun Modifier.frostedEdges(
     val fadeStart = state.canScrollBackward && !protectFirst
     val start by animateFloatAsState(if (fadeStart) 1f else 0f, motion, label = "fadeStart")
     val end by animateFloatAsState(if (state.canScrollForward) 1f else 0f, motion, label = "fadeEnd")
-    return drawWithContent {
+    return fadeEdges(vertical, width, { start }, { end }, if (overPoster) LocalStillPoster.current else null)
+}
+
+/** The trailing crop of a fixed row of poster previews, with no scroll position of its own. */
+@Composable
+fun Modifier.frostedEnd(): Modifier = fadeEdges(false, 48.dp, { 0f }, { 1f }, LocalStillPoster.current)
+
+private val edgeColors = listOf(0f, 0.04f, 0.16f, 0.84f, 0.96f, 1f).map { Color.Black.copy(alpha = it) }
+private val edgeStops = listOf(0f, 0.125f, 0.25f, 0.75f, 0.875f, 1f)
+
+@Composable
+private fun Modifier.fadeEdges(
+    vertical: Boolean,
+    width: Dp,
+    start: () -> Float,
+    end: () -> Float,
+    poster: StillPoster?,
+): Modifier {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val placed = if (poster != null) onGloballyPositioned { origin = it.positionInRoot() } else this
+    return placed.drawWithCache {
         val length = if (vertical) size.height else size.width
         val strip = width.toPx().coerceAtMost(length / 2)
         // Grow the strip, not its opacity. The outer pixel stays transparent even during the transition.
         val rtl = !vertical && layoutDirection == LayoutDirection.Rtl
-        val leading = (strip * if (rtl) end else start).roundToInt().toFloat()
-        val trailing = (strip * if (rtl) start else end).roundToInt().toFloat()
+        val leading = (strip * if (rtl) end() else start()).roundToInt().toFloat()
+        val trailing = (strip * if (rtl) start() else end()).roundToInt().toFloat()
         if (leading == 0f && trailing == 0f) {
-            drawContent()
-            return@drawWithContent
+            return@drawWithCache onDrawWithContent { drawContent() }
         }
         // Leave room across the scroll axis for the focus lift and glow.
         val outset = 24.dp.toPx()
@@ -554,35 +580,47 @@ fun Modifier.frostedEdges(
             Rect(low, -outset, high, size.height + outset)
         }
 
-        fun point(position: Float) = if (vertical) Offset(0f, position) else Offset(position, 0f)
-        val center = band(leading, length - trailing)
-        clipRect(center.left, center.top, center.right, center.bottom) { this@drawWithContent.drawContent() }
+        val edges = mutableListOf<Pair<Rect, ShaderBrush>>()
+        val offset = if (poster != null) origin - poster.bounds.topLeft else Offset.Zero
 
-        fun fade(
+        fun point(position: Float) = offset + if (vertical) Offset(0f, position) else Offset(position, 0f)
+
+        fun edge(
             from: Float,
             to: Float,
         ) {
+            val mask = LinearGradientShader(point(from), point(to), edgeColors, edgeStops)
             val bounds = band(minOf(from, to), maxOf(from, to))
-            drawContext.canvas.saveLayer(bounds, Paint())
-            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { this@drawWithContent.drawContent() }
-            drawRect(
-                Brush.linearGradient(
-                    0f to Color.Transparent,
-                    0.125f to Color.Black.copy(alpha = 0.04f),
-                    0.25f to Color.Black.copy(alpha = 0.16f),
-                    0.75f to Color.Black.copy(alpha = 0.84f),
-                    0.875f to Color.Black.copy(alpha = 0.96f),
-                    1f to Color.Black,
-                    start = point(from),
-                    end = point(to),
-                ),
-                bounds.topLeft,
-                bounds.size,
-                blendMode = BlendMode.DstIn,
-            )
-            drawContext.canvas.restore()
+            if (poster == null) {
+                edges.add(bounds to ShaderBrush(mask))
+            } else {
+                // Paint the inverse fade in background coordinates. Don't wash over the row's heading.
+                val visible = if (vertical) bounds else bounds.intersect(Rect(Offset.Zero, size))
+                val fade = CompositeShader(poster.shader, mask, BlendMode.DstOut)
+                edges.add(visible.translate(offset) to ShaderBrush(fade))
+            }
         }
-        if (leading > 0f) fade(0f, leading)
-        if (trailing > 0f) fade(length, length - trailing)
+        if (leading > 0f) edge(0f, leading)
+        if (trailing > 0f) edge(length, length - trailing)
+        val center = if (poster == null) band(leading, length - trailing) else band(0f, length)
+        onDrawWithContent {
+            clipRect(center.left, center.top, center.right, center.bottom) { this@onDrawWithContent.drawContent() }
+            for ((bounds, brush) in edges) {
+                if (poster != null) {
+                    translate(-offset.x, -offset.y) { drawRect(brush, bounds.topLeft, bounds.size) }
+                } else {
+                    // On moving artwork and video, mask the content itself in just the narrow strip.
+                    drawContext.canvas.saveLayer(bounds, Paint())
+                    clipRect(
+                        bounds.left,
+                        bounds.top,
+                        bounds.right,
+                        bounds.bottom,
+                    ) { this@onDrawWithContent.drawContent() }
+                    drawRect(brush, bounds.topLeft, bounds.size, blendMode = BlendMode.DstIn)
+                    drawContext.canvas.restore()
+                }
+            }
+        }
     }
 }

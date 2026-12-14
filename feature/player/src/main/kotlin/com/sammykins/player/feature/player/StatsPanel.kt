@@ -20,6 +20,37 @@ import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.playback.PlaybackStats
 import java.util.Locale
 
+private val DynamicRange.DolbyVision.profileName get() = "Dolby Vision ${profile?.let { "P$it" } ?: "profile unknown"}"
+
+private fun DynamicRange?.description(): String =
+    when (this) {
+        DynamicRange.Hdr10 -> {
+            "HDR10"
+        }
+
+        DynamicRange.Hlg -> {
+            "HLG"
+        }
+
+        DynamicRange.Sdr -> {
+            "SDR"
+        }
+
+        is DynamicRange.DolbyVision -> {
+            val layer =
+                when {
+                    profile == 5 -> "No compatible base"
+                    base != null -> "${base.description()} base"
+                    else -> "Base unknown"
+                }
+            "$profileName · $layer"
+        }
+
+        null -> {
+            "Unknown"
+        }
+    }
+
 @Composable
 internal fun StatsPanel(
     stats: PlaybackStats,
@@ -28,16 +59,34 @@ internal fun StatsPanel(
     durationMs: Long,
 ) {
     val resolution = if (stats.width != null && stats.height != null) "${stats.width} × ${stats.height}" else null
-    val range =
-        when (val range = stats.range) {
-            DynamicRange.Hdr10 -> "HDR10"
-            DynamicRange.Hlg -> "HLG"
-            DynamicRange.Sdr -> "SDR"
-            is DynamicRange.DolbyVision -> range.profile?.let { "Dolby Vision P$it" } ?: "Dolby Vision"
+    val file = stats.file
+    val size = file?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width} × ${it.height}" }
+    val header = listOfNotNull("File", size, file?.range.description()).joinToString(" · ")
+    val dv = stats.range as? DynamicRange.DolbyVision
+    val input =
+        when {
+            dv == null -> stats.videoCodec ?: "Unknown"
+            dv == file?.range -> dv.profileName
+            else -> dv.description()
+        }
+    val decoder = stats.decoder
+    val codec =
+        when (decoder?.mime) {
+            "video/hevc" -> "HEVC"
+            "video/avc" -> "H.264"
+            "video/dolby-vision" -> "Dolby Vision"
+            else -> decoder?.mime?.removePrefix("video/")
+        }
+    val screen = stats.screen
+    val supported = screen?.hdrTypes?.joinToString()?.ifEmpty { "No HDR" } ?: "HDR unknown"
+    val fallback =
+        when (stats.fallback) {
+            PlaybackStats.Fallback.VideoDecoderError -> "Decoder failed · Retried in software"
+            PlaybackStats.Fallback.DolbyVisionNotAdvertised -> "Base layer · Mode has no Dolby Vision"
+            PlaybackStats.Fallback.BaseReasonUnknown -> "Base layer · Reason unknown"
+            PlaybackStats.Fallback.DecoderOutputsSdr -> "Decoder reports SDR from HDR input"
             null -> null
         }
-    val codec = stats.videoCodec.takeUnless { it == "Dolby Vision" && range != null }
-    val header = listOfNotNull(codec, resolution, range).joinToString(" · ").ifEmpty { "Video unavailable" }
     val nominal = stats.nominalFps?.let { "%.3f".format(Locale.ROOT, it).trimEnd('0').trimEnd('.') + " fps" } ?: "—"
     val rendered = stats.renderedFps?.let { "%.1f fps".format(Locale.ROOT, it) } ?: "—"
     val drops = stats.droppedFrames?.toString() ?: "—"
@@ -55,43 +104,49 @@ internal fun StatsPanel(
         Panel(over = PanelOver.Video) {
             Column(
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp),
             ) {
                 PlayerText(header, style = type, color = PlayerTheme.colors.primary)
-                if (compact) {
-                    PlayerText("$source · $rateLabel $bitrate", style = numbers)
-                    PlayerText("Nominal $nominal · Rendered $rendered", style = numbers)
-                    PlayerText("Dropped $drops · Buffer $buffer", style = numbers)
-                } else {
-                    @Composable
-                    fun Reading(
-                        label: String,
-                        value: String,
-                    ) {
-                        Row {
-                            PlayerText(
-                                label,
-                                Modifier.width(100.dp),
-                                style = type,
-                                color = PlayerTheme.colors.onSurfaceVariant,
-                            )
-                            PlayerText(value, style = numbers)
-                        }
+
+                @Composable
+                fun Reading(
+                    label: String,
+                    value: String,
+                ) {
+                    Row {
+                        PlayerText(
+                            label,
+                            Modifier.width(if (compact) 94.dp else 116.dp),
+                            style = type,
+                            color = PlayerTheme.colors.onSurfaceVariant,
+                        )
+                        PlayerText(value, style = numbers)
                     }
-                    Reading("Source", source)
-                    Reading(rateLabel, bitrate)
-                    Reading("Nominal", nominal)
-                    Reading("Rendered", rendered)
-                    Reading(
-                        "Dropped",
-                        when (stats.droppedFrames) {
-                            null -> "—"
-                            1 -> "1 frame"
-                            else -> "$drops frames"
-                        },
-                    )
-                    Reading("Buffer", buffer)
                 }
+                Reading(
+                    "Input",
+                    listOfNotNull(resolution, input, stats.inputTransfer ?: "Transfer unknown").joinToString(" · "),
+                )
+                Reading("Decoder", listOfNotNull(codec, decoder?.name).joinToString(" · ").ifEmpty { "Unknown" })
+                Reading("Supports", screen?.let { "${it.width} × ${it.height} · $supported" } ?: "Unknown")
+                if (fallback != null) Reading("Fallback", fallback)
+                Reading("HDR policy", screen?.conversionPolicy ?: "Unknown")
+                Reading("Decoder out", decoder?.outputTransfer ?: "Unknown")
+                Reading("Panel", "Unknown")
+                screen?.hdrSdrRatio?.let { Reading("HDR/SDR ratio", "%.2f×".format(Locale.ROOT, it)) }
+                Reading("Source", source)
+                Reading(rateLabel, bitrate)
+                Reading("Nominal", nominal)
+                Reading("Rendered", rendered)
+                Reading(
+                    "Dropped",
+                    when (stats.droppedFrames) {
+                        null -> "—"
+                        1 -> "1 frame"
+                        else -> "$drops frames"
+                    },
+                )
+                Reading("Buffer", buffer)
             }
         }
     }

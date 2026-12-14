@@ -38,8 +38,8 @@ Choose **Host for two**, then **Show invite**. Select a reachable address and sh
 
 The direct invite contains a 128-bit fingerprint of a temporary TLS certificate and a separate random 128-bit secret. The guest checks the fingerprint before sending the secret. The first guest reserves the only seat with a private reconnect key. A disconnect normally pauses playback for up to 60 seconds. Leaving, timing out or reaching eight hours ends the room.
 
-## Known limits in 0.1.202
+## TV controls and limits
 
-On TV, the remote can skip the invite field. If you press Down from the host’s timeline, check which button has focus before pressing Select: it may be **End party**. Avoid **Next** on the last episode. Guests can get stuck waiting.
+In 0.1.208, **Join** puts focus on the invite field. Press Down to reach the server hostname for a hosted party, then **Join**. A direct invite skips the hostname. On the host’s timeline, press Down for the playback control. **Next** or **Skip for everyone** appears only when Shelfskip has found another item.
 
 Matching editions, IDs and runtimes within one second can still miss differences between cuts. A successful [two-client check](HOSTING.md#check-two-clients) confirms that the relay passes messages. It doesn’t measure how closely the video frames line up. Four-device playback across separate networks remains unverified.

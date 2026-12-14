@@ -1,5 +1,6 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -35,12 +38,39 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.BitmapImage
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+
+@Composable
+private fun rememberThumbnailRequest(
+    url: String,
+    cacheOnly: Boolean,
+    size: IntSize? = null,
+): ImageRequest {
+    val context = LocalContext.current
+    return remember(context, url, cacheOnly, size) {
+        ImageRequest
+            .Builder(context)
+            .data(url)
+            .allowHardware(false) // The theme reads the poster pixels.
+            .networkCachePolicy(if (cacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
+            .apply { if (size != null) size(size.width, size.height) }
+            .build()
+    }
+}
+
+@Composable
+private fun thumbnailTint(): ColorFilter? {
+    val brightness = LocalDisplayProfile.current.backdropBrightness
+    if (brightness >= 1f) return null
+    return ColorFilter.tint(Color.Black.copy(alpha = 1f - brightness), BlendMode.SrcAtop)
+}
 
 @Composable
 fun CatalogThumbnail(
@@ -50,31 +80,55 @@ fun CatalogThumbnail(
     cacheOnly: Boolean = false,
 ) {
     if (url == null) return
-    val context = LocalContext.current
-    val request =
-        remember(context, url, cacheOnly) {
-            ImageRequest
-                .Builder(context)
-                .data(url)
-                .allowHardware(false) // The theme reads the poster pixels.
-                .networkCachePolicy(if (cacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
-                .build()
-        }
-    val brightness = LocalDisplayProfile.current.backdropBrightness
     AsyncImage(
-        request,
+        rememberThumbnailRequest(url, cacheOnly),
         contentDescription = null,
         modifier = modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
-        colorFilter =
-            if (brightness <
-                1f
-            ) {
-                ColorFilter.tint(Color.Black.copy(alpha = 1f - brightness), BlendMode.SrcAtop)
-            } else {
-                null
-            },
+        colorFilter = thumbnailTint(),
         onSuccess = { (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()?.let(onImage) },
+    )
+}
+
+/** One visible title can move between a preview and a larger crop without restarting Coil. */
+class CatalogStill internal constructor(
+    internal val painter: Painter?,
+    bitmap: State<ImageBitmap?>,
+) {
+    val image by bitmap
+}
+
+@Composable
+fun rememberCatalogStill(
+    url: String?,
+    size: IntSize,
+    cacheOnly: Boolean,
+): CatalogStill {
+    val bitmap = remember(url, size, cacheOnly) { mutableStateOf<ImageBitmap?>(null) }
+    val painter =
+        if (url == null) {
+            null
+        } else {
+            rememberAsyncImagePainter(
+                rememberThumbnailRequest(url, cacheOnly, size),
+                contentScale = ContentScale.Crop,
+                onSuccess = { bitmap.value = (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap() },
+            )
+        }
+    return remember(painter, bitmap) { CatalogStill(painter, bitmap) }
+}
+
+@Composable
+fun CatalogThumbnail(
+    still: CatalogStill,
+    modifier: Modifier = Modifier,
+) {
+    Image(
+        still.painter ?: return,
+        contentDescription = null,
+        modifier = modifier.fillMaxSize(),
+        contentScale = ContentScale.Crop,
+        colorFilter = thumbnailTint(),
     )
 }
 

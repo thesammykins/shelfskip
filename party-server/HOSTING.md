@@ -8,7 +8,7 @@ The server keeps the players in sync. Each viewer streams their own copy from Pl
 
 ## Start on loopback
 
-Use a running Docker Engine with the [Compose plugin](https://docs.docker.com/reference/cli/docker/compose/up/) (`--wait` support), a POSIX shell and curl. Use the relay from the same release as the installed apps. For Shelfskip 0.1.202, extract the [source archive](https://github.com/thesammykins/shelfskip/releases/download/build-202/source.tar.gz) or use Git:
+Use a running Docker Engine with the [Compose plugin](https://docs.docker.com/reference/cli/docker/compose/up/) (`--wait` support), a POSIX shell and curl. Shelfskip 0.1.202 and 0.1.208 use the same relay. If you already run the 0.1.202 relay, leave it running. For a new installation, extract the [source archive](https://github.com/thesammykins/shelfskip/releases/download/build-202/source.tar.gz) or use Git:
 
 ```sh
 git clone --depth 1 --branch build-202 https://github.com/thesammykins/shelfskip.git shelfskip-0.1.202

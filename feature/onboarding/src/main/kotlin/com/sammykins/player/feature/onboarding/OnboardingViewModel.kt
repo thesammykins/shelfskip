@@ -38,7 +38,13 @@ private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { bl
 data class Connection(
     val server: PlexServer,
     val viewer: String,
-    val arrival: HomeArrival?,
+    val arrival: HomeArrival,
+)
+
+data class CachedHome(
+    val snapshot: HomeSnapshot? = null,
+    val offlineId: String? = null,
+    val arrival: HomeArrival? = null,
 )
 
 /** Links this box to a Plex account, picks a server and connects; on later launches it only connects. */
@@ -52,11 +58,6 @@ internal class OnboardingViewModel(
     val connected = connections.receiveAsFlow()
     private val offline = Channel<String>(Channel.CONFLATED)
     val downloads = offline.receiveAsFlow()
-
-    data class CachedHome(
-        val snapshot: HomeSnapshot? = null,
-        val offlineId: String? = null,
-    )
 
     val cachedHome = MutableStateFlow(CachedHome())
 
@@ -278,16 +279,17 @@ internal class OnboardingViewModel(
         mutableState.value = OnboardingState.Connecting(choice.name)
         val storageId = session.home.storageId(choice.identifier, selected)
         val snapshot = io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() }
-        cachedHome.value = CachedHome(snapshot)
+        // Either result can reach the first composition of Home, even on a cache hit.
+        val home = session.home
+        val arrival = HomeArrival(choice.name, if (home.welcomeShown) null else ({ home.welcomeShown = true }))
+        if (snapshot != null) cachedHome.value = CachedHome(snapshot, arrival = arrival)
         val connection =
             io {
                 monitor("plex-identity-start")
                 val server = choice.connect(storageId)
                 monitor("plex-identity-matched")
-                session.home.save(selected, viewer)
-                val first = session.save(choice, server)
-                // Cached shelves already have focus. Never cover them when the live connection catches up.
-                val arrival = if (snapshot == null) HomeArrival(choice.name, first) else null
+                home.save(selected, viewer)
+                session.save(choice, server)
                 Connection(server, selected.title, arrival)
             }
         connections.send(connection)

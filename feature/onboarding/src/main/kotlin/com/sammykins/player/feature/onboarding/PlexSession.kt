@@ -150,16 +150,13 @@ class PlexSession(
             ?.takeIf { it.size == 2 }
             ?.let { SavedServer(it[0], it[1]) }
 
-    /** True only for the first successful sign-in. Existing installs already have a server. */
     @Synchronized
     internal fun save(
         choice: ServerChoice,
         connected: PlexServer,
-    ): Boolean {
-        val returning = server.exists()
+    ) {
         server.writeText("${choice.identifier}\n${choice.name}")
         connections[connected.storageId] = connected
-        return home.recordConnection() && !returning
     }
 
     /** Forgets the account and server. The device keeps its identity and offline files. */

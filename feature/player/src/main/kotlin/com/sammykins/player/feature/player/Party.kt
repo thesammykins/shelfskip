@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -218,8 +219,8 @@ private fun Heading(label: String) {
 private fun Actions(
     actions: List<ButtonAction>,
     focus: Boolean = true,
+    first: FocusRequester = remember { FocusRequester() },
 ) {
-    val first = remember { FocusRequester() }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         actions.forEachIndexed { i, action ->
             PlayerButton(action, if (i == 0) Modifier.focusRequester(first) else Modifier)
@@ -285,10 +286,11 @@ private fun Field(
     label: String,
     state: TextFieldState,
     submit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val colors = PlayerTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         PlayerText(label, color = if (focused) colors.primary else colors.onSurfaceVariant)
         BasicTextField(
             state = state,
@@ -392,10 +394,44 @@ internal fun PartyLobby(
                             }
                         }
                     }
+                    val invite = remember { FocusRequester() }
+                    val hostname = remember { FocusRequester() }
+                    val action = remember { FocusRequester() }
+                    val directInvite = joining && code.text.startsWith("shelfskip:")
                     if (joining) {
-                        Field("Direct invite or server code", code, submit)
+                        Field(
+                            "Direct invite or server code",
+                            code,
+                            submit,
+                            Modifier.focusRequester(invite).onPreviewKeyEvent {
+                                if (it.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                                if (it.type ==
+                                    KeyEventType.KeyDown
+                                ) {
+                                    (if (directInvite) action else hostname).requestFocus()
+                                }
+                                true
+                            },
+                        )
+                        if (!touch()) LaunchedEffect(Unit) { invite.requestFocus() }
                     }
-                    if (!joining || !code.text.startsWith("shelfskip:")) Field("Party server hostname", domain, submit)
+                    if (!directInvite) {
+                        Field(
+                            "Party server hostname",
+                            domain,
+                            submit,
+                            Modifier.focusRequester(hostname).onPreviewKeyEvent {
+                                val target =
+                                    when (it.key) {
+                                        Key.DirectionUp if joining -> invite
+                                        Key.DirectionDown -> action
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                if (it.type == KeyEventType.KeyDown) target.requestFocus()
+                                true
+                            },
+                        )
+                    }
                     val back = { mode = "" }
                     BackHandler(onBack = PlayerTheme.feedback.action(Cue.Back, back))
                     Actions(
@@ -403,6 +439,8 @@ internal fun PartyLobby(
                             ButtonAction(if (joining) "Join" else "Start party", submit, primary = true),
                             ButtonAction("Back", back, cue = Cue.Back),
                         ),
+                        focus = !joining,
+                        first = action,
                     )
                 }
                 screen.error?.let { PlayerText(it, color = PlayerTheme.colors.error) }
@@ -619,7 +657,7 @@ private fun PartyVideo(
                     room.host,
                     toggle = { if (joined.state.requested) room.pause(sequence) else room.play(sequence) },
                     seek = { room.seek(sequence, it) },
-                    next = { model.next(sequence) },
+                    next = if (model.hasNext) ({ model.next(sequence) }) else null,
                     tracks = { tracks = true },
                     hide = { hidden = true },
                     leave = leave,
@@ -639,7 +677,7 @@ internal fun PartyControls(
     host: Boolean,
     toggle: () -> Unit,
     seek: (Long) -> Unit,
-    next: () -> Unit,
+    next: (() -> Unit)?,
     tracks: () -> Unit,
     hide: () -> Unit,
     leave: () -> Unit,
@@ -685,6 +723,7 @@ internal fun PartyControls(
         return
     }
     val canRequest = !host && playing && state.request != PauseRequest.Pending
+    val playback = remember { FocusRequester() }
     val personal =
         listOf(
             ButtonAction("Audio & subtitles", tracks, PlayerIcons.Audio),
@@ -762,7 +801,7 @@ internal fun PartyControls(
                             emptyList(),
                             toggle,
                             modifier =
-                                Modifier.weight(1f).onPreviewKeyEvent {
+                                Modifier.weight(1f).focusProperties { down = playback }.onPreviewKeyEvent {
                                     val step =
                                         when (it.key) {
                                             Key.DirectionLeft -> -10000L
@@ -782,6 +821,7 @@ internal fun PartyControls(
                                 preview = if (done) null else target
                                 if (done) seek(target)
                             },
+                            onCancelPick = { preview = null },
                         )
                     } else {
                         PlayerText("/", style = PlayerTheme.type.label)
@@ -801,12 +841,14 @@ internal fun PartyControls(
                                 else -> "Play"
                             }
                         val icon = if (playing || state.requested) PlayerIcons.Pause else PlayerIcons.Play
-                        Actions(listOf(ButtonAction(action, toggle, icon, primary = true)))
+                        Actions(listOf(ButtonAction(action, toggle, icon, primary = true)), first = playback)
                         if (!state.playAnyway && !everyone && state.seats > 1) {
                             key(state.sequence) { PlayAnyway("$count · $reason", proceed) }
                         }
-                        val skip = if (everyone) "Next" else "Skip for everyone"
-                        PlayerButton(ButtonAction(skip, next, PlayerIcons.SkipNext))
+                        if (next != null) {
+                            val skip = if (everyone) "Next" else "Skip for everyone"
+                            PlayerButton(ButtonAction(skip, next, PlayerIcons.SkipNext))
+                        }
                     } else if (canRequest) {
                         Actions(listOf(ButtonAction("Request pause", request, primary = true)))
                     }

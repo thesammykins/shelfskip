@@ -95,6 +95,7 @@ internal fun SubtitleSection(
     Picker("Subtitle language", languages.subtitles, ::languageOptions, ::languageName) {
         onLanguages(languages.copy(subtitles = it))
     }
+    SubtitleProviderRow(playback.subtitleProvider) { onPlayback(playback.copy(subtitleProvider = it)) }
     Picker("Subtitle size", style.size, { SubtitleStyle.Size.entries }, {
         if (it == SubtitleStyle.Size.ExtraLarge) "Extra large" else it.name
     }) { update(style.copy(size = it)) }

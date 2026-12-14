@@ -1,10 +1,18 @@
 package com.sammykins.player
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.sammykins.player.core.tvhome.TvHome
 import com.sammykins.player.shared.MediaApplication
 
 class PlayerApplication : MediaApplication() {
     val tvHome: TvHome by lazy { TvHome(this) }
 
-    override fun onSignOut() = tvHome.connect(null)
+    internal var playback by mutableStateOf<TouchPlayback?>(null)
+
+    override fun onSignOut() {
+        playback = null
+        tvHome.connect(null)
+    }
 }

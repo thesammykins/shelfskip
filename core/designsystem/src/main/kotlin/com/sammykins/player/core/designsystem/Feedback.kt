@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -35,10 +36,12 @@ class Feedback internal constructor(
     private val haptics: HapticFeedback,
 ) {
     private var pool: SoundPool? = null
-    private var samples = emptyMap<Int, Int>()
+    private val samples = mutableMapOf<Int, Int>()
+    private var pendingArrival: Int? = null
+    private var arrivalDeadline = 0L
     private var stream = 0
 
-    internal fun start() {
+    internal fun start(motion: Boolean) {
         val attributes =
             AudioAttributes
                 .Builder()
@@ -51,13 +54,34 @@ class Feedback internal constructor(
                 .setMaxStreams(1)
                 .setAudioAttributes(attributes)
                 .build()
-        val notes = listOf(R.raw.step, R.raw.tap, R.raw.open, R.raw.back, R.raw.splice, R.raw.overture)
-        // SoundPool decodes asynchronously. A play before its sample is ready drops rather than queuing.
-        samples = notes.associateWith { sounds.load(context, it, 1) }
         pool = sounds
+        val loading = mutableMapOf<Int, Int>()
+        sounds.setOnLoadCompleteListener { source, sample, status ->
+            if (source !== pool) return@setOnLoadCompleteListener
+            val note = loading.remove(sample) ?: return@setOnLoadCompleteListener
+            if (status == 0) samples[note] = sample
+            if (pendingArrival == note) {
+                pendingArrival = null
+                if (status == 0 && SystemClock.elapsedRealtime() < arrivalDeadline) play(note, null)
+            }
+        }
+
+        fun load(note: Int) {
+            loading[sounds.load(context, note, 1)] = note
+        }
+        // OpeningHome skips the welcome with animations off. Keep the navigation cues available.
+        if (motion) {
+            load(R.raw.splice)
+            load(R.raw.overture)
+        }
+        if (!touch) load(R.raw.step)
+        load(R.raw.tap)
+        load(R.raw.open)
+        load(R.raw.back)
     }
 
     internal fun stop() {
+        pendingArrival = null
         if (stream != 0) pool?.stop(stream)
         stream = 0
     }
@@ -66,9 +90,10 @@ class Feedback internal constructor(
         stop()
         pool?.release()
         pool = null
+        samples.clear()
     }
 
-    internal fun arrive(firstSignIn: Boolean) = play(if (firstSignIn) R.raw.overture else R.raw.splice, null)
+    internal fun arrive(reveal: Boolean) = play(if (reveal) R.raw.overture else R.raw.splice, null)
 
     fun move(event: KeyEvent) {
         if (event.nativeKeyEvent.repeatCount == 0) play(Cue.Move)
@@ -100,11 +125,19 @@ class Feedback internal constructor(
         note: Int,
         haptic: HapticFeedbackType?,
     ) {
+        pendingArrival = null
         val sounds = pool ?: return
         if (context.getSystemService(AudioManager::class.java)?.isMusicActive != false) return
         if (touch && haptic != null) haptics.performHapticFeedback(haptic)
         if (Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 1) == 0) return
-        stream = sounds.play(samples.getValue(note), 1f, 1f, 1, 0, 1f)
+        val sample = samples[note]
+        if (sample != null) {
+            stream = sounds.play(sample, 1f, 1f, 1, 0, 1f)
+        } else if (haptic == null) {
+            // A cached Home can beat the decoder. Only the welcome may catch up during the fade.
+            pendingArrival = note
+            arrivalDeadline = SystemClock.elapsedRealtime() + 160
+        }
     }
 }
 
@@ -112,13 +145,14 @@ class Feedback internal constructor(
 internal fun rememberFeedback(
     input: Input,
     playbackActive: Boolean,
+    motion: Boolean,
 ): Feedback {
     val context = LocalContext.current.applicationContext
     val haptics = LocalHapticFeedback.current
     val feedback = remember(context, input, haptics) { Feedback(context, input == Input.Touch, haptics) }
     if (!LocalInspectionMode.current && !playbackActive) {
-        LifecycleResumeEffect(feedback) {
-            feedback.start()
+        LifecycleResumeEffect(feedback, motion) {
+            feedback.start(motion)
             onPauseOrDispose { feedback.release() }
         }
     }

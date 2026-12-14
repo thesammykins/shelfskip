@@ -167,7 +167,7 @@ private fun QualityPreview(
     }
 }
 
-@Preview(widthDp = 560, heightDp = 480)
+@Preview(widthDp = 560, heightDp = 560)
 @Composable
 private fun LanguagesPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,

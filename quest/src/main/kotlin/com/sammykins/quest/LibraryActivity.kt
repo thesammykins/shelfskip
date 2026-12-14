@@ -259,12 +259,18 @@ class LibraryActivity : ComponentActivity() {
                 entryProvider {
                     entry<Home> {
                         var arrival by remember { mutableStateOf<HomeArrival?>(null) }
+
+                        fun arrive(welcome: HomeArrival) {
+                            if (cached != null) return
+                            arrival = welcome.takeIf { freshLaunch }
+                            freshLaunch = false
+                        }
+
                         if (server == null) {
                             OnboardingRoute(
                                 session,
                                 onConnect = { (active, name, welcome), choose ->
-                                    arrival = welcome.takeIf { freshLaunch }
-                                    freshLaunch = false
+                                    arrive(welcome)
                                     userName = name
                                     switchServer = choose
                                     storageId = active.storageId
@@ -275,10 +281,12 @@ class LibraryActivity : ComponentActivity() {
                                     cached = null
                                 },
                                 onDownloads = {
+                                    freshLaunch = false
                                     storageId = it
                                     back.add(Downloads)
                                 },
-                                onCachedHome = { snapshot, offlineId ->
+                                onCachedHome = { (snapshot, offlineId, welcome) ->
+                                    if (welcome != null) arrive(welcome)
                                     cached = snapshot
                                     if (snapshot == null) actions.finish(offlineId = offlineId)
                                 },

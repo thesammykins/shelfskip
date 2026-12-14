@@ -91,6 +91,8 @@ internal class PlayerModel(
         }
     }
 
+    private val languages = LanguagePreferences(context, serverId).defaults
+    val subtitleLanguage = languages.subtitles
     val engine =
         OriginalPlayback(
             context,
@@ -98,7 +100,7 @@ internal class PlayerModel(
             startMs,
             output,
             onMissing = if (server != null && streamPart != null) ({ recover(server, streamPart) }) else null,
-            languages = LanguagePreferences(context, serverId).defaults,
+            languages = languages,
             showTracks =
                 (title.kind as? TitleKind.Episode)?.showId?.let {
                     ShowTrackPreferences(

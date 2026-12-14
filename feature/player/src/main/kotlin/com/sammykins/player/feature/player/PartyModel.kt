@@ -86,6 +86,8 @@ class PartyModel internal constructor(
     private var work: Job? = null
     private var index = -1
     private var current: PartyQueue? = null
+    private var following by mutableStateOf<PartyQueue?>(null)
+    internal val hasNext get() = following != null
     private var pending: PartyQueue? = null
     private var selected: LocalOriginal? = null
     private var autoplay = false
@@ -166,6 +168,18 @@ class PartyModel internal constructor(
                                     } else {
                                         current = pending
                                         screen = PartyState.Watching(original, index)
+                                        following = null
+                                        val queue = requireNotNull(current)
+                                        work =
+                                            viewModelScope.launch {
+                                                try {
+                                                    following = withContext(Dispatchers.IO) { queue.next(server) }
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (_: Exception) {
+                                                    // A failed lookahead must not interrupt playback. Retry at the end.
+                                                }
+                                            }
                                     }
                                 }
 
@@ -435,14 +449,16 @@ class PartyModel internal constructor(
         val session = room ?: return
         if (!session.host || joined?.state?.sequence != sequence) return
         val queue = current ?: return
-        val previous = screen as? PartyState.Watching ?: return
+        if (screen !is PartyState.Watching) return
+        val next = following
+        if (!automatic && next == null) return
         session.pause(sequence)
         status(Participation.Matching)
-        fetch({ queue.next(server) }) { next ->
-            when {
-                next != null -> prepare(next, true)
-                automatic -> session.close()
-                else -> screen = PartyState.Problem("Last item in the queue") { screen = previous }
+        if (next != null) {
+            prepare(next, true)
+        } else {
+            fetch({ queue.next(server) }) { result ->
+                if (result == null) session.close() else prepare(result, true)
             }
         }
     }

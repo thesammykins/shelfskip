@@ -79,11 +79,14 @@ fun Timeline(
     modifier: Modifier = Modifier,
     preview: (@Composable () -> Unit)? = null,
     onPick: ((fraction: Float, done: Boolean) -> Unit)? = null,
+    onCancelPick: () -> Unit = {},
+    scrubKey: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     // On a touch screen a tap jumps to its spot and a drag scrubs along, reported through [onPick].
     val pick by rememberUpdatedState(onPick)
+    val cancelPick by rememberUpdatedState(onCancelPick)
     val at = shown.coerceIn(0f, 1f)
     val touchPick =
         if (touch() && onPick != null) {
@@ -97,7 +100,7 @@ fun Timeline(
                     }
                 }.pointerInput(Unit) {
                     detectTapGestures { pick?.invoke((it.x / size.width).coerceIn(0f, 1f), true) }
-                }.pointerInput(Unit) {
+                }.pointerInput(scrubKey) {
                     var at = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -105,7 +108,7 @@ fun Timeline(
                             pick?.invoke(at, false)
                         },
                         onDragEnd = { pick?.invoke(at, true) },
-                        onDragCancel = { pick?.invoke(at, true) },
+                        onDragCancel = { cancelPick() },
                     ) { change, _ ->
                         change.consume()
                         at = (change.position.x / size.width).coerceIn(0f, 1f)
@@ -305,6 +308,7 @@ fun ToolbarButton(
     label: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDescription: String? = if (label == null) icon.name else null,
 ) {
     val colors = MaterialTheme.colorScheme
     ClickSurface(
@@ -328,7 +332,7 @@ fun ToolbarButton(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(icon, contentDescription = if (label == null) icon.name else null, Modifier.size(22.dp))
+                Icon(icon, contentDescription, Modifier.size(22.dp))
                 if (label != null) PlayerText(label, style = PlayerTheme.type.label, maxLines = 1)
             }
         }

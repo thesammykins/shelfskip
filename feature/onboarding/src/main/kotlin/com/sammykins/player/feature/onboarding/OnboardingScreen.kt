@@ -51,7 +51,6 @@ import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
-import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.HomeUser
 
 /**
@@ -64,7 +63,7 @@ fun OnboardingRoute(
     onConnect: (Connection, switchServer: (() -> Unit)?) -> Unit,
     onDownloads: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onCachedHome: (HomeSnapshot?, offlineId: String?) -> Unit = { _, _ -> },
+    onCachedHome: (CachedHome) -> Unit = {},
     show: Boolean = true,
 ) {
     val model = viewModel { OnboardingViewModel(session) }
@@ -73,11 +72,11 @@ fun OnboardingRoute(
         model.connected.collect { connection ->
             onConnect(connection, model.switchServer)
             // The sign-in model stays on the Home back stack after this route leaves composition.
-            model.cachedHome.value = OnboardingViewModel.CachedHome()
+            model.cachedHome.value = CachedHome()
         }
     }
     LaunchedEffect(model, onDownloads) { model.downloads.collect(onDownloads) }
-    LaunchedEffect(model, onCachedHome) { model.cachedHome.collect { onCachedHome(it.snapshot, it.offlineId) } }
+    LaunchedEffect(model, onCachedHome) { model.cachedHome.collect(onCachedHome) }
     if (!show) return
     val feedback = PlayerTheme.feedback
     BackHandler(
