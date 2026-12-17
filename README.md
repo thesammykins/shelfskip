@@ -1,6 +1,6 @@
 # Shelfskip
 
-**An open-source Plex client for Android TV, Google TV, phones, foldables and tablets.**
+**An open-source Plex client for Android TV, Google TV, phones, foldables, tablets and Android XR, with an experimental [Meta Quest 3 app](#meta-quest-3).**
 
 Watch movies and TV shows from your Plex Media Server, save a season for a trip or watch with friends. You’ll need a Plex account with access to a server.
 
@@ -10,7 +10,7 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 
 ![Google TV with Inside Orion selected in Continue Watching and 31 minutes left](docs/screenshots/tv.webp)
 
-*All six screenshots show a [0.1.202](https://github.com/thesammykins/shelfskip/releases/tag/build-202) demo build running on Android emulators with a fictional library and NASA artwork.*
+*The Android screenshots show a [0.1.202](https://github.com/thesammykins/shelfskip/releases/tag/build-202) demo build running on emulators with a fictional library and NASA artwork. [See all five Quest rooms](#meta-quest-3).*
 
 ## Find something you can finish
 
@@ -59,7 +59,7 @@ Two people can connect directly over a local network or private VPN. For a group
 
 Hosted parties use end-to-end encrypted playback messages and 24-character invites. If you still use 12-character invites, finish active parties before updating the relay and all devices together. See [how to join and what you share](party-server/README.md).
 
-## Android XR, glasses and Meta Quest 3
+## Android XR and glasses
 
 Use the standard Android APK in Android XR Home Space.
 
@@ -69,7 +69,22 @@ With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the T
 
 ![Glasses profile on the Google TV emulator with an inset shelf and a navigation rail](docs/screenshots/glasses.webp)
 
-On **Meta Quest 3**, the [experimental immersive build](https://github.com/thesammykins/shelfskip/releases/tag/build-237) lets you watch in Passthrough, Cinema, Theatre, Living room, Gold Class or IMAX. Choose **Browse** to open your library during playback and **Video** to return to the film. For side-by-side or over-under video, use **3D** to override the format Shelfskip detects.
+## Meta Quest 3
+
+[Download the experimental Quest 0.1.237 APK](https://github.com/thesammykins/shelfskip/releases/download/build-237/shelfskip-quest.apk) · [Release notes and checksums](https://github.com/thesammykins/shelfskip/releases/tag/build-237)
+
+Watch in your own space with **Passthrough** or take a seat in one of five rooms. Choose **Browse** to open your library during playback and **Video** to return to the film. For side-by-side or over-under video, use **3D** to override the format Shelfskip detects.
+
+These views are rendered from the room models and baked lighting in the released Quest APK. The screens show [NASA’s Orion Nebula](https://images.nasa.gov/details/PIA01322) for comparison. These are off-device renders, not headset captures.
+
+![Gold Class with leather recliners, side tables and red curtains](docs/screenshots/quest-gold-class.webp)
+*Gold Class*
+
+| Cinema | IMAX |
+| --- | --- |
+| ![Cinema with a stepped stage and wall speakers](docs/screenshots/quest-cinema.webp) | ![IMAX screen above rows of blue seats](docs/screenshots/quest-imax.webp) |
+| **Theatre** | **Living room** |
+| ![Theatre with floor speakers, acoustic panels and a recliner](docs/screenshots/quest-theatre.webp) | ![Living room overlooking the city at dusk](docs/screenshots/quest-living-room.webp) |
 
 We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208) on a headset. Stay on 208 if you prefer separate windows. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
 
