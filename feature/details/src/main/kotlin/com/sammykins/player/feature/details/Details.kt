@@ -293,15 +293,17 @@ internal class DetailsModel(
                         val rows = downloads.all.first()
                         val free = downloads.space(DownloadVolume.Internal)?.freeBytes
                         plans =
-                            DownloadQuality.entries.associateWith { output ->
-                                seasonPlan(
-                                    name,
-                                    parts,
-                                    { title, part -> request(title, part, output) },
-                                    rows,
-                                    free,
-                                    output,
-                                )
+                            withContext(Dispatchers.IO) {
+                                DownloadQuality.entries.associateWith { output ->
+                                    seasonPlan(
+                                        name,
+                                        parts,
+                                        { title, part -> request(title, part, output) },
+                                        rows,
+                                        free,
+                                        output,
+                                    )
+                                }
                             }
                         saving = known
                         plans.getValue(downloadQuality)

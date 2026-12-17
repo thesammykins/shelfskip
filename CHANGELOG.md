@@ -1,12 +1,20 @@
 # Shelfskip changes
 
+## [0.1.242](https://github.com/thesammykins/shelfskip/releases/tag/build-242) (Android)
+
+- If a playlist repeats a film or episode, Shelfskip plays it each time and shows one card for the title.
+- When you mark a title watched or unwatched, Downloads now reflects that choice.
+- Season download estimates account for the part of an original you’ve already saved to internal storage, provided the source still matches.
+- Up Next uses the current episode order across libraries. Offline, it can pick up a missing episode you downloaded later instead of skipping past it.
+- Shelfskip refreshes Collections when libraries change and drops stale links between copies after you rematch a show in Plex.
+
 ## [0.1.237](https://github.com/thesammykins/shelfskip/releases/tag/build-237) (experimental, Quest 3 only)
 
 - Watch in Passthrough or choose Cinema, Theatre, Living room, Gold Class or IMAX. Adjust your seat and use hand tracking to move the library panel.
 - Choose **Browse** while a film plays, then **Video** to return to it.
 - Play side-by-side and over-under films in 3D. Shelfskip keeps Plex’s format hints when you download an original. Choose **3D** to change the format manually.
 
-We haven’t tested the upgrade from 0.1.208 on a physical headset. Android stays on 0.1.208.
+We haven’t tested the upgrade from 0.1.208 on a physical headset.
 
 ## [0.1.208](https://github.com/thesammykins/shelfskip/releases/tag/build-208)
 

@@ -316,7 +316,10 @@ open class LibraryActivity : ComponentActivity() {
         val watched: suspend (Title, Boolean) -> Unit = { title, value ->
             val active = checkNotNull(server)
             withContext(Dispatchers.IO) {
-                PlaybackProgress(applicationContext, active.storageId).changeWatched { active.setWatched(title, value) }
+                PlaybackProgress(
+                    applicationContext,
+                    active.storageId,
+                ).changeWatched(value) { active.setWatched(title, value) }
             }
         }
         LaunchedEffect(app.chooseVersion, server) {

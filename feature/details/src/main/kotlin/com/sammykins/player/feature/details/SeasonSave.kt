@@ -3,6 +3,7 @@ package com.sammykins.player.feature.details
 import com.sammykins.player.core.downloads.Download
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.OriginalPart
+import com.sammykins.player.core.downloads.resumableBytes
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.Title
@@ -39,9 +40,10 @@ internal sealed interface SeasonSave {
         val noOriginal: Int,
         val freeBytes: Long?,
         val quality: DownloadQuality = DownloadQuality.Original,
+        private val resumed: Map<Pair<Title, MediaPart>, Long> = emptyMap(),
     ) : SeasonSave {
         fun bytes(episode: Pair<Title, MediaPart>) =
-            quality.estimate(episode.first.durationMs, requireNotNull(episode.second.size))
+            quality.estimate(episode.first.durationMs, requireNotNull(episode.second.size)) - (resumed[episode] ?: 0L)
 
         val neededBytes: Long = missing.sumOf(::bytes)
         val fits: Boolean get() = freeBytes != null && neededBytes <= freeBytes
@@ -70,10 +72,20 @@ internal fun seasonPlan(
     free: Long?,
     quality: DownloadQuality,
 ): SeasonSave.Plan {
-    val states = rows.associate { it.part to it.state }
+    val downloads = rows.associateBy { it.part }
+    val resumed = mutableMapOf<Pair<Title, MediaPart>, Long>()
     val missing = mutableListOf<Pair<Title, MediaPart>>()
     var saved = 0
     var noOriginal = 0
+    // Waiting jobs may restart from zero. Only deduct a partial once we match its current source.
+    var reserved =
+        rows.sumOf {
+            when (val state = it.state) {
+                DownloadState.Queued, is DownloadState.WaitingForUnmetered -> it.part.size
+                is DownloadState.Downloading -> (it.part.size - state.bytes).coerceAtLeast(0)
+                else -> 0L
+            }
+        }
     // Two episodes can share a file, such as a double episode; queue it once.
     val planned = mutableSetOf<OriginalPart>()
     for ((episode, part) in episodes) {
@@ -82,24 +94,23 @@ internal fun seasonPlan(
             continue
         }
         val original = key(episode, part)
-        val state = states[original]
-        when {
-            !planned.add(original) -> saved++
-            state == null || state is DownloadState.Failed -> missing += episode to part
-            else -> saved++
+        val row = downloads[original]
+        if (!planned.add(original)) {
+            saved++
+            continue
         }
-    }
-    // Downloads already under way take their remaining bytes from the same space.
-    val reserved =
-        rows.sumOf {
-            when (val state = it.state) {
-                DownloadState.Queued -> it.part.size
-                is DownloadState.WaitingForUnmetered -> (it.part.size - state.bytes).coerceAtLeast(0)
-                is DownloadState.Downloading -> (it.part.size - state.bytes).coerceAtLeast(0)
-                else -> 0L
+        if (row != null && row.state !is DownloadState.Failed) {
+            if (row.state == DownloadState.Queued || row.state is DownloadState.WaitingForUnmetered) {
+                reserved -= row.resumableBytes(episode, part)
             }
+            saved++
+            continue
         }
-    return SeasonSave.Plan(name, missing, saved, noOriginal, free?.let { it - reserved }, quality)
+        val item = episode to part
+        missing += item
+        if (row != null) resumed[item] = row.resumableBytes(episode, part)
+    }
+    return SeasonSave.Plan(name, missing, saved, noOriginal, free?.let { it - reserved }, quality, resumed)
 }
 
 /** Bytes as gigabytes with one decimal, as storage is sold. */

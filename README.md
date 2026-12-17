@@ -31,7 +31,7 @@ In landscape on a tablet, the shelves stretch across the screen and navigation s
 
 ## Getting started
 
-Install the APK for your device. For updates, download the same APK from [GitHub Releases](https://github.com/thesammykins/shelfskip/releases/latest) and install it over the previous version. The in-app update check uses a separate testing channel. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
+For updates, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) or the separate [experimental Quest APK](https://github.com/thesammykins/shelfskip/releases/tag/build-237) and install it over the previous version. The in-app update check uses a separate testing channel. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
@@ -47,7 +47,7 @@ When Plex has several copies of a title, Shelfskip considers your display, hardw
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
-Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
+Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. On Android, if you resume an original on internal storage, the estimate counts only the bytes left to download when the source still matches. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
 
 If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
 

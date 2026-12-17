@@ -592,7 +592,10 @@ class MainActivity : ComponentActivity() {
     ) {
         val active = server
         withContext(Dispatchers.IO) {
-            PlaybackProgress(applicationContext, active.storageId).changeWatched { active.setWatched(title, watched) }
+            PlaybackProgress(
+                applicationContext,
+                active.storageId,
+            ).changeWatched(watched) { active.setWatched(title, watched) }
         }
     }
 

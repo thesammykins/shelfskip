@@ -52,6 +52,7 @@ data class Download(
     /** Waiting in, or being transferred by, the one job that saves a batch such as a season. */
     val batch: Boolean = false,
     val size: Long = part.size,
+    internal val partialFile: Path? = null,
 ) {
     val downloadedAtMs get() = (state as? DownloadState.Ready)?.lastModifiedMs ?: 0L
 }

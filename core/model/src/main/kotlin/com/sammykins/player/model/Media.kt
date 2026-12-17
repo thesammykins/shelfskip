@@ -88,13 +88,14 @@ val Title.destination: Destination?
 data class TitleGroup(
     val title: Title,
     val items: List<Title>,
+    private val entries: List<Title> = items,
 ) {
     init {
         require(title.kind is TitleKind.Collection || title.kind is TitleKind.Playlist)
     }
 
-    /** The titles Play can start straight away: movies and episodes. Shows and seasons only open. */
-    val playable: List<Title> get() = items.filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Episode }
+    /** Playlists can repeat a movie or episode even though it has only one card. */
+    val playable: List<Title> get() = entries.filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Episode }
 }
 
 /** An image on the server. Only `core:plex` turns it into a URL. */

@@ -162,7 +162,10 @@ class PlaybackProgress(
 
     /** Serialize the Plex write with sync. A refusal leaves the bookmark intact. The player's
      * channel may still hold an older pause, even after the player has closed. */
-    fun changeWatched(write: () -> List<String>) {
+    fun changeWatched(
+        watched: Boolean,
+        write: () -> List<String>,
+    ) {
         synchronized(syncLock) {
             val ids = write()
             synchronized(LOCK) {
@@ -171,7 +174,7 @@ class PlaybackProgress(
                 for (id in ids) {
                     val key = "$prefix$id"
                     edit
-                        .putLong("$key$POSITION", 0)
+                        .putLong("$key$POSITION", if (watched) WATCHED else 0)
                         .putLong("$key$MANUAL", now)
                         .remove("$key$AT")
                         .remove("$key$LATEST")

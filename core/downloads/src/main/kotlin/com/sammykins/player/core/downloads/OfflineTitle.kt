@@ -137,6 +137,24 @@ fun Download.matchesSource(current: MediaPart): Boolean =
     (current.size == null || current.size == part.size) &&
         (snapshot.metadata().opt("source") as? String)?.let { it == current.sourceStamp() } != false
 
+/** Read off the main thread. Unlike playback, a retry needs positive evidence of the same source. */
+fun Download.resumableBytes(
+    title: Title,
+    current: MediaPart,
+): Long {
+    if (volume != DownloadVolume.Internal || part.quality != DownloadQuality.Original) return 0
+    val file = partialFile?.toFile() ?: return 0
+    val bytes = file.length()
+    if (bytes !in 1 until part.size || !file.isFile || !file.canRead() || !file.canWrite()) return 0
+    val saved = snapshot.metadata()
+    if (saved.opt("source") != current.sourceStamp() || saved.opt("guid") != title.guid ||
+        saved.opt("rendition") != current.rendition || saved.opt("titleId") != part.titleAndPart.first
+    ) {
+        return 0
+    }
+    return bytes
+}
+
 fun Download.stereoHint(): StereoLayout? {
     if (part.quality != DownloadQuality.Original) return null
     val name = snapshot.metadata().opt("stereo") as? String ?: return null
@@ -202,31 +220,45 @@ fun Download.offlineTitle(): OfflineTitle {
 }
 
 /**
- * The saved episode that plays after [current]: the one its snapshot named, ready on the same server.
+ * Prefer the consecutive episode if it filled a gap in the snapshot, otherwise the one the snapshot named.
  * A missing episode in between gives null, so a series never skips ahead. The same quality comes first,
  * then the original, then any other conversion.
  */
 fun List<Download>.nextEpisode(current: Download): Download? {
     val episode = current.offlineTitle().episode ?: return null
     val next = episode.next ?: return null
-    return filter { row ->
-        row.id != current.id &&
-            row.part.serverId == current.part.serverId &&
-            row.state is DownloadState.Ready &&
-            row.offlineTitle().let { saved ->
-                saved.titleId == next.titleId ||
-                    (
-                        next.episode != null &&
-                            saved.episode?.showId == episode.showId &&
-                            saved.episode.season == next.season &&
-                            saved.episode.episode == next.episode
-                    )
-            }
-    }.minByOrNull {
-        when (it.part.quality) {
-            current.part.quality -> 0
-            DownloadQuality.Original -> 1
-            else -> 2
+    val ready =
+        filter { row ->
+            row.id != current.id &&
+                row.part.serverId == current.part.serverId &&
+                row.state is DownloadState.Ready
         }
+    val quality =
+        compareBy<Download> {
+            when (it.part.quality) {
+                current.part.quality -> 0
+                DownloadQuality.Original -> 1
+                else -> 2
+            }
+        }
+    val consecutive = episode.episode?.plus(1)
+    if (episode.season != null && consecutive != null &&
+        (next.season != episode.season || (next.episode != null && next.episode > consecutive))
+    ) {
+        ready
+            .filter {
+                val saved = it.offlineTitle().episode
+                saved?.showId == episode.showId && saved.season == episode.season && saved.episode == consecutive
+            }.minWithOrNull(quality)
+            ?.let { return it }
     }
+    return ready
+        .filter {
+            val saved = it.offlineTitle()
+            saved.titleId == next.titleId ||
+                (
+                    next.episode != null && saved.episode?.showId == episode.showId &&
+                        saved.episode.season == next.season && saved.episode.episode == next.episode
+                )
+        }.minWithOrNull(quality)
 }

@@ -579,14 +579,15 @@ class PlexServer internal constructor(
                         else -> null
                     }
                 }
-        val index = records.firstOrNull()?.let { copyIndexes[it.type]?.takeIf(CopyIndex::isFresh)?.groups }.orEmpty()
+        val cached = records.firstOrNull()?.let { copyIndexes[it.type] }
+        val index = cached?.takeIf { it.matches(records) }?.groups.orEmpty()
         return LibraryPage(records.mergedTitles(index), next, end, records, matches, index)
     }
 
     /** Reconcile a visible page against the complete identity graph without holding up its first paint. */
     fun mergeLibraryCopies(page: LibraryPage): LibraryPage {
         val kind = page.records.firstOrNull()?.type ?: return page
-        val index = copyIndex(kind)
+        val index = copyIndex(kind, page.records)
         if (index === page.copyIndex) return page
         return LibraryPage(
             page.records.mergedTitles(index),
@@ -1032,15 +1033,18 @@ class PlexServer internal constructor(
      */
     fun browseSections(): List<LibrarySection> =
         runBlocking(Dispatchers.IO) {
-            // The three lists come from separate requests, so they load side by side.
-            val collections = async { collections().isNotEmpty() }
             val playlists = async { playlists().isNotEmpty() }
+            // sections() invalidates a stale collection listing before we decide whether to show it.
             sections().filter { it.kind != SectionKind.Other }.groupBy { it.kind }.map { (kind, sections) ->
                 sections.singleOrNull()
                     ?: LibrarySection("merged:$kind", if (kind == SectionKind.Movies) "Movies" else "TV Shows", kind)
             } +
                 listOfNotNull(
-                    LibrarySection(COLLECTIONS, "Collections", SectionKind.Collections).takeIf { collections.await() },
+                    LibrarySection(
+                        COLLECTIONS,
+                        "Collections",
+                        SectionKind.Collections,
+                    ).takeIf { collections().isNotEmpty() },
                     LibrarySection(PLAYLISTS, "Playlists", SectionKind.Playlists).takeIf { playlists.await() },
                 )
         }
@@ -1097,11 +1101,13 @@ class PlexServer internal constructor(
                 is TitleKind.Playlist -> true
                 else -> throw IllegalArgumentException("Not a collection or video playlist")
             }
-        return TitleGroup(title, groupItems(id, playlist))
+        val rows = groupRows(id, playlist)
+        val cards = rows.groupItems()
+        return TitleGroup(title, cards, if (playlist) rows.map { it.title() } else cards)
     }
 
     /** The count shown on the collection screen. Plex's listing counts the copies separately. */
-    fun collectionSize(id: String): Int = groupItems(id, playlist = false).size
+    fun collectionSize(id: String): Int = groupRows(id, playlist = false).groupItems().size
 
     /** Queue entries are positional. Unlike the catalog, a queue must retain repeated titles. */
     fun playlistEntries(id: String): List<Title> = groupRows(id, playlist = true).map { it.title() }
@@ -1120,13 +1126,9 @@ class PlexServer internal constructor(
                 .build(),
         ).rows("Metadata")
 
-    private fun groupItems(
-        id: String,
-        playlist: Boolean,
-    ): List<Title> =
-        groupRows(id, playlist)
-            // Matched copies of one title in two libraries become one card, as in Library.
-            .copyGroups()
+    private fun List<JsonObject>.groupItems(): List<Title> =
+        // Matched copies of one title in two libraries become one card, as in Library.
+        copyGroups()
             .map { it.mergedTitle() }
             .filter { it.kind !is TitleKind.Other }
             // A playlist can list a title twice; screens key cards by title.
@@ -1189,19 +1191,27 @@ class PlexServer internal constructor(
 
     private data class CopyIndex(
         val groups: Map<String, List<String>>,
+        val identities: Map<String, List<String>>,
     ) {
         private val created = System.nanoTime()
 
         val isFresh get() = System.nanoTime() - created < 300_000_000_000L
+
+        // A rematch can invalidate a cached link before the section counters change.
+        fun matches(records: List<LibraryRecord>): Boolean =
+            isFresh && records.all { row -> identities[row.title.id]?.let { it == row.identities } ?: true }
     }
 
     private val copyIndexes = ConcurrentHashMap<String, CopyIndex>()
 
     // Plex filters only primary GUIDs. Read secondary IDs too, without artwork, files or summaries.
-    private fun copyIndex(kind: String): Map<String, List<String>> =
+    private fun copyIndex(
+        kind: String,
+        records: List<LibraryRecord> = emptyList(),
+    ): Map<String, List<String>> =
         requireNotNull(
             copyIndexes.compute(kind) { _, previous ->
-                previous?.takeIf(CopyIndex::isFresh) ?: CopyIndex(readCopyIndex(kind))
+                previous?.takeIf { it.matches(records) } ?: readCopyIndex(kind)
             },
         ).groups
 
@@ -1240,7 +1250,7 @@ class PlexServer internal constructor(
         val identities = row.identities()
     }
 
-    private fun readCopyIndex(kind: String): Map<String, List<String>> {
+    private fun readCopyIndex(kind: String): CopyIndex {
         val records =
             libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey) {
                 addQueryParameter(
@@ -1255,13 +1265,17 @@ class PlexServer internal constructor(
                     ).joinToString(","),
                 )
             }
-        return buildMap {
-            for (group in records.copyGroups(CopyKey::id, CopyKey::identities)) {
-                if (group.size < 2) continue
-                val ids = group.map(CopyKey::id)
-                ids.forEach { put(it, ids) }
+        val groups = mutableMapOf<String, List<String>>()
+        val identities = mutableMapOf<String, List<String>>()
+        for (group in records.copyGroups(CopyKey::id, CopyKey::identities)) {
+            if (group.size < 2) continue
+            val ids = group.map(CopyKey::id)
+            for (copy in group) {
+                groups[copy.id] = ids
+                identities[copy.id] = copy.identities
             }
         }
+        return CopyIndex(groups, identities)
     }
 
     private fun copies(row: JsonObject): List<String> {
@@ -1306,19 +1320,13 @@ class PlexServer internal constructor(
         if (episode.text("type") != "episode") return null
         val season = episode.text("parentRatingKey") ?: return null
         val index = episode.text("index")?.toIntOrNull() ?: return null
-        val later = { rows: List<JsonObject>, after: Int ->
-            rows
-                .filter { (it.text("index")?.toIntOrNull() ?: -1) > after }
-                .minByOrNull { it.text("index")!!.toInt() }
-        }
-        later(metadata(season, true), index)?.let { return it.title() }
+        children(season).firstOrNull { ((it.kind as? TitleKind.Episode)?.episode ?: -1) > index }?.let { return it }
         val seasonIndex = episode.text("parentIndex")?.toIntOrNull() ?: return null
         val show = episode.text("grandparentRatingKey") ?: return null
         if (seasonIndex == 0) return null
-        val nextSeason = later(metadata(show, true), seasonIndex) ?: return null
-        return metadata(requireNotNull(nextSeason.text("ratingKey")), true)
-            .minByOrNull { it.text("index")?.toIntOrNull() ?: Int.MAX_VALUE }
-            ?.title()
+        val nextSeason =
+            children(show).firstOrNull { ((it.kind as? TitleKind.Season)?.index ?: -1) > seasonIndex } ?: return null
+        return children(nextSeason.id).minByOrNull { (it.kind as? TitleKind.Episode)?.episode ?: Int.MAX_VALUE }
     }
 
     /** [id]'s trailers and other extras, grouped by kind with trailers first, in the server's order within a kind. */

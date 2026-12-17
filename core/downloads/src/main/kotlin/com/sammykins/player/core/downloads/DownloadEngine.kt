@@ -40,8 +40,7 @@ class DownloadEngine internal constructor(
     suspend fun list(batchOnly: Boolean = false): List<Download> =
         withContext(Dispatchers.IO) { store.queue(batchOnly).map(::snapshot) }
 
-    internal fun partialBytes(row: Download): Long =
-        directory(row.volume)?.resolve("${row.id}.part")?.sizeIfPresent() ?: 0L
+    internal fun partialBytes(row: Download): Long = row.partialFile?.sizeIfPresent() ?: 0L
 
     // Room reloads posters only on table changes. Mounts and transfer progress can change without one.
     private val ticks =
@@ -303,6 +302,7 @@ class DownloadEngine internal constructor(
             state,
             row.batch,
             row.convertedBytes ?: row.part.size,
+            root?.resolve("${row.id}.part"),
         )
     }
 
