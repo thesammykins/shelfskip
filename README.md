@@ -10,7 +10,7 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 
 ![Google TV with Inside Orion selected in Continue Watching and 31 minutes left](docs/screenshots/tv.webp)
 
-*The Android screenshots show a [0.1.202](https://github.com/thesammykins/shelfskip/releases/tag/build-202) demo build running on emulators with a fictional library and NASA artwork. [See all five Quest rooms](#meta-quest-3).*
+*The Android screenshots show the [0.1.242 Home screen](https://github.com/thesammykins/shelfskip/tree/49c79d099234770cafd453c321de9f54d86bcc3b7d078ec58015986950b79457) running on emulators with a fictional library and NASA artwork. [See all five Quest rooms](#meta-quest-3).*
 
 ## Find something you can finish
 
@@ -113,7 +113,7 @@ Shelfskip’s source is licensed under [GPL-3.0-or-later](LICENSE). The immersiv
 <details>
 <summary>Screenshot credits and devices</summary>
 
-The demo uses the [build-202](https://github.com/thesammykins/shelfskip/tree/build-202) Home screen with sample data in place of Plex. Google TV, the Glasses profile, Pixel 9, Pixel 9 Pro Fold and Pixel Tablet ran on Android 16 emulators. The landscape and window controls in the Android XR screenshot are part of Google’s Android 14 XR emulator. The images don’t show a physical headset or a view through the lenses.
+The 0.1.242 demo uses the same Home UI as the Android release candidate with sample data in place of Plex. Google TV, the Glasses profile, Pixel 9, Pixel 9 Pro Fold and Pixel Tablet ran on Android 16 emulators. The landscape and window controls in the Android XR screenshot are part of Google’s Android 14 XR emulator. The images don’t show a physical headset or a view through the lenses.
 
 Library artwork comes from the [NASA Image and Video Library](https://images.nasa.gov/).
 
