@@ -75,14 +75,14 @@ We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github
 
 ## Build from source
 
-Install JDK 21 and the Android SDK with Platform 37.2, Build Tools 36.0.0 and Platform Tools. Set `ANDROID_HOME` to the SDK directory and put its `platform-tools` directory on your `PATH`. With one device connected and USB or wireless debugging authorised, run these commands from the repository root:
+Install JDK 21 and the Android SDK with Platform 37.2, Build Tools 36.0.0, Platform Tools and NDK 27.0.12077973. Gradle configures Quest even when you only build Android, so both builds need the NDK. Set `ANDROID_HOME` to the SDK directory and put its `platform-tools` directory on your `PATH`. With one device connected and USB or wireless debugging authorised, run these commands from the repository root:
 
 ```sh
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The Android APK includes `arm64-v8a` and `armeabi-v7a`. For Quest 3, install NDK 27.0.12077973 and build the separate ARM64 APK:
+The Android APK includes `arm64-v8a` and `armeabi-v7a`. For Quest 3, build the separate ARM64 APK:
 
 ```sh
 ./gradlew :quest:assembleDebug
