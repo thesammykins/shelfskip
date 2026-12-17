@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.player
 
 import android.util.Log
+import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -119,6 +120,7 @@ import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
+import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.VideoFormat
@@ -128,6 +130,7 @@ import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import com.sammykins.player.playback.PlaybackStats
 import com.sammykins.player.playback.PlaybackTrack
+import com.sammykins.player.playback.Projection
 import com.sammykins.player.playback.ScreenStats
 import com.sammykins.player.playback.SubtitleStyle
 import com.sammykins.player.playback.VideoDecoder
@@ -145,14 +148,29 @@ private enum class Controls { Hidden, Dock, Audio, Subtitles, Options, Shelf }
 
 /** A second window can control this route without owning a player or its surface. */
 class PlaybackRemote {
+    var projection by mutableStateOf<Projection?>(null)
     var current by mutableStateOf<Controls?>(null)
+        internal set
+    var inProgress by mutableStateOf(false)
         internal set
 
     class Controls internal constructor(
         val title: String,
+        val fileKey: String,
+        val size: Size,
+        val stereo: StereoLayout?,
         val playing: Boolean,
         val thumbnail: String?,
         val remainingMs: () -> Long,
+        val audioSessionId: () -> Int,
+        val audioChannels: () -> Int,
+        val sampleLight: ((Int, Int) -> Unit) -> Unit,
+        val durationMs: Long,
+        val seek: (Long) -> Unit,
+        val subtitles: () -> Unit,
+        val audio: () -> Unit,
+        val chapters: () -> Unit,
+        val options: () -> Unit,
         val toggle: () -> Unit,
         val close: () -> Unit,
     )
@@ -252,17 +270,33 @@ fun PlayerRoute(
         }
     }
     if (remote != null) {
-        DisposableEffect(remote, engine, state, title, leaving) {
+        val size = engine.pictureSize
+        val stereo = engine.stereoLayout
+        DisposableEffect(remote, engine, state, title, replacement, leaving, size, stereo) {
+            if (state == PlaybackState.Playing) remote.inProgress = true
+            if (state == PlaybackState.Ended || state is PlaybackState.Failed) remote.inProgress = false
             if (!leaving && (state == PlaybackState.Playing || state == PlaybackState.Paused)) {
                 val art = title.still ?: title.backdrop ?: title.poster
                 remote.current =
                     PlaybackRemote.Controls(
                         title.name,
+                        "$serverId:${title.id}:${replacement?.part?.id ?: partId}",
+                        size,
+                        stereo,
                         state == PlaybackState.Playing,
                         thumbnail =
                             savedChapters.firstNotNullOfOrNull { it.thumbnail?.absolutePath }
                                 ?: art?.let { server?.artworkUrl(it, 224, 126)?.toString() },
                         remainingMs = { title.durationMs - engine.positionMs },
+                        audioSessionId = { engine.audioSessionId },
+                        audioChannels = { engine.audioChannels },
+                        sampleLight = engine::sampleLight,
+                        durationMs = title.durationMs,
+                        seek = { engine.seekTo(it.coerceIn(0, title.durationMs.coerceAtLeast(0))) },
+                        subtitles = { controls = Controls.Subtitles },
+                        audio = { controls = Controls.Audio },
+                        chapters = { controls = Controls.Shelf },
+                        options = { controls = Controls.Options },
                         toggle = {
                             if (engine.state.value == PlaybackState.Playing) {
                                 engine.pause()
@@ -456,8 +490,14 @@ fun PlayerRoute(
         if (!videoOnly && controls == Controls.Options) panelLeft else Int.MAX_VALUE,
     )
     val video: @Composable () -> Unit =
-        remember(engine, pip) {
-            { engine.Video(onFrame = pip?.let { it::updateFrame }, subtitleRight = subtitleRight) }
+        remember(engine, pip, remote) {
+            {
+                engine.Video(
+                    onFrame = pip?.let { it::updateFrame },
+                    subtitleRight = subtitleRight,
+                    projection = remote?.projection,
+                )
+            }
         }
     Box(
         modifier.onPreviewKeyEvent { event ->

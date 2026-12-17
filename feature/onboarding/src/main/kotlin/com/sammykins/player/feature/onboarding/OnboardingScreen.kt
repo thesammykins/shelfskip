@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -65,9 +66,21 @@ fun OnboardingRoute(
     modifier: Modifier = Modifier,
     onCachedHome: (CachedHome) -> Unit = {},
     show: Boolean = true,
+    onLinkCode: ((String?) -> Unit)? = null,
 ) {
     val model = viewModel { OnboardingViewModel(session) }
     val state by model.state.collectAsStateWithLifecycle()
+    if (onLinkCode != null && show) {
+        // A spatial sign-in window can cover this activity while the device is still polling.
+        val report by rememberUpdatedState(onLinkCode)
+        LaunchedEffect(model) {
+            try {
+                model.state.collect { report((it as? OnboardingState.Linking)?.code) }
+            } finally {
+                report(null)
+            }
+        }
+    }
     LaunchedEffect(model, onConnect) {
         model.connected.collect { connection ->
             onConnect(connection, model.switchServer)

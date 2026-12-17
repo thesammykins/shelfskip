@@ -1,6 +1,14 @@
 # Shelfskip changes
 
-## 0.1.208
+## [0.1.237](https://github.com/thesammykins/shelfskip/releases/tag/build-237) (experimental, Quest 3 only)
+
+- Watch in Passthrough or choose Cinema, Theatre, Living room, Gold Class or IMAX. Adjust your seat and use hand tracking to move the library panel.
+- Choose **Browse** while a film plays, then **Video** to return to it.
+- Play side-by-side and over-under films in 3D. Shelfskip keeps Plex’s format hints when you download an original. Choose **3D** to change the format manually.
+
+We haven’t tested the upgrade from 0.1.208 on a physical headset. Android stays on 0.1.208.
+
+## [0.1.208](https://github.com/thesammykins/shelfskip/releases/tag/build-208)
 
 - On supported Android phones and tablets, swipe down while a video is playing to keep watching in Android’s picture-in-picture window above the catalogue. Back closes one layer at a time.
 - In **Audio & subtitles → Find subtitles**, pick a language and select a match. Plex saves your selection. You can also choose OpenSubtitles via Stremio in **Settings → Subtitles → Subtitle provider**.

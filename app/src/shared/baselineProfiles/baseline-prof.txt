@@ -1,5 +1,5 @@
-# Compiled ahead of time on install. The box runs every frame through this code, and in the
-# interpreter it was about a third slower. Measured on the box with dumpsys gfxinfo.
+# Both hosts draw the catalogue with this code. On the box the interpreter was about a third
+# slower (dumpsys gfxinfo). For sideloads, check that ART actually used speed-profile.
 HSPLcom/sammykins/player/**->**(**)**
 Lcom/sammykins/player/**;
 HSPLandroidx/compose/**->**(**)**

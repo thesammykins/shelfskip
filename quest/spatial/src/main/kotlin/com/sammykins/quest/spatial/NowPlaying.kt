@@ -45,7 +45,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun NowPlaying(
     control: PlaybackRemote.Controls,
+    browsing: Boolean,
     onShowVideo: () -> Unit,
+    onCinema: () -> Unit,
 ) {
     var confirming by remember(control.title) { mutableStateOf(false) }
     var left by remember(control) { mutableLongStateOf(control.remainingMs()) }
@@ -69,6 +71,8 @@ fun NowPlaying(
         onShowVideo,
         { confirming = !confirming },
         control.close,
+        onCinema,
+        browsing,
     )
 }
 
@@ -83,11 +87,13 @@ private fun PlaybackBar(
     onShowVideo: () -> Unit,
     onChangeConfirmation: () -> Unit,
     onClose: () -> Unit,
+    onCinema: () -> Unit = {},
+    browsing: Boolean = false,
 ) {
     val colors = PlayerTheme.colors
     val label = if (confirming) "Close video?" else title
     BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surfaceContainer)) {
-        val narrow = maxWidth < 536.dp * LocalDensity.current.fontScale
+        val narrow = maxWidth < 660.dp * LocalDensity.current.fontScale
         val gap = if (narrow) 8.dp else 12.dp
         val details = @Composable { modifier: Modifier ->
             Row(
@@ -126,7 +132,7 @@ private fun PlaybackBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!narrow) details(Modifier.weight(1f))
-                val button = if (narrow) Modifier.weight(1f).height(56.dp) else Modifier.height(56.dp)
+                val button = if (narrow) Modifier.weight(1f).height(60.dp) else Modifier.height(60.dp)
                 if (confirming) {
                     val cancel = remember { FocusRequester() }
                     LaunchedEffect(cancel) { cancel.requestFocus() }
@@ -136,10 +142,11 @@ private fun PlaybackBar(
                     val icon = if (playing) PlayerIcons.Pause else PlayerIcons.Play
                     PlayerButton(
                         ButtonAction(icon.name, onToggle, icon, primary = true, iconOnly = true),
-                        Modifier.size(56.dp),
+                        Modifier.size(60.dp),
                     )
-                    PlayerButton(ButtonAction("Show video", onShowVideo), button)
-                    ToolbarButton(PlayerIcons.ClosePlayer, null, onChangeConfirmation, Modifier.size(56.dp))
+                    PlayerButton(ButtonAction(if (browsing) "Video" else "Browse", onShowVideo), button)
+                    PlayerButton(ButtonAction("Cinema", onCinema), button)
+                    ToolbarButton(PlayerIcons.ClosePlayer, null, onChangeConfirmation, Modifier.size(60.dp))
                 }
             }
         }

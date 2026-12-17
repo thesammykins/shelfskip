@@ -1,10 +1,16 @@
 plugins {
     alias(libs.plugins.player.android.application)
     alias(libs.plugins.player.android.compose)
+    alias(libs.plugins.meta.spatial)
+}
+
+spatial {
+    shaders { sources.add(project.layout.projectDirectory.dir("spatial/shaders")) }
 }
 
 android {
     namespace = "com.sammykins.quest"
+    ndkVersion = "27.0.12077973"
     defaultConfig {
         applicationId = "com.sammykins.shelfskip.quest"
         minSdk = 34
@@ -23,10 +29,20 @@ android {
         // Share the download job host and viewer storage, without the TV launcher integration.
         kotlin.directories += "../app/src/shared/kotlin"
         res.directories += "../app/src/shared/res"
+        baselineProfiles.directories += "../app/src/shared/baselineProfiles"
     }
 }
 
 dependencies {
+    implementation(platform(libs.metavrx.bom))
+    implementation(libs.metavrx.layout)
+    implementation(libs.metavrx.windows)
+    implementation(libs.metavrx.ui)
+    implementation(libs.spatial.toolkit)
+    implementation(libs.spatial.vr)
+    implementation(libs.spatial.mruk)
+    implementation(libs.spatial.audio)
+    implementation(libs.spatial.compose)
     implementation(projects.core.designsystem)
     implementation(projects.core.downloads)
     implementation(projects.core.plex)

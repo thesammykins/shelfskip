@@ -4,8 +4,10 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.HdrConversionMode
 import android.os.Build
+import android.view.Display
 import android.view.Display.HdrCapabilities
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -46,6 +48,20 @@ internal fun DynamicRange.support(
     }
 }
 
+// Horizon composites activity panels onto the headset display. The panel itself advertises no HDR modes.
+@RequiresApi(34)
+private fun Context.outputHdrTypes(): IntArray {
+    val panel = display
+    val types = panel.mode.supportedHdrTypes
+    if (types.isEmpty() && panel.displayId != Display.DEFAULT_DISPLAY &&
+        packageManager.hasSystemFeature("oculus.hardware.standalone_vr")
+    ) {
+        return getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.mode?.supportedHdrTypes
+            ?: types
+    }
+    return types
+}
+
 /** Predict the attached display's output, without starting a decoder. */
 fun Context.screenOutput(format: VideoFormat): String {
     if (Build.VERSION.SDK_INT < 30) return "Uses this screen’s display mode"
@@ -53,7 +69,7 @@ fun Context.screenOutput(format: VideoFormat): String {
     val resolution = "${mode.physicalWidth} × ${mode.physicalHeight}"
     val range = format.range
     if (Build.VERSION.SDK_INT < 34 || range == null) return "$resolution on this screen"
-    val types = mode.supportedHdrTypes
+    val types = outputHdrTypes()
     val output = range.outputSupport(types, conversionMode())
     if (output == RangeSupport.Unsupported) return "Can’t be shown correctly on this screen"
     return if (range == DynamicRange.Sdr || (types.isEmpty() && output != RangeSupport.Unknown)) {
@@ -90,7 +106,7 @@ internal fun DynamicRange?.isHdr() = this != null && this != DynamicRange.Sdr
 /** An unknown base or conversion path isn't grounds for stopping a supported track. */
 internal fun Context.cannotOutput(range: DynamicRange?): Boolean {
     if (range == null || Build.VERSION.SDK_INT < 34) return false
-    val types = display.mode.supportedHdrTypes
+    val types = outputHdrTypes()
     if (range.outputSupport(types, null) == RangeSupport.Native) return false
     return range.outputSupport(types, conversionMode()) == RangeSupport.Unsupported
 }

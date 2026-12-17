@@ -11,6 +11,7 @@ import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
 import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
@@ -226,7 +227,8 @@ private fun JsonObject.version(
     val parts =
         rows("Part").map { part ->
             val streams = part.rows("Stream")
-            val tracks = streams.mapNotNull { it.track(this) }
+            val name = part.text("file")?.substringAfterLast('/')?.substringAfterLast('\\')
+            val tracks = streams.mapNotNull { it.track(this, name) }
             MediaPart(
                 part.required("id"),
                 part.required("key"),
@@ -340,7 +342,27 @@ private fun JsonObject.dynamicRange(): DynamicRange? {
     return DynamicRange.DolbyVision(profile, base)
 }
 
-private fun JsonObject.track(media: JsonObject): Track? {
+private val packing =
+    Regex(
+        """(?i)(?<![a-z0-9])(?:(half|full|h|f)[ ._-]?)?(sbs|side[ ._-]?by[ ._-]?side|ou|tab|tb|top[ ._-]?bottom|over[ ._-]?under)(?![a-z0-9])""",
+    )
+
+private fun stereoHint(
+    name: String?,
+    width: Int,
+    height: Int,
+): StereoLayout? {
+    val tag = packing.findAll(name.orEmpty()).lastOrNull() ?: return null
+    val (size, layout) = tag.destructured
+    val horizontal = layout.startsWith("s", true)
+    if (size.isEmpty() && layout.length <= 3 && !horizontal && !name.orEmpty().contains("3d", true)) return null
+    return StereoLayout.packed(horizontal, width, height, size.firstOrNull()?.lowercaseChar()?.let { it == 'f' })
+}
+
+private fun JsonObject.track(
+    media: JsonObject,
+    name: String?,
+): Track? {
     val id = if (number("streamType") == 3) text("id")?.toLongOrNull() ?: return null else required("id").toLong()
     val title = text("title")
     val label = text("displayTitle") ?: title
@@ -352,7 +374,8 @@ private fun JsonObject.track(media: JsonObject): Track? {
             val width = number("width") ?: media.number("width") ?: 0
             val height = number("height") ?: media.number("height") ?: 0
             val rate = text("frameRate")?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0 }
-            Track.Video(id, label, language, codec, VideoFormat(width, height, number("bitDepth"), range), rate)
+            val stereo = stereoHint(title, width, height) ?: stereoHint(name, width, height)
+            Track.Video(id, label, language, codec, VideoFormat(width, height, number("bitDepth"), range, stereo), rate)
         }
 
         2 -> {

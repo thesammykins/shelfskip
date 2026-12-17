@@ -4,11 +4,16 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,15 +23,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
+import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.feature.collection.CollectionRoute
@@ -55,10 +67,14 @@ import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.shared.HomeActions
+import com.sammykins.player.shared.PlaybackSystemBars
+import com.sammykins.quest.spatial.HorizonRail
 import com.sammykins.quest.spatial.NowPlaying
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import metavrx.layout.compose.SpatialScene
+import metavrx.uiset.compose.theme.UiSetTheme
 
 private class Home
 
@@ -88,22 +104,27 @@ private class Person(
     val title: String,
 )
 
-class LibraryActivity : ComponentActivity() {
-    private val app get() = application as QuestApplication
-    private val back = mutableStateListOf<Any>(Home())
-    private var connected by mutableStateOf<PlexServer?>(null)
-    private var freshLaunch = false
+internal class LibrarySession : ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+    val back = mutableStateListOf<Any>(Home())
+    var connected by mutableStateOf<PlexServer?>(null)
+    var userName by mutableStateOf("")
+    var switchServer by mutableStateOf<(() -> Unit)?>(null)
+    var storageId by mutableStateOf("")
+    var cached by mutableStateOf<HomeSnapshot?>(null)
+}
 
-    private fun showVideo() {
-        startActivity(
-            Intent(this, VideoActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT),
-        )
-    }
+class CinemaScreen : LibraryActivity()
+
+open class LibraryActivity : ComponentActivity() {
+    private val app get() = application as QuestApplication
+    private lateinit var library: LibrarySession
+    private val back get() = library.back
+    private val embedded get() = this is CinemaScreen
+    private var freshLaunch = false
 
     private fun play(video: Video) {
         app.video = video
-        showVideo()
     }
 
     private fun openParty() {
@@ -118,46 +139,108 @@ class LibraryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        freshLaunch = savedInstanceState == null
+        if (embedded != (app.cinema != null)) return finish()
+        if (embedded) {
+            window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+            window.setBackgroundDrawableResource(android.R.color.transparent)
+        }
+        freshLaunch = savedInstanceState == null && app.library == null
+        library = app.library ?: LibrarySession().also { app.library = it }
         setContent {
-            val settings by app.settings.values.collectAsState(Settings())
-            val party = rememberParty(connected?.takeIf { settings.parties }, settings.quality, ::openParty)
-            // The library can stay open beside the video, including while it's starting or buffering.
+            val preferences by app.settings.values.collectAsState(null)
+            val settings = preferences ?: return@setContent
+            val party = rememberParty(library.connected?.takeIf { settings.parties }, settings.quality, ::openParty)
             val video = app.video
+            val cinema = app.cinema
+            if (embedded != (cinema != null)) return@setContent
+            var split by remember(video) { mutableStateOf(false) }
+            val browsing = video == null || if (cinema != null) cinema.browsing else split
+            if (embedded || video != null) PlaybackSystemBars(window, immersive = true)
             PlayerTheme(
+                profile = DisplayProfile.Glasses,
                 input = Input.Touch,
                 panelTheme = settings.theme,
                 background = null,
                 playbackActive = video != null || (back.last() == PartyPage && party?.watching == true),
             ) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Box(Modifier.weight(1f)) { Catalog(settings, party) }
-                    video?.remote?.current?.let { control ->
-                        key(video) { NowPlaying(control, ::showVideo) }
+                    if (cinema != null && browsing) BrowseGrip(cinema, "top")
+                    Row(Modifier.weight(1f)) {
+                        // Keep navigation, scroll positions and the connection alive behind the film.
+                        val pane = if (browsing) Modifier.weight(1f) else Modifier.layout { _, _ -> layout(0, 0) {} }
+                        if (embedded) {
+                            UiSetTheme { Row(pane) { Catalog(settings, party, browsing) } }
+                        } else {
+                            Box(pane) {
+                                SpatialScene(theme = { UiSetTheme { it() } }) {
+                                    Row(Modifier.fillMaxSize()) { Catalog(settings, party, browsing) }
+                                }
+                            }
+                        }
+                        if (!embedded && video != null) {
+                            Box(Modifier.weight(1f)) { app.QuestPlayback(video, settings) }
+                        }
+                    }
+                    if (cinema != null && browsing) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                            if (video == null) {
+                                PlayerButton(ButtonAction("Leave cinema", { cinema.leaveRequested = true }))
+                            } else {
+                                PlayerButton(ButtonAction("Video", { cinema.browsing = false }))
+                            }
+                        }
+                        BrowseGrip(cinema, "bottom")
+                    }
+                    if (!embedded) {
+                        video?.remote?.current?.let { control ->
+                            key(video) {
+                                NowPlaying(control, split, { split = !split }) {
+                                    video.resumeOnAttach = control.playing
+                                    startActivity(
+                                        Intent(this@LibraryActivity, CinemaActivity::class.java)
+                                            .setAction(Intent.ACTION_MAIN)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                    transferring = true
+                                    finishAndRemoveTask()
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
+    private var transferring = false
+
+    override fun onDestroy() {
+        if (::library.isInitialized && !embedded && isFinishing && !transferring) {
+            app.closeLibrary()
+        }
+        super.onDestroy()
+    }
+
     @Composable
-    private fun Catalog(
+    private fun RowScope.Catalog(
         settings: Settings,
         party: PartyModel?,
+        browsing: Boolean,
     ) {
         val session = app.session
         val feedback = PlayerTheme.feedback
-        var userName by remember { mutableStateOf("") }
+        var connected by library::connected
+        var userName by library::userName
         var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
-        var switchServer by remember { mutableStateOf<(() -> Unit)?>(null) }
-        var storageId by remember { mutableStateOf("") }
-        var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
+        var switchServer by library::switchServer
+        var storageId by library::storageId
+        var cached by library::cached
         val actions = remember { HomeActions() }
         val downloads = app.downloads(storageId)
         val homePreferences = rememberHomePreferences(cached?.storageId ?: storageId)
         val activeParty = party?.takeIf { it.active }
         val partyLabel = party?.label
-        val tabs =
+        val destinations =
             remember(homePreferences.showWatchlist, partyLabel) {
                 buildList {
                     add(NavDestination("Home", PlayerIcons.Home))
@@ -199,7 +282,7 @@ class LibraryActivity : ComponentActivity() {
                 if (index != 3) back.removeAt(back.lastIndex)
             } else {
                 actions.whenConnected(server) {
-                    if (back.size > 1) back.removeAt(back.lastIndex)
+                    while (back.size > 1) back.removeAt(back.lastIndex)
                     when (index) {
                         1 -> {
                             back.add(Library)
@@ -213,7 +296,7 @@ class LibraryActivity : ComponentActivity() {
                             back.add(Downloads)
                         }
 
-                        tabs.lastIndex -> {
+                        destinations.lastIndex -> {
                             back.add(SettingsPage)
                         }
 
@@ -240,12 +323,39 @@ class LibraryActivity : ComponentActivity() {
             val id = app.chooseVersion ?: return@LaunchedEffect
             if (server != null && (back.last() as? Details)?.id != id) back.add(Details(id))
         }
+        val route = back.last()
+        if (browsing && route != PartyPage && (server != null || cached != null || route == Downloads)) {
+            val selected =
+                when (route) {
+                    is Home -> PlayerIcons.Home
+                    Library -> PlayerIcons.Library
+                    Search -> PlayerIcons.Search
+                    Downloads -> PlayerIcons.Download
+                    Watchlist -> PlayerIcons.Bookmark
+                    SettingsPage -> PlayerIcons.Settings
+                    else -> null
+                }
+            HorizonRail(
+                inline = embedded,
+                tabs = if (server == null && route == Downloads) emptyList() else destinations,
+                selected = selected,
+                onSelect = select,
+                onBack = if (back.size > 1) ({ back.removeAt(back.lastIndex) }) else null,
+            )
+        }
+        // The spatial rail owns navigation even when Horizon places it inline.
+        val tabs = emptyList<NavDestination>()
         NavDisplay(
             backStack = back,
+            modifier = Modifier.weight(1f),
             onBack = {
                 if (back.size > 1) {
                     feedback.play(Cue.Back)
                     back.removeAt(back.lastIndex)
+                } else if (embedded && app.video != null) {
+                    app.cinema?.browsing = false
+                } else if (embedded) {
+                    app.cinema?.leaveRequested = true
                 } else {
                     finish()
                 }
@@ -267,31 +377,46 @@ class LibraryActivity : ComponentActivity() {
                         }
 
                         if (server == null) {
-                            OnboardingRoute(
-                                session,
-                                onConnect = { (active, name, welcome), choose ->
-                                    arrive(welcome)
-                                    userName = name
-                                    switchServer = choose
-                                    storageId = active.storageId
-                                    app.artworkServer = active
-                                    connected = active
-                                    lifecycleScope.launch { syncBookmarks(applicationContext, active) }
-                                    actions.finish(active)
-                                    cached = null
-                                },
-                                onDownloads = {
-                                    freshLaunch = false
-                                    storageId = it
-                                    back.add(Downloads)
-                                },
-                                onCachedHome = { (snapshot, offlineId, welcome) ->
-                                    if (welcome != null) arrive(welcome)
-                                    cached = snapshot
-                                    if (snapshot == null) actions.finish(offlineId = offlineId)
-                                },
-                                show = cached == null,
-                            )
+                            CompositionLocalProvider(LocalViewModelStoreOwner provides library) {
+                                OnboardingRoute(
+                                    session,
+                                    onLinkCode = { code ->
+                                        val opening = app.linkCode == null && code != null
+                                        app.linkCode = code
+                                        // Horizon allows one immersive activity per process. Keep pairing in the
+                                        // library window while a download is playing or Cinema is closing.
+                                        if (opening && app.video == null && app.cinema == null) {
+                                            startActivity(
+                                                Intent(this@LibraryActivity, PairingActivity::class.java)
+                                                    .setAction(Intent.ACTION_MAIN)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                    onConnect = { (active, name, welcome), choose ->
+                                        arrive(welcome)
+                                        userName = name
+                                        switchServer = choose
+                                        storageId = active.storageId
+                                        app.artworkServer = active
+                                        connected = active
+                                        lifecycleScope.launch { syncBookmarks(applicationContext, active) }
+                                        actions.finish(active)
+                                        cached = null
+                                    },
+                                    onDownloads = {
+                                        freshLaunch = false
+                                        storageId = it
+                                        back.add(Downloads)
+                                    },
+                                    onCachedHome = { (snapshot, offlineId, welcome) ->
+                                        if (welcome != null) arrive(welcome)
+                                        cached = snapshot
+                                        if (snapshot == null) actions.finish(offlineId = offlineId)
+                                    },
+                                    show = cached == null,
+                                )
+                            }
                         }
                         if (server != null || cached != null) {
                             HomeRoute(
@@ -342,7 +467,7 @@ class LibraryActivity : ComponentActivity() {
                             SettingsRoute(
                                 app.settings,
                                 tabs,
-                                tabs.lastIndex,
+                                destinations.lastIndex,
                                 select,
                                 userName = userName,
                                 serverId = storageId,
@@ -353,6 +478,7 @@ class LibraryActivity : ComponentActivity() {
                                 },
                                 onSwitchUser = {
                                     disconnect()
+                                    library.viewModelStore.clear()
                                     session.switchUser()
                                     back.clear()
                                     back.add(Home())

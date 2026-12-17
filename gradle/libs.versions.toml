@@ -5,6 +5,8 @@ kotlin = "2.4.21"
 ksp = "2.3.15"
 
 # UI
+metaVrx = "1.2026.0.0"
+metaSpatial = "0.15.0"
 composeBom = "2026.11.01"
 tvMaterial = "1.1.0"
 tvProvider = "1.1.0"
@@ -36,6 +38,16 @@ ktlint = "1.8.0"
 composeRules = "0.6.10"
 
 [libraries]
+spatial-toolkit = { module = "com.meta.spatial:meta-spatial-sdk-toolkit", version.ref = "metaSpatial" }
+spatial-vr = { module = "com.meta.spatial:meta-spatial-sdk-vr", version.ref = "metaSpatial" }
+spatial-mruk = { module = "com.meta.spatial:meta-spatial-sdk-mruk", version.ref = "metaSpatial" }
+spatial-audio = { module = "com.meta.spatial:meta-spatial-sdk-spatialaudio", version.ref = "metaSpatial" }
+spatial-compose = { module = "com.meta.spatial:meta-spatial-sdk-compose", version.ref = "metaSpatial" }
+metavrx-bom = { module = "com.meta.metavrx:metavrx-bom", version.ref = "metaVrx" }
+metavrx-layout = { module = "com.meta.metavrx.layout:layout-compose-compat" }
+metavrx-windows = { module = "com.meta.metavrx.layout:layout-window-compose-compat" }
+metavrx-ui = { module = "com.meta.metavrx.uiset:uiset-compose-compat" }
+
 # Compose
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
@@ -85,6 +97,7 @@ spotless-gradlePlugin = { module = "com.diffplug.spotless:spotless-plugin-gradle
 composeRules-ktlint = { module = "io.nlopez.compose.rules:ktlint", version.ref = "composeRules" }
 
 [plugins]
+meta-spatial = { id = "com.meta.spatial.plugin", version.ref = "metaSpatial" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-lint = { id = "com.android.lint", version.ref = "agp" }

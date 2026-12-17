@@ -3,8 +3,10 @@ package com.sammykins.player.core.downloads
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
 import org.json.JSONArray
@@ -59,7 +61,15 @@ fun offlineMetadata(
         .put("titleId", titleId)
         .put("guid", title.guid)
         .put("rendition", part.rendition)
-        .put("source", part.sourceStamp())
+        .put(
+            "stereo",
+            part.tracks
+                .filterIsInstance<Track.Video>()
+                .singleOrNull()
+                ?.format
+                ?.stereo
+                ?.name,
+        ).put("source", part.sourceStamp())
         .put("durationMs", title.durationMs)
         .put("offsetMs", title.offsetMs)
         .put("watched", title.watched)
@@ -126,6 +136,12 @@ internal fun OfflineSnapshot.sameVersion(
 fun Download.matchesSource(current: MediaPart): Boolean =
     (current.size == null || current.size == part.size) &&
         (snapshot.metadata().opt("source") as? String)?.let { it == current.sourceStamp() } != false
+
+fun Download.stereoHint(): StereoLayout? {
+    if (part.quality != DownloadQuality.Original) return null
+    val name = snapshot.metadata().opt("stereo") as? String ?: return null
+    return StereoLayout.entries.firstOrNull { it.name == name }
+}
 
 /** Converted copies can have different tracks. Only use source roles for the exact original. */
 fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {

@@ -26,6 +26,7 @@ import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.matchesSource
 import com.sammykins.player.core.downloads.nextEpisode
 import com.sammykins.player.core.downloads.offlineTitle
+import com.sammykins.player.core.downloads.stereoHint
 import com.sammykins.player.core.downloads.subtitles
 import com.sammykins.player.core.downloads.titleAndPart
 import com.sammykins.player.core.downloads.trackRoles
@@ -167,7 +168,13 @@ private fun OpenSaved(
                 val ready = row?.state as? DownloadState.Ready
                 if (ready != null) {
                     savedChapters = ready.chapters()
-                    local = Original.Download(ready.file.toFile(), row.trackRoles(), ready.subtitles())
+                    local =
+                        Original.Download(
+                            ready.file.toFile(),
+                            row.trackRoles(),
+                            ready.subtitles(),
+                            stereoHint = row.stereoHint(),
+                        )
                 }
                 row
             }
@@ -369,6 +376,7 @@ fun OpenPlayer(
                                 saved.trackRoles(),
                                 ready.subtitles(),
                                 known?.fileVideo,
+                                saved.stereoHint(),
                             )
                         Source(saved.localTitle(), original, selection, downloadBytes = saved.size)
                     } else {

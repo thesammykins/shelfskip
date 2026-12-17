@@ -188,11 +188,38 @@ sealed interface DynamicRange {
     }
 }
 
+enum class StereoLayout(
+    val sideBySide: Boolean,
+    val aspectScale: Float,
+) {
+    HalfSbs(true, 1f),
+    FullSbs(true, 0.5f),
+    HalfTopBottom(false, 1f),
+    FullTopBottom(false, 2f),
+    ;
+
+    companion object {
+        // Dimensions distinguish full from squeezed only after a tag establishes the packing axis.
+        fun packed(
+            sideBySide: Boolean,
+            width: Int,
+            height: Int,
+            full: Boolean? = null,
+        ): StereoLayout =
+            if (sideBySide) {
+                if (full ?: (height > 0 && width > height * 2.7)) FullSbs else HalfSbs
+            } else {
+                if (full ?: (width > 0 && width < height * 1.3)) FullTopBottom else HalfTopBottom
+            }
+    }
+}
+
 data class VideoFormat(
     val width: Int,
     val height: Int,
     val bitDepth: Int?,
     val range: DynamicRange?,
+    val stereo: StereoLayout? = null,
 ) {
     val resolution: Resolution get() =
         when {
@@ -284,7 +311,7 @@ data class MediaPart(
             val key =
                 "VideoFormat(width=${format.width}, height=${format.height}, " +
                     "bitDepth=${format.bitDepth}, range=$range)"
-            return listOf(edition, video.codec, key, audio).toString()
+            return listOf(edition, video.codec, key, audio).toString() + (format.stereo?.let { ":$it" } ?: "")
         }
 }
 

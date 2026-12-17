@@ -7,6 +7,7 @@ android {
     sourceSets.getByName("main") {
         kotlin.directories += "src/shared/kotlin"
         res.directories += "src/shared/res"
+        baselineProfiles.directories += "src/shared/baselineProfiles"
     }
     // Ship both ABIs compressed. Android extracts only the device's ABI at install time.
     packaging.jniLibs.useLegacyPackaging = true

@@ -20,6 +20,11 @@ import androidx.media3.ui.SubtitleView
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+data class Projection(
+    val surface: Surface,
+    val aspect: Float,
+)
+
 /** Sample the video surface itself: docks and rendered subtitles aren't encoded borders. */
 @OptIn(UnstableApi::class)
 @android.annotation.SuppressLint("ViewConstructor") // Created by Compose with the current player, never inflated.
@@ -61,6 +66,44 @@ internal class FitPicture(
     private var confirmations = 0
     private var released = false
     private val inspect = Runnable { sampleBorders() }
+    private var lightingCopy = false
+    private val lightingSample by lazy { Bitmap.createBitmap(12, 6, Bitmap.Config.ARGB_8888) }
+
+    fun sampleLight(receive: (Int, Int) -> Unit) {
+        val surface = projection?.surface ?: view.holder.surface
+        if (released || lightingCopy || !surface.isValid) return
+        lightingCopy = true
+        try {
+            PixelCopy.request(surface, lightingSample, { result ->
+                lightingCopy = false
+                if (!released) {
+                    if (result == PixelCopy.SUCCESS) {
+                        receive(averageLight(0), averageLight(6))
+                    } else {
+                        receive(Color.BLACK, Color.BLACK)
+                    }
+                }
+            }, handler)
+        } catch (_: IllegalArgumentException) {
+            lightingCopy = false
+            receive(Color.BLACK, Color.BLACK)
+        }
+    }
+
+    private fun averageLight(start: Int): Int {
+        var red = 0
+        var green = 0
+        var blue = 0
+        for (y in 1..4) {
+            for (x in start until start + 6) {
+                val pixel = lightingSample.getPixel(x, y)
+                red += Color.red(pixel)
+                green += Color.green(pixel)
+                blue += Color.blue(pixel)
+            }
+        }
+        return Color.rgb(red / 24, green / 24, blue / 24)
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -70,6 +113,34 @@ internal class FitPicture(
         engine.setVideoSurfaceView(view)
         engine.addListener(this)
         postDelayed(inspect, 1000)
+    }
+
+    var projection: Projection? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value == null) {
+                view.visibility = VISIBLE
+                engine.setVideoSurfaceView(view)
+            } else {
+                engine.setVideoSurface(value.surface)
+                view.visibility = GONE
+            }
+            borders = Borders(0, 0)
+            confirmations = 0
+            requestLayout()
+            invalidate()
+        }
+
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        if (projection != null) {
+            // Only punch through the picture. Captions and the player UI stay monoscopic.
+            canvas.save()
+            canvas.clipRect(subtitles.left, subtitles.top, subtitles.right, subtitles.bottom)
+            canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+            canvas.restore()
+        }
+        super.dispatchDraw(canvas)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = requestFilmRate()
@@ -122,8 +193,8 @@ internal class FitPicture(
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val size = engine.videoSize
         if (size.width == 0 || size.height == 0) return
-        val w = size.width * size.pixelWidthHeightRatio
         val h = size.height.toFloat()
+        val w = projection?.let { it.aspect * h } ?: (size.width * size.pixelWidthHeightRatio)
         val activeWidth = w * (1 - 2f * borders.x / sample.width)
         val activeHeight = h * (1 - 2f * borders.y / sample.height)
         val scale = min(measuredWidth / activeWidth, measuredHeight / activeHeight)
@@ -232,7 +303,7 @@ internal class FitPicture(
         removeCallbacks(inspect)
         view.holder.removeCallback(this)
         engine.removeListener(this)
-        engine.clearVideoSurfaceView(view)
+        projection?.let { engine.clearVideoSurface(it.surface) } ?: engine.clearVideoSurfaceView(view)
     }
 
     private data class Borders(

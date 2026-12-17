@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.net.Uri
 import android.util.Log
+import android.util.Size
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
 import androidx.media3.ui.compose.state.rememberCuesState
 import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
@@ -73,6 +75,7 @@ sealed interface Original {
         override val roles: Map<TrackSignature, TrackRoles> = emptyMap(),
         override val subtitles: List<SubtitleSource> = emptyList(),
         override val video: VideoFormat? = null,
+        val stereoHint: StereoLayout? = null,
     ) : Original
 }
 
@@ -171,8 +174,35 @@ class OriginalPlayback(
 
     val positionMs get() = player.currentPosition
     val durationMs get() = player.duration.takeIf { it > 0 }
+    val audioSessionId get() = player.audioSessionId
+    val audioChannels get() = player.audioFormat?.channelCount ?: 0
     private var picture: FitPicture? = null
+
+    fun sampleLight(receive: (Int, Int) -> Unit) {
+        picture?.sampleLight(receive)
+    }
+
     private var fileVideo = original.video
+    private var savedStereo = (original as? Original.Download)?.stereoHint
+    var pictureSize by mutableStateOf(Size(0, 0))
+        private set
+    var stereoLayout by mutableStateOf<StereoLayout?>(null)
+        private set
+
+    private fun detectedLayout(): StereoLayout? {
+        val hint = fileVideo?.stereo ?: savedStereo
+        val format = player.videoFormat ?: return hint
+        val horizontal =
+            when (format.stereoMode) {
+                C.STEREO_MODE_LEFT_RIGHT -> true
+                C.STEREO_MODE_TOP_BOTTOM -> false
+                C.STEREO_MODE_MONO -> return null
+                else -> return hint
+            }
+        return hint?.takeIf { it.sideBySide == horizontal }
+            ?: StereoLayout.packed(horizontal, format.width, format.height)
+    }
+
     private var videoRetry = false
     private var decoderName: String? = null
     val stats =
@@ -364,6 +394,16 @@ class OriginalPlayback(
                     events: Player.Events,
                 ) {
                     if (player.playerError != null) return
+                    if (events.containsAny(
+                            Player.EVENT_VIDEO_SIZE_CHANGED,
+                            Player.EVENT_TRACKS_CHANGED,
+                            Player.EVENT_RENDERED_FIRST_FRAME,
+                        )
+                    ) {
+                        val size = player.videoSize
+                        pictureSize = Size(size.width, size.height)
+                        stereoLayout = detectedLayout()
+                    }
                     val videos = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
                     if (videos.isNotEmpty() &&
                         videos.all { group ->
@@ -397,6 +437,7 @@ class OriginalPlayback(
         roles = stream.roles
         online = null
         fileVideo = stream.video
+        savedStereo = null
         videoRetry = false
         player.trackSelectionParameters =
             player.trackSelectionParameters
@@ -514,6 +555,7 @@ class OriginalPlayback(
         modifier: Modifier = Modifier,
         onFrame: ((Rect) -> Unit)? = null,
         subtitleRight: Int = Int.MAX_VALUE,
+        projection: Projection? = null,
     ) {
         val cues = rememberCuesState(player)
         val subtitle = online?.takeIf { it.first.selected }?.second
@@ -537,7 +579,10 @@ class OriginalPlayback(
                     it.release()
                 },
                 onReset = null,
-                update = { it.showSubtitles(subtitleStyle, external ?: cues.cues, subtitleRight) },
+                update = {
+                    it.projection = projection
+                    it.showSubtitles(subtitleStyle, external ?: cues.cues, subtitleRight)
+                },
             )
         }
     }

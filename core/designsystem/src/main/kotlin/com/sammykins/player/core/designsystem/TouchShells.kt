@@ -100,6 +100,10 @@ internal fun TouchScreenShell(
     CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
         // Both siblings need the system bars cleared, even when the rail sits beside the page.
         val frame = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+        if (destinations.isEmpty()) {
+            page(frame)
+            return@CompositionLocalProvider
+        }
         BoxWithConstraints(frame) {
             // A taskbar or Quest's Now Playing strip can leave less room than the window reports.
             val compact = maxWidth < MEDIUM_WIDTH_DP.dp || maxHeight < maxOf(480.dp, RailItemSpace * destinations.size)

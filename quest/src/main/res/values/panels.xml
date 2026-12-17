@@ -1,0 +1,7 @@
+<resources>
+    <item name="plex_pairing" type="id" />
+    <item name="cinema_screen" type="id" />
+    <item name="cinema_dashboard" type="id" />
+    <item name="cinema_film" type="id" />
+    <item name="cinema_remote" type="id" />
+</resources>

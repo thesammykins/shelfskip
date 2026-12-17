@@ -4,7 +4,7 @@
 
 Watch movies and TV shows from your Plex Media Server, save a season for a trip or watch with friends. You’ll need a Plex account with access to a server.
 
-**[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip-quest.apk) · [Release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
+**[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-237) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
 The Android APK runs on ARM devices with Android 10 or later, including Android XR. **Offline downloads require Android 14 or later.**
 
@@ -69,7 +69,9 @@ With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the T
 
 ![Glasses profile on the Google TV emulator with an inset shelf and a navigation rail](docs/screenshots/glasses.webp)
 
-The experimental **Meta Quest 3** app runs on the headset itself. It opens video in a separate 2D window so you can keep the library open beside it. Horizon OS manages the windows.
+On **Meta Quest 3**, the [experimental immersive build](https://github.com/thesammykins/shelfskip/releases/tag/build-237) lets you watch in Passthrough, Cinema, Theatre, Living room, Gold Class or IMAX. Choose **Browse** to open your library during playback and **Video** to return to the film. For side-by-side or over-under video, use **3D** to override the format Shelfskip detects.
+
+We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208) on a headset. Stay on 208 if you prefer separate windows. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
 
 ## Build from source
 
@@ -80,7 +82,7 @@ Install JDK 21 and the Android SDK with Platform 37.2, Build Tools 36.0.0 and Pl
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The Android APK includes `arm64-v8a` and `armeabi-v7a`. For Quest 3, build and sideload the separate ARM64 APK instead:
+The Android APK includes `arm64-v8a` and `armeabi-v7a`. For Quest 3, install NDK 27.0.12077973 and build the separate ARM64 APK:
 
 ```sh
 ./gradlew :quest:assembleDebug
@@ -91,7 +93,7 @@ Use debug builds for development only. Run `./gradlew verify` to check compilati
 
 ## Licence
 
-The app is licensed under [GPL-3.0-or-later](LICENSE). It’s an independent client and isn’t affiliated with Plex.
+Shelfskip’s source is licensed under [GPL-3.0-or-later](LICENSE). The immersive Quest APK also includes Meta Spatial SDK 0.15.0. See the [SDK licence](quest/src/main/assets/licenses/meta-spatial-sdk/LICENSE) and [third-party notices](quest/src/main/assets/licenses/meta-spatial-sdk/notices.html). Shelfskip is an independent client and isn’t affiliated with Plex.
 
 <details>
 <summary>Screenshot credits and devices</summary>
