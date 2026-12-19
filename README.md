@@ -31,13 +31,13 @@ In landscape on a tablet, the shelves stretch across the screen and navigation s
 
 ## Getting started
 
-If you have Android build 202, 208 or 242, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update** over the existing app. Those builds check a separate testing channel. From 0.1.259 onwards, use **Settings → App updates → Check for update** for stable Android releases. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
+On Android, choose **Plex** or **Jellyfin** when you first sign in. Already signed in? Open [Profiles](docs/android.md#profiles) beside Settings to switch viewers or add a Jellyfin account. On TV, focus the icon to see its label. On touch screens, tap it once.
 
-For Meta Quest 3, use the separate [experimental Quest APK](https://github.com/thesammykins/shelfskip/releases/tag/build-237).
+For [Jellyfin](docs/android.md#jellyfin), enter the server’s HTTPS address, including any base path, then choose **Quick Connect** or **Use password**. Android 0.1.268 requires HTTPS even on your home network. You can browse, search and play original files on your device. Casting, downloads and watch parties require Plex.
 
-For Jellyfin, enter your server’s HTTPS address and use **Quick Connect** or your username and password. Open **Profiles** to switch accounts. Jellyfin plays original files on the device and saves progress to the selected viewer’s account. Casting and downloads are Plex only.
+To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settings → App updates → Check for update**. On 202, 208 or 242, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update**. **Uninstalling removes your downloads.** For Meta Quest 3, use the [separate experimental release](#meta-quest-3).
 
-For Plex:
+### Plex
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
@@ -45,13 +45,15 @@ For Plex:
 
 In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
 
-## Playback and downloads
+## Plex playback and downloads
 
 On supported Android phones and tablets, swipe down while a video is playing to watch in picture-in-picture while you browse Shelfskip. Tap the floating video to bring up Android’s controls.
 
 When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
 
-To cast a Plex stream from a phone, tablet or foldable with Google Play services, tap **Cast** in the player. **Quality** defaults to **Original**. Choose another available copy or ask Plex to convert the video to up to 1080p or 720p. You can change quality while casting. Keep the sending device on the same Wi-Fi as the TV because it relays the video. Tap **Play here** to bring playback back. Physical receiver testing is still outstanding.
+To [cast a Plex stream](docs/android.md#plex-cast), tap **Cast** in the player on a phone, tablet or foldable with Google Play services. Keep the sending device on the same Wi-Fi as the TV. It relays the video so your Plex credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
+
+Before or during casting, open **Quality**. The default, **Original**, sends the current file unchanged. Direct casting needs a single MP4, M4V or WebM file with codecs the receiver can play. Choose another compatible copy or ask Plex to convert the stream. The limits are **1080p at 8 Mbps** and **720p at 4 Mbps**. Conversion depends on your server. Testing so far covers a live Plex server and a simulated receiver. **We haven’t tested a physical Cast receiver.**
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
@@ -99,6 +101,8 @@ These views are rendered from the room models and baked lighting in the released
 We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208) on a headset. Stay on 208 if you prefer separate windows. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
 
 ## Build from source
+
+Use a development device without the public app installed. Debug builds use a different signing key and can’t update a public installation. Don’t uninstall to work around this: you’ll lose your downloads.
 
 Install JDK 21 and the Android SDK with Platform 37.2, Build Tools 36.0.0, Platform Tools and NDK 27.0.12077973. Gradle configures Quest even when you only build Android, so both builds need the NDK. Set `ANDROID_HOME` to the SDK directory and put its `platform-tools` directory on your `PATH`. With one device connected and USB or wireless debugging authorised, run these commands from the repository root:
 

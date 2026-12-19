@@ -2,8 +2,9 @@
 
 ## [0.1.268](https://github.com/thesammykins/shelfskip/releases/tag/build-268) (Android)
 
-- Sign in to Jellyfin over HTTPS and switch viewers or servers from Profiles. Jellyfin plays original files locally and saves progress to each viewer’s account. Audio and subtitle choices reset when you resume.
-- Cast a Plex stream from a phone, tablet or foldable. Choose Original, another available copy or server conversion before or during playback. Tap Play here to return to your device. Physical receiver testing is still outstanding.
+- Open [Profiles](docs/android.md#profiles) to switch Plex Home users or add a Jellyfin viewer. On TV, focus the icon to see its label. On touch screens, tap once.
+- Sign in to [Jellyfin](docs/android.md#jellyfin) over HTTPS with Quick Connect or a password. Browse, search and play original files locally. Progress follows each viewer’s account. Audio and subtitle choices reset when you resume.
+- [Cast a Plex stream](docs/android.md#plex-cast) from a phone, tablet or foldable with Google Play services. Choose Original, another copy or Plex conversion (up to 1080p at 8 Mbps or 720p at 4 Mbps) before or during casting. Tap Play here to return at the TV’s position. Physical receiver testing is still outstanding.
 
 ## [0.1.259](https://github.com/thesammykins/shelfskip/releases/tag/build-259) (Android)
 
