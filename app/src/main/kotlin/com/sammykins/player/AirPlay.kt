@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.sammykins.player.feature.player.CastMedia
 import com.sammykins.player.feature.player.CastPlayback
+import com.sammykins.player.feature.player.CastProtocol
 import com.sammykins.player.feature.player.CastQuality
 import com.sammykins.player.feature.player.CastState
 import com.sammykins.player.feature.player.CastState.Failure
@@ -160,11 +161,19 @@ private class AirPlay(
             scan =
                 scope.launch {
                     var found = emptyList<Receiver>()
+                    var ownerOnly = emptyList<String>()
                     var searching = true
 
                     fun show() {
-                        val devices = found.map { CastState.Device(it.name, "AirPlay") { select(it) } }
-                        controls.state = CastState.Choosing(devices, searching)
+                        val devices =
+                            found.map {
+                                CastState.Device(
+                                    it.name,
+                                    it.id,
+                                    CastProtocol.AirPlay,
+                                ) { select(it) }
+                            }
+                        controls.state = CastState.Choosing(devices, searching, ownerOnly)
                     }
                     launch {
                         delay(10_000)
@@ -173,12 +182,11 @@ private class AirPlay(
                     }
                     try {
                         receivers.collect { all ->
-                            // A receiver that wants its owner's Apple Account or a password is left out.
-                            found =
-                                all.filter {
-                                    it.compatibility == Compatibility.Supported ||
-                                        it.compatibility == Compatibility.NeedsPin
-                                }
+                            // One that plays what is sent, after its code or its password where it asks for one.
+                            found = all.filter { it.isSupported }
+                            // A Mac that lets in its owner's Apple Account alone is named, not offered.
+                            ownerOnly =
+                                all.filter { it.compatibility == Compatibility.AccessRestricted }.map { it.name }
                             show()
                         }
                     } catch (_: AirkastException.NotPermitted) {
@@ -275,7 +283,7 @@ private class AirPlay(
             } catch (e: Unpaired) {
                 fail(e.failure)
             } catch (_: UnsupportedOperationException) {
-                fail(Failure.Unsupported)
+                fail(quality.preparationFailure)
             } catch (_: SecurityException) {
                 fail(Failure.Permission)
             } catch (_: AirkastException.NotPermitted) {
@@ -310,6 +318,7 @@ private class AirPlay(
          * here: pairing again would only put the request back on the receiver's screen.
          */
         private suspend fun connect(to: Receiver): AirkastSession {
+            if (to.compatibility == Compatibility.NeedsPassword) return connectWithPassword(to)
             try {
                 Request.accepted = null
                 return client.connect(to)
@@ -334,6 +343,39 @@ private class AirPlay(
                 }
             }
             return client.connect(to)
+        }
+
+        /**
+         * A receiver set to ask for a password pairs with it, and airkast keeps it with the pairing
+         * and answers for the viewer after, so it is typed once. A wrong one is asked for again. A
+         * receiver that has forgotten this sender refuses the kept pairing, which airkast then drops,
+         * so one refusal is tried again and pairs afresh. A second is a receiver that has stopped
+         * pairing for now, as after several wrong passwords.
+         */
+        private suspend fun connectWithPassword(to: Receiver): AirkastSession {
+            var rejected = false
+            var refused = false
+            while (true) {
+                try {
+                    return client.connect(to) { secret ->
+                        if (secret == Secret.Password) password(to.name, rejected) else code(to.name, rejected)
+                    }
+                } catch (_: AirkastException.SecretRejected) {
+                    rejected = true
+                } catch (_: AirkastException.PairingFailed) {
+                    if (refused) throw Unpaired(Failure.Busy)
+                    refused = true
+                }
+            }
+        }
+
+        private suspend fun password(
+            name: String,
+            rejected: Boolean,
+        ): String {
+            val typed = CompletableDeferred<String>()
+            controls.state = CastState.Password(name, rejected) { typed.complete(it) }
+            return typed.await().also { controls.state = CastState.Connecting(name) }
         }
 
         private suspend fun code(

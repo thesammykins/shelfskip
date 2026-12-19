@@ -57,7 +57,13 @@ fun DownloadState.Ready.subtitles(): List<SubtitleSource> {
         }
     return (0 until manifest.length()).mapNotNull { index ->
         val row = manifest.optJSONObject(index) ?: return@mapNotNull null
-        val id = row.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+        // Jellyfin stream indexes start at zero. Missing IDs must not alias that track.
+        val id =
+            row
+                .opt("id")
+                ?.toString()
+                ?.toLongOrNull()
+                ?.takeIf { it >= 0 } ?: return@mapNotNull null
         val format = Sidecar.Format.entries.find { it.name == row.opt("format") } ?: return@mapNotNull null
         val size = row.optInt("size")
         val text = directory.resolve("$index.text").toFile()

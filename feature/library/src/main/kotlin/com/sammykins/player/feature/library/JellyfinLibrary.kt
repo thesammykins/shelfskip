@@ -1,10 +1,14 @@
 package com.sammykins.player.feature.library
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
@@ -62,8 +66,24 @@ private class JellyfinLibraryModel(
         request = viewModelScope.launch { load(browse.copy(section = section, page = Page.Loading)) }
     }
 
+    suspend fun refreshOpenedTitle() {
+        val id = restore ?: return
+        val title = withContext(Dispatchers.IO) { runCatching { server.details(id).title }.getOrNull() } ?: return
+        val browse = state as? Browse ?: return
+        val page = browse.page as? Page.Titles ?: return
+        if (restore ==
+            id
+        ) {
+            state = browse.copy(page = page.copy(items = page.items.map { if (it.id == id) title else it }))
+        }
+    }
+
     fun more(last: Int? = null) {
         val browse = state as? Browse ?: return
+        if (last == null && browse.page == Page.Error) {
+            select(browse.section)
+            return
+        }
         val page = browse.page as? Page.Titles ?: return
         val offset =
             when (val more = page.more) {
@@ -78,9 +98,10 @@ private class JellyfinLibraryModel(
         browse: Browse,
         start: Int = 0,
     ) {
-        val previous = browse.page as? Page.Titles
-        state = browse.copy(page = previous?.copy(more = More.Loading(start)) ?: Page.Loading)
+        val current = browse.page as? Page.Titles
+        state = browse.copy(page = current?.copy(more = More.Loading(start)) ?: Page.Loading)
         val result = withContext(Dispatchers.IO) { runCatching { server.browse(browse.section, start) }.getOrNull() }
+        val previous = (state as Browse).page as? Page.Titles
         val page =
             when {
                 result == null -> {
@@ -110,6 +131,10 @@ fun JellyfinLibrary(
     open: (String) -> Unit,
 ) {
     val model = viewModel { JellyfinLibraryModel(server) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(model, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.refreshOpenedTitle() }
+    }
     LibraryScreen(
         model.state,
         destinations,

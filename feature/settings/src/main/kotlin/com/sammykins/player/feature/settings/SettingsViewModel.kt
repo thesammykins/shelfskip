@@ -273,6 +273,7 @@ fun SettingsRoute(
     homeSettings: (@Composable () -> Unit)? = null,
     onParty: (() -> Unit)? = null,
     airPlay: Boolean = false,
+    plex: Boolean = true,
 ) {
     val context = LocalContext.current
     val model =
@@ -296,6 +297,7 @@ fun SettingsRoute(
         onLanguages = model::changeLanguages,
         onQuality = model::setQuality,
         onDownloadQuality = model::setDownloadQuality,
+        plex = plex,
         userName = userName,
         askAtLaunch = askAtLaunch,
         onAskAtLaunch = onAskAtLaunch,

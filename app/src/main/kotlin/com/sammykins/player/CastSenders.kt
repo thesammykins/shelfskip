@@ -21,7 +21,6 @@ private class Senders(
         leave = { resume -> all.forEach { it.leave(resume) } },
         close = { all.forEach { it.close() } },
     ) {
-    private val owner get() = all.firstOrNull { it.state !is CastState.Choosing && it.state != CastState.Local }
     private val merged by derivedStateOf {
         val states = all.map { it.state }
         val lists = states.filterIsInstance<CastState.Choosing>()
@@ -32,13 +31,13 @@ private class Senders(
                 val devices =
                     all.flatMap { sender ->
                         (sender.state as? CastState.Choosing)?.devices.orEmpty().map { device ->
-                            CastState.Device(device.name, device.detail) {
+                            device.copy(select = {
                                 all.forEach { if (it !== sender) it.leave(false) }
                                 device.select()
-                            }
+                            })
                         }
                     }
-                CastState.Choosing(devices, lists.any { it.searching })
+                CastState.Choosing(devices, lists.any { it.searching }, lists.flatMap { it.ownerOnly })
             }
     }
 
@@ -49,7 +48,11 @@ private class Senders(
         }
 
     override var quality: CastQuality
-        get() = (owner ?: all.first()).quality
+        get() {
+            // A failed scan stops accepting choices. Only a sender still in the picker knows the selection.
+            val active = all.firstOrNull { it.state !is CastState.Failure && it.state != CastState.Local }
+            return (active ?: all.firstOrNull { it.state != CastState.Local } ?: all.first()).quality
+        }
         set(value) = all.forEach { it.quality = value }
 
     override var switching: Boolean

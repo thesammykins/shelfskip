@@ -35,17 +35,17 @@ suspend fun syncBookmarks(
             journal.sync(id, {
                 title = server.details(id).title
                 title.remote()
-            }) {
+            }, countOnStart = true) {
                 when (it) {
                     is Unsent.Watched -> {
-                        server.saveProgress(title, 0, true, it.atMs)
+                        server.saveProgress(title, 0, it.playCount, it.atMs)
                     }
 
                     is Unsent.Position -> {
                         server.saveProgress(
                             title,
                             it.ms.coerceAtMost(title.durationMs),
-                            false,
+                            null,
                             it.atMs,
                         )
                     }

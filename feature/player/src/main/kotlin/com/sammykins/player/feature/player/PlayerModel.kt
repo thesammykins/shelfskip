@@ -10,12 +10,14 @@ import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.PlaybackState
+import com.sammykins.player.playback.PlaybackTrack
 import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.plex.Located
 import com.sammykins.player.plex.PlexServer
@@ -33,6 +35,8 @@ import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
@@ -52,14 +56,14 @@ internal sealed interface SleepTimer {
     }
 }
 
-/** One original per player entry. Drain the last bookmark after navigation removes its view. */
+/** One title per player entry. Drain the last bookmark after navigation removes its view. */
 internal class PlayerModel(
     context: Context,
     original: Original,
     startMs: Long,
     serverId: String,
     title: Title,
-    server: PlexServer?,
+    private val server: PlexServer?,
     output: PlaybackOutput,
     /** False for an extra, which always plays from its start and tells neither this box nor Plex where it stopped. */
     private val keepsPlace: Boolean = true,
@@ -67,11 +71,85 @@ internal class PlayerModel(
     private val jellyfin: JellyfinPlayback? = null,
     private val sender: ((CastMedia) -> CastPlayback?)? = null,
     qualities: List<CastQuality> = emptyList(),
+    streamDetails: TitleDetails? = null,
 ) : ViewModel() {
     var replacement by mutableStateOf<Located.Found?>(null)
         private set
     private val playingTitle get() = replacement?.details?.title ?: initialTitle
     private val initialTitle = title
+    private var sources = streamDetails?.let { StreamSources(it, server, jellyfin) }
+    private var reporting = jellyfin
+    private var conversion: Closeable? = null
+    private var convertedAudio: PlaybackTrack? = null
+    var quality by mutableStateOf(streamPart?.let { StreamQuality(it) })
+        private set
+    var choices by mutableStateOf(emptyList<StreamQuality>())
+        private set
+    var switching by mutableStateOf(false)
+        private set
+    var switchFailed by mutableStateOf(false)
+        private set
+
+    private fun selectedAudio() =
+        convertedAudio ?: engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") == true }
+
+    suspend fun loadQualities() {
+        val files = sources ?: return
+        val current = quality ?: return
+        if (switching) return
+        val audio = selectedAudio()
+        val subtitle = engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
+        val available = withContext(Dispatchers.IO) { files.choices(current, audio, subtitle) }
+        if (!switching && current == quality) choices = available
+    }
+
+    fun switchQuality(next: StreamQuality) {
+        val files = sources ?: return
+        if (switching || next !in choices || quality == next || savedFinalPosition) return
+        val audio = selectedAudio()
+        val start = positionMs
+        switching = true
+        switchFailed = false
+        viewModelScope.launch {
+            var candidate: OpenStream? = null
+            var committed = false
+            try {
+                withContext(Dispatchers.IO) { candidate = files.open(next, audio, start) }
+                val opened = requireNotNull(candidate)
+                if (savedFinalPosition || sources !== files || selectedAudio() != audio ||
+                    (cast?.state ?: CastState.Local) != CastState.Local || state.value == PlaybackState.Ended ||
+                    positionMs >= (next.part.durationMs ?: playingTitle.durationMs)
+                ) {
+                    return@launch
+                }
+                if (!engine.switchStream(opened.stream, audio)) return@launch
+                committed = true
+                conversion?.close()
+                conversion = opened.conversion
+                reporting = opened.session
+                convertedAudio = audio.takeIf { next.limit != null }
+                if (quality?.part?.id != next.part.id) {
+                    val title = files.details.title.copy(id = next.part.titleId ?: playingTitle.id)
+                    replacement = Located.Found(files.details.copy(title = title), next.part)
+                    skippedMarkers.clear()
+                    if (server != null && sender != null) {
+                        cast?.close?.invoke()
+                        cast = castFor(server.castQualities(files.details, next.part))
+                    }
+                }
+                quality = next
+                record(positionMs, !engine.playWhenReady)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // The current stream remains authoritative until the candidate has rendered.
+            } finally {
+                if (!committed) candidate?.conversion?.close()
+                switchFailed = !committed
+                switching = false
+            }
+        }
+    }
 
     private fun recover(
         server: PlexServer,
@@ -92,6 +170,12 @@ internal class PlayerModel(
                 engine.unavailable()
             } else {
                 replacement = found
+                conversion?.close()
+                conversion = null
+                convertedAudio = null
+                sources = StreamSources(found.details, server, null)
+                quality = StreamQuality(found.part)
+                choices = emptyList()
                 skippedMarkers.clear()
                 val stream = server.stream(found.part)
                 cast?.close?.invoke()
@@ -163,6 +247,7 @@ internal class PlayerModel(
         val send: Boolean,
         val title: Title,
         val at: Long = System.currentTimeMillis(),
+        val session: JellyfinPlayback? = null,
     )
 
     private val bookmarks = Channel<Bookmark>(Channel.UNLIMITED)
@@ -171,32 +256,35 @@ internal class PlayerModel(
 
     private val writer =
         CoroutineScope(Dispatchers.IO).launch {
+            val journal = PlaybackProgress(context.applicationContext, serverId)
+            val sessionPlayCount = if (jellyfin != null) title.playCount else null
+            val points =
+                bookmarks.consumeAsFlow().onEach { (position, _, item, at) ->
+                    journal.checkpoint(item.id, position, item.durationMs, at, item.guid, sessionPlayCount)
+                }
             if (jellyfin != null) {
-                var started = false
+                var active: JellyfinPlayback? = null
                 var last = startMs
-                for (point in bookmarks) {
+                points.buffer(Channel.UNLIMITED).collect { point ->
                     last = point.position
-                    runCatching {
-                        if (!started) {
-                            jellyfin.start(last)
-                            started = true
-                        } else {
-                            jellyfin.progress(last, point.send)
-                        }
+                    val target = requireNotNull(point.session)
+                    if (active !== target) {
+                        runCatching { active?.stop(last) }
+                        active = null
+                        runCatching { target.start(last, point.send) }.onSuccess { active = target }
+                    } else {
+                        runCatching { target.progress(last, point.send) }
                     }
                 }
-                if (started) runCatching { jellyfin.stop(last) }
+                val delivered = active?.let { runCatching { it.stop(last) }.isSuccess } == true
+                journal.endSession(title.id, delivered)
+                if (title.id in journal.unsent()) bookmarkRetries.tryEmit(Unit)
                 return@launch
             }
-            val app = context.applicationContext
-            val journal = PlaybackProgress(app, serverId)
             val session = UUID.randomUUID().toString()
             // A slow Plex reply must not hold up the next checkpoint or the last pause on exit.
-            bookmarks
-                .consumeAsFlow()
-                .onEach { (position, _, title, at) ->
-                    journal.checkpoint(title.id, position, title.durationMs, at, title.guid)
-                }.filter { it.send }
+            points
+                .filter { it.send }
                 .buffer(Channel.UNLIMITED)
                 .collect {
                     server?.sync(journal, it.title.id, session, it.at)
@@ -208,7 +296,7 @@ internal class PlayerModel(
         // A killed process sends no pause, so the journal keeps the place to within one interval.
         viewModelScope.launch {
             state.collectLatest {
-                if (jellyfin != null && it == PlaybackState.Playing) {
+                if (jellyfin != null && it == PlaybackState.Playing && !switching) {
                     played = true
                     record(engine.positionMs, false)
                 }
@@ -250,7 +338,7 @@ internal class PlayerModel(
         if ((keepsPlace || played) &&
             title.durationMs > 0
         ) {
-            bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title))
+            bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title, session = reporting))
         }
     }
 
@@ -259,5 +347,6 @@ internal class PlayerModel(
         cast?.close?.invoke()
         bookmarks.close()
         engine.close()
+        conversion?.close()
     }
 }

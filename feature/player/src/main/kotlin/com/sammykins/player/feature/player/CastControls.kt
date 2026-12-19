@@ -13,14 +13,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.then
@@ -36,10 +40,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
@@ -50,12 +57,18 @@ import com.sammykins.player.core.designsystem.CastPlayer
 import com.sammykins.player.core.designsystem.ChoiceRow
 import com.sammykins.player.core.designsystem.DialogPanel
 import com.sammykins.player.core.designsystem.DialogPreview
+import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
+import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.Loading
+import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerDialog
+import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.Popover
+import com.sammykins.player.core.designsystem.popoverFieldWidth
 import com.sammykins.player.feature.player.CastState.Failure
 import kotlinx.coroutines.flow.first
 
@@ -67,6 +80,7 @@ internal fun castPicker(sender: CastPlayback): () -> Unit {
             if (granted) sender.discover() else sender.state = Failure.Permission
         }
     val open = {
+        sender.target = null
         if (Build.VERSION.SDK_INT >= 37 &&
             context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -77,27 +91,31 @@ internal fun castPicker(sender: CastPlayback): () -> Unit {
     }
     val state = sender.state
     if (state != CastState.Local) {
-        var picking by remember(sender) { mutableStateOf(false) }
-        // A failure names no receiver, so its message names the one that was being connected.
-        var name by remember(sender) { mutableStateOf<String?>(null) }
-        when (state) {
-            is CastState.Connecting -> name = state.name
-            is CastState.Code -> name = state.name
-            else -> Unit
-        }
+        val target = sender.target
         val cancel = { sender.leave(true) }
-        if (picking && state is CastState.Choosing) {
-            QualityDialog(sender) { picking = false }
-        } else {
-            PlayerDialog(cancel) {
-                if (state is CastState.Code) {
-                    CastCode(state, cancel)
-                } else {
+        when {
+            target != null && (state == Failure.Unsupported || state == Failure.Conversion) -> {
+                LaunchedEffect(sender, state) { sender.retryQuality() }
+            }
+
+            state is CastState.Choosing && target != null -> {
+                QualityDialog(sender, target, state) { sender.target = null }
+            }
+
+            state is CastState.Code -> {
+                PlayerDialog(cancel) { CastCode(state, cancel) }
+            }
+
+            state is CastState.Password -> {
+                PlayerDialog(cancel) { CastPassword(state, cancel) }
+            }
+
+            else -> {
+                PlayerDialog(cancel) {
                     CastChoices(state, cancel, {
                         cancel()
                         open()
-                        picking = state == Failure.Unsupported
-                    }, sender.quality, name) { picking = true }
+                    }, target?.name) { sender.target = CastTarget(it) }
                 }
             }
         }
@@ -108,32 +126,74 @@ internal fun castPicker(sender: CastPlayback): () -> Unit {
 @Composable
 private fun QualityDialog(
     sender: CastPlayback,
+    target: CastTarget,
+    discovery: CastState.Choosing?,
     close: () -> Unit,
 ) {
     PlayerDialog(close) {
-        QualityChoices(sender.qualities, sender.quality, close) {
-            sender.choose(it)
-            close()
+        val current = sender.quality.takeIf { discovery == null }
+        val missing = discovery != null && target.find(discovery) == null
+        val status =
+            when {
+                !missing -> null
+                discovery?.searching == true -> "Looking for ${target.name}…"
+                else -> "This receiver is no longer available."
+            }
+        QualityChoices(target, sender.qualities, current, status, close) {
+            sender.confirm(target, it)
+            if (current != null) close()
         }
     }
 }
 
 @Composable
 private fun QualityChoices(
+    target: CastTarget,
     qualities: List<CastQuality>,
-    selected: CastQuality,
+    current: CastQuality?,
+    status: String?,
     cancel: () -> Unit,
     choose: (CastQuality) -> Unit,
 ) {
-    DialogPanel("Cast quality", Modifier.width(IntrinsicSize.Max)) {
+    var selected by remember(target, current, target.rejected) {
+        mutableStateOf(current ?: target.initial(qualities.first()))
+    }
+    DialogPanel(target.name, Modifier.width(IntrinsicSize.Max)) {
+        if (status != null) PlayerText(status)
+        if (current == null && selected == null) {
+            target.error?.let { PlayerText(it, color = PlayerTheme.colors.error) }
+        }
         qualities.forEach { option ->
-            if (option.open == null) {
-                PlayerText("${option.label} · ${option.detail}")
+            val reason = target.unavailable(option)
+            if (reason != null) {
+                PlayerText(
+                    "${option.label} · $reason",
+                    Modifier.semantics { disabled() },
+                    color = PlayerTheme.colors.onSurfaceVariant,
+                )
             } else {
-                ChoiceRow(option.label, option.detail, option === selected, { choose(option) })
+                ChoiceRow(option.label, option.detail, option === selected, { selected = option })
             }
         }
-        PlayerButton(ButtonAction("Cancel", cancel), Modifier.fillMaxWidth())
+        val action = if (current == null) "Cast" else "Change quality"
+        val choice = selected
+        if (choice != null && choice !== current && status == null) {
+            PlayerButton(ButtonAction(action, { choose(choice) }, primary = true), Modifier.fillMaxWidth())
+        } else {
+            val ink = PlayerTheme.colors.onSurface
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        min = 48.dp,
+                    ).background(ink.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .semantics(mergeDescendants = true) { disabled() },
+                contentAlignment = Alignment.Center,
+            ) {
+                PlayerText(action, style = PlayerTheme.type.label, color = ink.copy(alpha = 0.38f))
+            }
+        }
+        PlayerButton(ButtonAction(if (current == null) "Back" else "Cancel", cancel), Modifier.fillMaxWidth())
     }
 }
 
@@ -142,38 +202,80 @@ private fun CastChoices(
     state: CastState,
     cancel: () -> Unit,
     retry: () -> Unit,
-    quality: CastQuality,
     name: String?,
-    changeQuality: () -> Unit,
+    pick: (CastState.Device) -> Unit,
 ) {
     val receiver = name ?: "The receiver"
     val empty = state is CastState.Choosing && state.devices.isEmpty() && !state.searching
+    val ownerOnly = (state as? CastState.Choosing)?.ownerOnly.orEmpty()
     val title =
         when (state) {
-            is CastState.Choosing -> if (empty) "No devices found" else "Cast to"
-            is CastState.Connecting -> "Connecting to ${state.name}…"
-            Failure.Unsupported -> "Can’t cast this file"
-            Failure.Network -> "Can’t reach the TV"
-            Failure.Permission -> "Local network access needed"
-            Failure.Lost -> "Casting stopped"
-            Failure.Unavailable -> "Cast is unavailable"
-            Failure.Refused -> "$receiver didn’t connect"
-            Failure.Busy -> "$receiver isn’t taking codes"
-            else -> return
+            is CastState.Choosing -> {
+                when {
+                    !empty -> "Cast to"
+                    ownerOnly.isEmpty() -> "No devices found"
+                    else -> "No devices to cast to"
+                }
+            }
+
+            is CastState.Connecting -> {
+                "Connecting to ${state.name}…"
+            }
+
+            Failure.Unsupported, Failure.Conversion -> {
+                "Can’t cast this file"
+            }
+
+            Failure.Network -> {
+                "Can’t reach the TV"
+            }
+
+            Failure.Permission -> {
+                "Local network access needed"
+            }
+
+            Failure.Lost -> {
+                "Casting stopped"
+            }
+
+            Failure.Unavailable -> {
+                "Cast is unavailable"
+            }
+
+            Failure.Refused -> {
+                "$receiver didn’t connect"
+            }
+
+            Failure.Busy -> {
+                "$receiver isn’t taking codes"
+            }
+
+            else -> {
+                return
+            }
         }
     DialogPanel(title, Modifier.width(IntrinsicSize.Max)) {
         when {
+            empty && ownerOnly.isNotEmpty() -> {
+                PlayerText(ownerOnly(ownerOnly))
+            }
+
             empty || state == Failure.Network -> {
                 PlayerText("Check that both devices are on the same Wi-Fi.")
             }
 
             state is CastState.Choosing -> {
-                val supported = quality.open != null
-                val label = if (supported) quality.label else "Choose a version"
-                ChoiceRow("Quality", label, false, changeQuality)
                 if (state.devices.isEmpty()) Loading()
                 state.devices.forEach {
-                    ChoiceRow(it.name, it.detail, false, if (supported) it.select else changeQuality)
+                    ChoiceRow(it.name, it.protocol.label, false, { pick(it) })
+                }
+                // Under the rows' names, and only once a row is there: an empty search says it in its own words.
+                if (ownerOnly.isNotEmpty() && state.devices.isNotEmpty()) {
+                    PlayerText(
+                        ownerOnly(ownerOnly),
+                        Modifier.padding(start = 48.dp, end = 16.dp),
+                        color = PlayerTheme.colors.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -181,7 +283,7 @@ private fun CastChoices(
                 Loading()
             }
 
-            state == Failure.Unsupported -> {
+            state == Failure.Unsupported || state == Failure.Conversion -> {
                 PlayerText("Try another quality or keep watching on this device.")
             }
 
@@ -210,13 +312,87 @@ private fun CastChoices(
             val retryLabel =
                 when {
                     empty -> "Search again"
-                    state == Failure.Unsupported -> "Choose another quality"
+                    state == Failure.Unsupported || state == Failure.Conversion -> "Choose another receiver"
                     else -> "Try again"
                 }
             PlayerButton(ButtonAction(retryLabel, retry, primary = true), Modifier.fillMaxWidth())
         }
         val label = if (state is Failure || empty) "Back to player" else "Cancel"
         PlayerButton(ButtonAction(label, cancel, primary = state == Failure.Busy), Modifier.fillMaxWidth())
+    }
+}
+
+/** Why a Mac that was found is not offered, and the setting on it that changes that. */
+private fun ownerOnly(names: List<String>): String {
+    val who =
+        if (names.size == 1) {
+            "${names.single()} takes AirPlay only from its owner’s devices."
+        } else {
+            "${names.size} Macs take AirPlay only from their owner’s devices."
+        }
+    return "$who In System Settings, set AirPlay Receiver to Anyone on the Same Network."
+}
+
+/** A password has no length to wait for, so Connect or the keyboard's Done sends it. */
+@Composable
+private fun CastPassword(
+    state: CastState.Password,
+    cancel: () -> Unit,
+) {
+    DialogPanel("Enter the AirPlay password for ${state.name}", Modifier.popoverFieldWidth()) {
+        // A rejected password is asked for again as a new state, which starts an empty field.
+        key(state) {
+            // Kept out of Android saved state: it lives only until it is sent.
+            val typed = remember { TextFieldState() }
+            var shown by remember { mutableStateOf(false) }
+            val focus = remember { FocusRequester() }
+            val colors = PlayerTheme.colors
+            val shape = RoundedCornerShape(14.dp)
+            val send = { if (typed.text.isNotEmpty()) state.submit(typed.text.toString()) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceContainerHigh, shape)
+                    .border(2.dp, colors.primary, shape)
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicSecureTextField(
+                    state = typed,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(vertical = 16.dp)
+                            .focusRequester(focus)
+                            .semantics { contentDescription = "Password" },
+                    textStyle = PlayerTheme.type.body.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    onKeyboardAction = { send() },
+                    textObfuscationMode =
+                        if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+                )
+                PlayerButton(
+                    ButtonAction(
+                        if (shown) "Hide password" else "Show password",
+                        { shown = !shown },
+                        if (shown) PlayerIcons.HidePassword else PlayerIcons.ShowPassword,
+                        iconOnly = true,
+                    ),
+                )
+            }
+            if (state.rejected) {
+                PlayerText(
+                    "That password didn’t match. Enter the AirPlay password for ${state.name} again.",
+                    color = colors.error,
+                )
+            }
+            // A preview has no keyboard to open.
+            val live = !LocalInspectionMode.current
+            LaunchedEffect(Unit) { if (live) focus.requestFocus() }
+            PlayerButton(ButtonAction("Connect", send, primary = true), Modifier.fillMaxWidth())
+        }
+        PlayerButton(ButtonAction("Cancel", cancel), Modifier.fillMaxWidth())
     }
 }
 
@@ -315,8 +491,9 @@ internal fun CastRemote(
         quality = if (sender.switching) "Switching…" else sender.quality.label,
         changeQuality = { if (!sender.switching) picking = true },
     )
-    if (picking) {
-        QualityDialog(sender) { picking = false }
+    val target = sender.target
+    if (picking && target != null) {
+        QualityDialog(sender, target, null) { picking = false }
     } else if (sender.qualityFailed) {
         val dismiss = { sender.qualityFailed = false }
         PlayerDialog(dismiss) {
@@ -360,53 +537,42 @@ private fun CastPausedPreview() {
     }
 }
 
+private val livingRoom = CastState.Device("Living room", "tv", CastProtocol.Google) {}
+private val receivers =
+    listOf(
+        livingRoom,
+        CastState.Device("Living room", "tv", CastProtocol.AirPlay) {},
+        CastState.Device("Office Mac", "mac", CastProtocol.AirPlay) {},
+    )
+
 private class CastExamples : PreviewParameterProvider<CastState> {
     override val values =
         sequenceOf(
-            CastState.Choosing(listOf(CastState.Device("Living room") {}, CastState.Device("Den TV") {}), true),
-            CastState.Choosing(
-                listOf(
-                    CastState.Device("Living room") {},
-                    CastState.Device("Living room", "AirPlay") {},
-                    CastState.Device("Office Mac", "AirPlay") {},
-                ),
-                false,
-            ),
+            CastState.Choosing(listOf(livingRoom), true),
+            CastState.Choosing(receivers, false),
             CastState.Choosing(emptyList(), true),
             CastState.Choosing(emptyList(), false),
+            CastState.Choosing(receivers.drop(1), false, listOf("MacBook Pro", "Mac mini", "Studio Mac")),
+            CastState.Choosing(emptyList(), false, listOf("Office Mac")),
             CastState.Connecting("Living room"),
             *Failure.entries.toTypedArray(),
         )
 }
 
-@Preview(widthDp = 360, heightDp = 380)
+@Preview(widthDp = 360, heightDp = 500)
 @Composable
 private fun CastPickerPreview(
     @PreviewParameter(CastExamples::class) state: CastState,
 ) {
-    DialogPreview(input = Input.Touch) { CastChoices(state, {}, {}, examples.first(), "Office Mac", {}) }
+    DialogPreview(input = Input.Touch) { CastChoices(state, {}, {}, "Office Mac", {}) }
 }
 
 /** The same picker under a remote, where the kind sits beside the name. */
-@Preview(widthDp = 560, heightDp = 380)
+@Preview(widthDp = 560, heightDp = 480)
 @Composable
 private fun CastKindsRemotePreview() {
     DialogPreview {
-        CastChoices(
-            CastState.Choosing(
-                listOf(
-                    CastState.Device("Living room") {},
-                    CastState.Device("Living room", "AirPlay") {},
-                    CastState.Device("Office Mac", "AirPlay") {},
-                ),
-                false,
-            ),
-            {},
-            {},
-            examples.first(),
-            null,
-            {},
-        )
+        CastChoices(CastState.Choosing(receivers, false), {}, {}, null, {})
     }
 }
 
@@ -422,23 +588,81 @@ private fun CastCodePreview(
     DialogPreview(input = Input.Touch) { CastCode(CastState.Code("Office Mac", rejected) {}, {}) }
 }
 
-private val examples =
-    listOf(
-        CastQuality("Original", "4K · HDR10 · 24000 kbps") { error("Preview") },
-        CastQuality("1080p", "SDR · 6200 kbps") { error("Preview") },
-        CastQuality("Up to 1080p", "Convert · 8 Mbps") { error("Preview") },
-        CastQuality("Up to 720p", "Convert · 4 Mbps") { error("Preview") },
-    )
-
-@Preview(widthDp = 360, heightDp = 458)
+@Preview(widthDp = 360, heightDp = 460)
 @Composable
-private fun CastQualityPreview() {
-    DialogPreview(input = Input.Touch) { QualityChoices(examples, examples.first(), {}, {}) }
+private fun CastPasswordPreview(
+    @PreviewParameter(CodeExamples::class) rejected: Boolean,
+) {
+    DialogPreview(input = Input.Touch) { CastPassword(CastState.Password("Living room", rejected) {}, {}) }
 }
 
-@Preview(widthDp = 320, heightDp = 412)
+private val examples =
+    listOf(
+        CastQuality("Original", "4K · HEVC · Compatibility unknown", CastQuality.Format.Mp4) { error("Preview") },
+        CastQuality("Up to 1080p", "Convert · 8 Mbps", CastQuality.Format.Conversion) { error("Preview") },
+        CastQuality("Up to 720p", "Convert · 4 Mbps", CastQuality.Format.Conversion) { error("Preview") },
+    )
+
+@Preview(widthDp = 360, heightDp = 550)
+@Composable
+private fun CastQualityPreview() {
+    DialogPreview(input = Input.Touch) { QualityChoices(CastTarget(livingRoom), examples, null, null, {}, {}) }
+}
+
+@Preview(widthDp = 320, heightDp = 510)
 @Composable
 private fun CastConversionPreview() {
-    val options = listOf(CastQuality("Original", "Not supported on Cast", null)) + examples.drop(1)
-    DialogPreview(input = Input.Touch) { QualityChoices(options, options.last(), {}, {}) }
+    val options =
+        listOf(CastQuality("Original", "MKV · Needs conversion", CastQuality.Format.Unsupported, null)) +
+            examples.drop(1)
+    DialogPreview(input = Input.Touch) { QualityChoices(CastTarget(receivers.last()), options, null, null, {}, {}) }
+}
+
+@Preview(widthDp = 360, heightDp = 530)
+@Composable
+private fun CastRetryPreview() {
+    val target =
+        CastTarget(livingRoom).apply {
+            rejected = setOf(examples.first())
+            error = "This receiver couldn’t play Original."
+        }
+    DialogPreview(input = Input.Touch) { QualityChoices(target, examples, null, null, {}, {}) }
+}
+
+@Preview(widthDp = 360, heightDp = 550)
+@Composable
+private fun CastSwitchPreview() {
+    DialogPreview(
+        input = Input.Touch,
+    ) { QualityChoices(CastTarget(livingRoom), examples, examples.last(), null, {}, {}) }
+}
+
+private class CastDisplays : PreviewParameterProvider<Pair<DisplayProfile, Layout>> {
+    override val values =
+        DisplayProfile.entries.asSequence().flatMap { profile ->
+            Layout.entries.map { profile to it }
+        }
+}
+
+@Preview(widthDp = 720, heightDp = 540)
+@Composable
+private fun CastUnavailablePreview(
+    @PreviewParameter(CastDisplays::class) display: Pair<DisplayProfile, Layout>,
+) {
+    PlayerTheme(display.first, display.second, input = Input.Touch) {
+        PlayerBackground {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Popover {
+                    QualityChoices(
+                        CastTarget(livingRoom),
+                        examples,
+                        null,
+                        "This receiver is no longer available.",
+                        {},
+                        {},
+                    )
+                }
+            }
+        }
+    }
 }

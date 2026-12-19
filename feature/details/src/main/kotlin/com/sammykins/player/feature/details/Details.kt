@@ -2338,7 +2338,7 @@ private fun DetailsEpisodeFoldFolded() = Example(episodeExample, input = Input.T
 private fun DetailsEpisodeFoldOpen() = Example(episodeExample, input = Input.Touch)
 
 /** Something a download can be saved without, such as its markers; a failed lookup leaves it out. */
-private inline fun <T> optional(read: () -> T): T? =
+internal inline fun <T> optional(read: () -> T): T? =
     try {
         read()
     } catch (e: CancellationException) {

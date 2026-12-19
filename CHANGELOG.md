@@ -1,5 +1,14 @@
 # Shelfskip changes
 
+## [0.1.303](https://github.com/thesammykins/shelfskip/releases/tag/build-303) (Android)
+
+- Change [playback quality](docs/android.md#playback-quality) for the current video on Plex or Jellyfin. Playback starts with an original file.
+- Reorder [Jellyfin shelves](docs/android.md#jellyfin), scroll past 60 search results and continue to the next episode online or offline. One failed shelf no longer hides the others.
+- Choose a network for [Jellyfin downloads](docs/android.md#watch-offline). New downloads keep chapters and external text subtitles. Continue Watching checks for unsent progress and a matching saved copy.
+- Choose the [Cast receiver](docs/android.md#plex-cast) first, then confirm the quality before playback leaves your device.
+- See receivers that require an [AirPlay password](docs/android.md#plex-airplay-experimental) and which Macs restrict access to the current user. AirPlay remains experimental and off by default.
+- Swipe down to open [picture-in-picture](docs/android.md#picture-in-picture) even when paused. This now works for Jellyfin streams and downloads as well as Plex.
+
 ## [0.1.286](https://github.com/thesammykins/shelfskip/releases/tag/build-286) (Android)
 
 - Try [AirPlay](docs/android.md#plex-airplay-experimental) with Plex and a Mac. It’s off by default under **Settings → Playback**. Apple TV remains untested.

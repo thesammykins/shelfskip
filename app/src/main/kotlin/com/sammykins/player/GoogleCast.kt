@@ -23,6 +23,7 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.sammykins.player.feature.player.CastMedia
 import com.sammykins.player.feature.player.CastPlayback
+import com.sammykins.player.feature.player.CastProtocol
 import com.sammykins.player.feature.player.CastQuality
 import com.sammykins.player.feature.player.CastState
 import com.sammykins.player.feature.player.CastState.Failure
@@ -164,7 +165,7 @@ private class GoogleCast(
                     .filter {
                         it.isEnabled && !it.isDefault && it.matchesSelector(selector) &&
                             CastDevice.getFromBundle(it.extras)?.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT) != false
-                    }.map { CastState.Device(it.name) { select(it) } }
+                    }.map { CastState.Device(it.name, it.id, CastProtocol.Google) { select(it) } }
             controls.state = CastState.Choosing(devices, searching)
         }
 
@@ -269,7 +270,7 @@ private class GoogleCast(
                         if (!it.status.isSuccess) failedLoad() else update()
                     }
                 } catch (_: UnsupportedOperationException) {
-                    preparationFailed(Failure.Unsupported)
+                    preparationFailed(quality.preparationFailure)
                 } catch (_: IOException) {
                     preparationFailed(Failure.Network)
                 } catch (_: SecurityException) {

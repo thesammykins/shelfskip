@@ -31,16 +31,18 @@ import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
+import com.sammykins.player.playback.PlaybackProgress
+import com.sammykins.player.playback.RemoteProgress
 import com.sammykins.player.playback.screenOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 private class JellyfinDetailsModel(
     private val server: Jellyfin,
     private val downloads: Downloads,
+    private val progress: PlaybackProgress,
 ) : ViewModel() {
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
     var original by mutableStateOf<MediaPart?>(null)
@@ -66,15 +68,11 @@ private class JellyfinDetailsModel(
         downloadError = false
         viewModelScope.launch {
             try {
-                val poster =
+                val (poster, next) =
                     withContext(Dispatchers.IO) {
-                        try {
-                            server.poster(title)
-                        } catch (_: IOException) {
-                            null
-                        }
+                        optional { server.poster(title) } to optional { server.nextEpisode(title) }
                     }
-                val metadata = offlineMetadata(title, title.id, emptyList(), null, part)
+                val metadata = offlineMetadata(title, title.id, emptyList(), next, part)
                 downloads.start(request(part), OfflineSnapshot(title.name, metadata, poster))
             } catch (e: CancellationException) {
                 throw e
@@ -86,13 +84,27 @@ private class JellyfinDetailsModel(
         }
     }
 
+    private fun withProgress(title: Title): Title {
+        val remote = RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
+        val position = progress.pendingPosition(title.id, remote) ?: return title
+        return title.copy(offsetMs = position.takeIf { it in 1 until title.durationMs } ?: 0L)
+    }
+
     suspend fun load(id: String) {
         val result =
             withContext(Dispatchers.IO) {
                 runCatching {
                     val (details, source) = server.detailsWithDownload(id)
-                    val episodes = if (details.title.kind is TitleKind.Show) server.episodes(id) else emptyList()
-                    Triple(details, episodes, source)
+                    val episodes =
+                        if (details.title.kind is TitleKind.Show) {
+                            server
+                                .episodes(
+                                    id,
+                                ).map(::withProgress)
+                        } else {
+                            emptyList()
+                        }
+                    Triple(details.copy(title = withProgress(details.title)), episodes, source)
                 }.getOrNull()
             }
         if (result == null) {
@@ -115,7 +127,8 @@ private class JellyfinDetailsModel(
             }
         val regular = episodes.filter { (it.kind as TitleKind.Episode).season != 0 }.ifEmpty { episodes }
         val next =
-            regular.firstOrNull { it.offsetMs > 0 } ?: regular.firstOrNull { !it.watched } ?: regular.firstOrNull()
+            episodes.filter { it.offsetMs > 0 && !it.watched }.maxByOrNull { it.lastViewedAtMs ?: 0L }
+                ?: regular.firstOrNull { !it.watched } ?: regular.firstOrNull()
         val previous = (state as? DetailsState.Ready)?.season
         val selected = previous?.takeIf { it in groups.indices } ?: groups.indexOfFirst { next in it }.coerceAtLeast(0)
         state = DetailsState.Ready(details, seasons, selected, groups.getOrNull(selected).orEmpty(), next)
@@ -131,17 +144,25 @@ fun JellyfinDetails(
     play: (String, String?, Long) -> Unit,
     downloads: Downloads,
     openDownloads: () -> Unit,
+    playbackRevision: Int,
     modifier: Modifier = Modifier,
 ) {
-    val model = viewModel { JellyfinDetailsModel(server, downloads) }
+    val context = LocalContext.current
+    val model =
+        viewModel {
+            JellyfinDetailsModel(
+                server,
+                downloads,
+                PlaybackProgress(context.applicationContext, server.storageId),
+            )
+        }
     val rows by downloads.all.collectAsStateWithLifecycle(emptyList())
     val request = model.original?.let(model::request)
     val status = rows.lastOrNull { it.part == request }?.state
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
-    val context = LocalContext.current
     val reload = { retry = !retry }
-    LaunchedEffect(retry) { model.load(id) }
+    LaunchedEffect(retry, playbackRevision) { model.load(id) }
     androidx.compose.foundation.layout.Box(modifier) {
         DetailsScreen(
             model.state,

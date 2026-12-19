@@ -17,6 +17,7 @@ sealed interface Unsent {
     /** Past 90%, where Plex counts a title watched. */
     data class Watched(
         override val atMs: Long,
+        val playCount: Long,
     ) : Unsent
 }
 
@@ -165,6 +166,7 @@ class PlaybackProgress(
         durationMs: Long,
         recordedAt: Long = System.currentTimeMillis(),
         guid: String? = null,
+        sessionPlayCount: Int? = null,
     ) {
         require(positionMs in 0..durationMs)
         val position = if (positionMs >= durationMs - durationMs / 10) WATCHED else positionMs
@@ -172,6 +174,7 @@ class PlaybackProgress(
             val key = "$prefix$titleId"
             if (recordedAt <= store.getLong("$key$MANUAL", -1)) return
             if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
+            if (sessionPlayCount != null) reporting[key] = this else reporting.remove(key)
             val changed = store.getString("$key$GUID", null) != guid
             val same = !changed && samePlace(store.getLong("$key$POSITION", -2), position)
             // Repeated end/stop events must not outrank a later rewatch on another device.
@@ -187,7 +190,33 @@ class PlaybackProgress(
             val outstanding = if (changed) 0L else finishes(key)
             edit.putLong("$key$FINISHES", outstanding + if (!same && position == WATCHED) 1 else 0)
             if (changed) edit.remove("$key$SEEN").remove("$key$ECHO").remove("$key$TARGET")
+            // A lost session reply may already have counted this finish on the server.
+            if (sessionPlayCount != null && position == WATCHED && outstanding == 0L) {
+                edit.putLong("$key$TARGET", sessionPlayCount + 1L)
+            }
             if (!edit.commit()) Log.w("Bookmarks", "Could not persist playback position")
+        }
+    }
+
+    /** Session reports own these checkpoints until stop. A failed stop or process death leaves them for sync. */
+    fun endSession(
+        titleId: String,
+        delivered: Boolean,
+    ) {
+        synchronized(LOCK) {
+            val key = "$prefix$titleId"
+            if (reporting[key] !== this) return
+            reporting.remove(key)
+            val acknowledged = if (store.getLong("$key$POSITION", -2) == WATCHED) 1L else 0L
+            if (delivered && finishes(key) == acknowledged) {
+                val edit =
+                    store
+                        .edit()
+                        .remove("$key$AT")
+                        .remove("$key$TARGET")
+                        .remove("$key$FINISHES")
+                if (!edit.commit()) Log.w("Bookmarks", "Could not persist session acknowledgement")
+            }
         }
     }
 
@@ -204,6 +233,7 @@ class PlaybackProgress(
                 val edit = store.edit()
                 for (id in ids) {
                     val key = "$prefix$id"
+                    reporting.remove(key)
                     edit
                         .putLong("$key$POSITION", if (watched) WATCHED else 0)
                         .putLong("$key$MANUAL", now)
@@ -220,10 +250,11 @@ class PlaybackProgress(
         }
     }
 
-    /** Titles with progress Plex hasn't received. */
+    /** A live session reports its own progress. */
     fun unsent(): List<String> =
         store.all.keys
             .filter { it.startsWith(prefix) && it.endsWith(AT) }
+            .filterNot { synchronized(LOCK) { it.removeSuffix(AT) in reporting } }
             .map { it.removePrefix(prefix).removeSuffix(AT) }
 
     /**
@@ -237,11 +268,16 @@ class PlaybackProgress(
         titleId: String,
         read: () -> RemoteProgress,
         throughMs: Long = Long.MAX_VALUE,
+        countOnStart: Boolean = false,
         send: (Unsent) -> Unit,
     ): Boolean? =
         synchronized(syncLock) {
             val key = "$prefix$titleId"
-            val (since, at, position, guid) = synchronized(LOCK) { pending(key) } ?: return null
+            val (since, at, position, guid) =
+                synchronized(LOCK) {
+                    if (key in reporting) return null
+                    pending(key)
+                } ?: return null
             if (at > throughMs) return null
             var remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
@@ -264,11 +300,16 @@ class PlaybackProgress(
                             count
                         }
                     }
-                if (remote.playCount < target) {
+                // Jellyfin can count a session at start, before it receives the finish.
+                if (remote.playCount < target || (countOnStart && !remote.watched)) {
                     if (newer) break
-                    send(Unsent.Watched(at))
+                    send(Unsent.Watched(at, maxOf(target, remote.playCount.toLong())))
                     remote = read()
-                    if (remote.guid != guid || remote.playCount < target) return null
+                    if (remote.guid != guid || remote.playCount < target ||
+                        (countOnStart && !remote.watched)
+                    ) {
+                        return null
+                    }
                 } else if (newer && remote.offsetMs != 0L) {
                     break
                 }
@@ -343,6 +384,7 @@ class PlaybackProgress(
                 ).all.keys
                 .mapNotNullTo(mutableSetOf()) { key ->
                     if (!key.endsWith(AT)) return@mapNotNullTo null
+                    if (synchronized(LOCK) { key.removeSuffix(AT) in reporting }) return@mapNotNullTo null
                     val length = key.substringBefore(':').toIntOrNull() ?: return@mapNotNullTo null
                     val rest = key.substringAfter(':').removeSuffix(AT)
                     if (length in 1 until rest.length) rest.take(length) else null
@@ -350,6 +392,7 @@ class PlaybackProgress(
 
         /** One journal file, written by the player and by whoever drains it on connect. */
         private val LOCK = Any()
+        private val reporting = mutableMapOf<String, PlaybackProgress>()
         private val syncLocks = ConcurrentHashMap<String, Any>()
         private const val LATEST = ":latest"
         private const val FINISHES = ":finishes"

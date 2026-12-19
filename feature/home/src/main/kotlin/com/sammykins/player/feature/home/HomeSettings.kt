@@ -33,14 +33,17 @@ import com.sammykins.player.core.designsystem.WideRow
 fun HomeSettings(
     preferences: HomePreferences,
     modifier: Modifier = Modifier,
+    includeWatchlist: Boolean = true,
 ) {
     val layout = preferences.layout
-    val ids = layout.ordered(preferences.names.keys)
+    val ids = layout.ordered(preferences.names.keys).filter { includeWatchlist || it != WATCHLIST }
     var expanded by remember(preferences) { mutableStateOf<String?>(CONTINUE_WATCHING) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ToggleRow("Watchlist in menu", layout.menu, {
-            preferences.update(layout.copy(menu = !layout.menu))
-        })
+        if (includeWatchlist) {
+            ToggleRow("Watchlist in menu", layout.menu, {
+                preferences.update(layout.copy(menu = !layout.menu))
+            })
+        }
         ids.forEachIndexed { index, id ->
             key(id) {
                 val shelf = layout.shelf(id)

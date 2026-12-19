@@ -18,6 +18,8 @@ Choose **Any length** in Continue Watching to cycle through time limits for that
 
 ## Phones, foldables and tablets
 
+On supported devices, swipe down on a Plex or Jellyfin video to open it in [picture-in-picture](docs/android.md#picture-in-picture) while you browse Shelfskip. A paused video stays paused.
+
 On a phone, swipe through Continue Watching above the bottom navigation bar. Unfold the screen to see the other titles in progress beside the one you’ve selected.
 
 <p>
@@ -47,21 +49,23 @@ To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settin
 
 In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
 
+## Playback quality
+
+If a stream buffers, open **Playback → Quality** on your device. Choose another copy or ask Plex or Jellyfin to convert the video for this viewing. [Available qualities and limits](docs/android.md#playback-quality)
+
 ## Audio language
 
 For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the server identifies it. Choose a language in **Settings → Playback → Audio language** or open **More actions → Audio language** on a series page. A track you pick in **Audio & subtitles** takes priority for that movie or episode. [How audio choices work](docs/android.md#audio-language)
 
 ## Plex playback and downloads
 
-On supported Android phones and tablets, swipe down while a video is playing to watch in picture-in-picture while you browse Shelfskip. Tap the floating video to bring up Android’s controls.
-
 When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
 
-To [cast a Plex stream](docs/android.md#plex-cast), tap **Cast** in the player on a phone, tablet or foldable with Google Play services. Keep the sending device on the same Wi-Fi as the TV. It relays the video so your Plex credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
+To [cast a Plex stream](docs/android.md#plex-cast) from a phone, tablet or foldable with Google Play services, tap **Cast**, choose the TV, then confirm the quality with **Cast**. Keep your device on the same Wi-Fi as the TV. It relays the video so your Plex credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
 
-Before or during casting, open **Quality**. The default, **Original**, sends the current file unchanged. Direct casting needs a single MP4, M4V or WebM file with codecs the receiver can play. Choose another compatible copy or ask Plex to convert the stream. The limits are **1080p at 8 Mbps** and **720p at 4 Mbps**. Conversion depends on your server. Testing so far covers a live Plex server and a simulated receiver. **We haven’t tested a physical Cast receiver.**
+**Original** sends the file unchanged, including 4K if the receiver can play it. If it can’t, choose another copy or ask Plex to convert the stream to 1080p or 720p. While casting, open **Quality**, pick a version and tap **Change quality**. Testing so far covers a live Plex server and a simulated receiver. **We haven’t tested a physical Cast receiver.**
 
-To try [AirPlay](docs/android.md#plex-airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. AirPlay receivers appear in the same Cast list once you turn it on.
+To try [AirPlay](docs/android.md#plex-airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. The Cast list now includes receivers that require an AirPlay password. We haven’t tested password pairing with a real receiver or playback on Apple TV.
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 

@@ -50,6 +50,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class SearchPage(
+    val titles: List<Title>,
+    val nextIndex: Int? = null,
+)
+
 internal sealed interface SearchState {
     val query: String
 
@@ -72,11 +77,13 @@ internal sealed interface SearchState {
     data class Results(
         override val query: String,
         val titles: List<Title>,
+        val nextIndex: Int? = null,
+        val retryPage: Boolean = false,
     ) : SearchState
 }
 
 private class SearchViewModel(
-    private val find: suspend (String) -> List<Title>,
+    private val find: suspend (String, Int) -> SearchPage,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<SearchState>(SearchState.Prompt)
     val state = mutableState.asStateFlow()
@@ -86,6 +93,23 @@ private class SearchViewModel(
     fun query(value: String) = search(value, wait = true)
 
     fun retry() = search(mutableState.value.query, wait = false)
+
+    fun more() {
+        val results = state.value as? SearchState.Results ?: return
+        val offset = results.nextIndex ?: return
+        if (request?.isActive == true) return
+        request =
+            viewModelScope.launch {
+                val page = withContext(Dispatchers.IO) { runCatching { find(results.query, offset) }.getOrNull() }
+                mutableState.value =
+                    if (page == null) {
+                        results.copy(retryPage = true)
+                    } else {
+                        val titles = (results.titles + page.titles).distinctBy { it.id }
+                        SearchState.Results(results.query, titles, page.nextIndex)
+                    }
+            }
+    }
 
     private fun search(
         query: String,
@@ -102,12 +126,12 @@ private class SearchViewModel(
             request =
                 viewModelScope.launch {
                     if (wait) delay(300)
-                    val titles = withContext(Dispatchers.IO) { runCatching { find(query) } }.getOrNull()
+                    val page = withContext(Dispatchers.IO) { runCatching { find(query, 0) } }.getOrNull()
                     mutableState.value =
                         when {
-                            titles == null -> SearchState.Error(query)
-                            titles.isEmpty() -> SearchState.Empty(query)
-                            else -> SearchState.Results(query, titles)
+                            page == null -> SearchState.Error(query)
+                            page.titles.isEmpty() -> SearchState.Empty(query)
+                            else -> SearchState.Results(query, page.titles.distinctBy { it.id }, page.nextIndex)
                         }
                 }
         }
@@ -123,7 +147,7 @@ fun SearchRoute(
     onOpenTitle: (String) -> Unit,
 ) = SearchRoute(
     "Plex",
-    server::search,
+    { query, _ -> SearchPage(server.search(query)) },
     { art, w, h -> server.artworkUrl(art, w, h).toString() },
     destinations,
     selected,
@@ -134,7 +158,7 @@ fun SearchRoute(
 @Composable
 fun SearchRoute(
     provider: String,
-    find: suspend (String) -> List<Title>,
+    find: suspend (String, Int) -> SearchPage,
     artwork: (Artwork, Int, Int) -> String?,
     destinations: List<NavDestination>,
     selected: Int,
@@ -173,9 +197,21 @@ fun SearchRoute(
                 null
             }
         }
-    SearchScreen(state, destinations, selected, onSelect, editing, {
-        editing = it
-    }, model::query, model::retry, restore, voice = voice, artwork = artwork, provider = provider) { id ->
+    SearchScreen(
+        state,
+        destinations,
+        selected,
+        onSelect,
+        editing,
+        { editing = it },
+        model::query,
+        model::retry,
+        restore,
+        voice = voice,
+        artwork = artwork,
+        provider = provider,
+        onMore = model::more,
+    ) { id ->
         model.returnTo = id
         onOpenTitle(id)
     }
@@ -195,6 +231,7 @@ internal fun SearchScreen(
     voice: (() -> Unit)? = null,
     artwork: (Artwork, Int, Int) -> String? = { _, _, _ -> null },
     provider: String = "Plex",
+    onMore: () -> Unit = {},
     onOpenTitle: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -276,9 +313,15 @@ internal fun SearchScreen(
 
                 is SearchState.Results -> {
                     val count = if (titles.size == 1) "1 result" else "${titles.size} results"
-                    PlayerText(count, style = PlayerTheme.type.shelf)
+                    if (state.retryPage) {
+                        PlayerButton(ButtonAction("Retry loading more results", onMore))
+                    } else {
+                        val label = if (state.nextIndex == null) count else "${titles.size}+ results"
+                        PlayerText(label, style = PlayerTheme.type.shelf)
+                    }
                     PosterGrid(
                         items = titles,
+                        onNearEnd = onMore.takeIf { state.nextIndex != null && !state.retryPage },
                         id = Title::id,
                         title = Title::name,
                         subtitle = { title ->

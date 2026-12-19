@@ -78,6 +78,9 @@ internal fun OptionsRoute(
             ),
         )
     }
+    LaunchedEffect(model, model.quality, model.switching, tracks.filter { it.selected }) {
+        model.loadQualities()
+    }
     OptionsSheet(current.copy(sleep = sleep, fixedColours = fixed), { next ->
         if (next.speed != current.speed) engine.changeSpeed(next.speed)
         if (next.audio != current.audio) engine.audioDelayMs = next.audio
@@ -85,12 +88,13 @@ internal fun OptionsRoute(
         if (next.style != current.style) engine.subtitleStyle = next.style
         if (next.sleep != sleep) model.setSleepTimer(next.sleep)
         current = next
-    }, mobile, close)
+    }, mobile, close, model.quality, model.choices, model.switching, model.switchFailed, model::switchQuality)
 }
 
 private enum class Setting(
     val label: String,
 ) {
+    Quality("Quality"),
     Speed("Speed"),
     Sleep("Sleep timer"),
     Size("Subtitle size"),
@@ -105,10 +109,22 @@ internal fun OptionsSheet(
     change: (Options) -> Unit,
     mobile: Boolean,
     close: () -> Unit,
+    quality: StreamQuality? = null,
+    qualities: List<StreamQuality> = emptyList(),
+    switching: Boolean = false,
+    failed: Boolean = false,
+    switch: (StreamQuality) -> Unit = {},
 ) {
     val first = if (value.passthrough) Setting.Sleep else Setting.Speed
+    val showQuality = quality != null && quality in qualities && qualities.size > 1
     var selected by remember(value.passthrough, value.fixedColours) { mutableStateOf(first) }
     var choosing by remember(value.passthrough, value.fixedColours) { mutableStateOf(false) }
+    LaunchedEffect(showQuality) {
+        if (!showQuality && selected == Setting.Quality) {
+            selected = first
+            choosing = false
+        }
+    }
     val focus = remember { FocusRequester() }
     val back = { if (choosing) choosing = false else close() }
     BackHandler(enabled = choosing && (mobile || !touch())) { choosing = false }
@@ -154,6 +170,24 @@ internal fun OptionsSheet(
                     apply(choices[(choices.indexOf(current) + direction).coerceIn(choices.indices)])
                 },
             )
+        }
+        if (showQuality) {
+            if (!choosing) {
+                PreferenceRow("Quality", if (switching) "Switching…" else quality.label, {
+                    if (!switching) {
+                        selected = Setting.Quality
+                        choosing = true
+                    }
+                }, if (selected == Setting.Quality) Modifier.focusRequester(focus) else Modifier)
+            } else if (selected == Setting.Quality) {
+                StreamChoices(qualities, quality, focus) {
+                    choosing = false
+                    switch(it)
+                }
+            }
+        }
+        if (!choosing && failed && quality != null) {
+            PlayerText("Couldn’t switch quality. Still on ${quality.label}.", Modifier.padding(16.dp))
         }
         if (value.passthrough) {
             if (!choosing) Locked("Speed", "Passthrough · 1×")
@@ -219,6 +253,19 @@ internal fun OptionsSheet(
         }) { styleChange(style.copy(position = it)) }
     }
     LaunchedEffect(choosing, first, value.fixedColours) { focus.requestFocus() }
+}
+
+@Composable
+internal fun StreamChoices(
+    qualities: List<StreamQuality>,
+    quality: StreamQuality,
+    focus: FocusRequester,
+    switch: (StreamQuality) -> Unit,
+) {
+    for (item in qualities) {
+        val modifier = if (item == quality) Modifier.focusRequester(focus) else Modifier
+        ChoiceRow(item.label, item.detail, item == quality, { switch(item) }, modifier)
+    }
 }
 
 private fun Modifier.adjust(step: (Int) -> Unit) =

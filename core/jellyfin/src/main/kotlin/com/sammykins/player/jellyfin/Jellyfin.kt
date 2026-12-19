@@ -6,6 +6,7 @@ import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
+import com.sammykins.player.model.TitleKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -275,6 +276,21 @@ class Jellyfin private constructor(
             .rows("Items")
             .map { it.title() }
 
+    fun nextEpisode(title: Title): Title? {
+        val episode = title.kind as? TitleKind.Episode ?: return null
+        val show = episode.showId ?: return null
+        val season = episode.season ?: return null
+        val number = episode.episode ?: return null
+        return episodes(show).firstOrNull { candidate ->
+            val other = candidate.kind as? TitleKind.Episode ?: return@firstOrNull false
+            other.showId == show &&
+                (
+                    (other.season == season && (other.episode ?: -1) > number) ||
+                        (season > 0 && (other.season ?: -1) > season)
+                )
+        }
+    }
+
     fun details(id: String): TitleDetails = get("Items/$id").details()
 
     fun onNetwork(
@@ -312,8 +328,6 @@ class Jellyfin private constructor(
                 .singleOrNull { it.id == id && (it.size ?: 0) > 0 }
     }
 
-    fun downloadPart(id: String): MediaPart? = detailsWithDownload(id).second
-
     fun poster(title: Title): ByteArray? {
         val art = title.poster ?: return null
         val request = Request.Builder().url(artworkUrl(art, 360, 540)).build()
@@ -339,7 +353,7 @@ class Jellyfin private constructor(
     fun saveProgress(
         title: Title,
         offsetMs: Long,
-        finished: Boolean,
+        finishedPlayCount: Long?,
         atMs: Long,
     ) {
         connection.request(
@@ -347,9 +361,9 @@ class Jellyfin private constructor(
             buildJsonObject {
                 put("PlaybackPositionTicks", offsetMs * TICKS_PER_MS)
                 put("LastPlayedDate", Instant.ofEpochMilli(atMs).toString())
-                if (finished) {
+                if (finishedPlayCount != null) {
                     put("Played", true)
-                    put("PlayCount", title.playCount + 1)
+                    put("PlayCount", finishedPlayCount)
                 }
             },
         )

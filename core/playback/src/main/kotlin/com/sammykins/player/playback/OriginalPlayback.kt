@@ -46,16 +46,19 @@ import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.HttpUrl
 import java.io.File
@@ -137,9 +140,10 @@ data class PlaybackTrack(
     val forced: Boolean = false,
     val sdh: Boolean = false,
     val onlineId: Long? = null,
+    val sidecarId: Long? = null,
 )
 
-/** Owns one original for its lifetime. All commands run on the main thread. */
+/** Owns one playback timeline. All commands run on the main thread. */
 @OptIn(UnstableApi::class)
 class OriginalPlayback(
     context: Context,
@@ -195,7 +199,11 @@ class OriginalPlayback(
             player.subtitleDelayMilliseconds = value.coerceIn(-30000L, 30000L)
         }
 
-    val positionMs get() = player.currentPosition
+    private var switching: CompletableDeferred<Boolean>? = null
+    private var switchPosition = 0L
+    private var rendered = false
+    val playWhenReady get() = player.playWhenReady
+    val positionMs get() = if (switching != null) switchPosition else player.currentPosition
     val durationMs get() = player.duration.takeIf { it > 0 }
     val audioSessionId get() = player.audioSessionId
     val audioChannels get() = player.audioFormat?.channelCount ?: 0
@@ -304,6 +312,7 @@ class OriginalPlayback(
                         channels = channels,
                         commentary = flags?.commentary == true || format.roleFlags and C.ROLE_FLAG_COMMENTARY != 0,
                         forced = text && format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+                        sidecarId = format.id?.substringAfter(SIDECAR_PREFIX, "")?.toLongOrNull(),
                         sdh =
                             flags?.sdh == true ||
                                 (text && format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0),
@@ -366,12 +375,17 @@ class OriginalPlayback(
         player.addListener(
             object : Player.Listener {
                 override fun onRenderedFirstFrame() {
+                    rendered = true
                     Log.d("PlayerPerf", "video-frame")
                     if (!startNoted) note("started")
                     startNoted = true
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    switching?.let {
+                        it.complete(false)
+                        return
+                    }
                     val status =
                         generateSequence<Throwable>(error) { it.cause }
                             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
@@ -459,9 +473,33 @@ class OriginalPlayback(
                             }
                         }
                     ) {
+                        switching?.let {
+                            it.complete(false)
+                            return
+                        }
                         player.pause()
                         if (current.value != PlaybackState.CannotShowHdrCorrectly) note("hdr-unsupported")
                         current.value = PlaybackState.CannotShowHdrCorrectly
+                        return
+                    }
+                    switching?.let { pending ->
+                        when (player.playbackState) {
+                            Player.STATE_IDLE, Player.STATE_BUFFERING -> {
+                                Unit
+                            }
+
+                            Player.STATE_ENDED -> {
+                                pending.complete(false)
+                            }
+
+                            Player.STATE_READY -> {
+                                if (rendered) {
+                                    pending.complete(
+                                        player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive,
+                                    )
+                                }
+                            }
+                        }
                         return
                     }
                     current.value =
@@ -475,6 +513,71 @@ class OriginalPlayback(
         )
         prepare(original, startMs)
         if (autoplay) player.play()
+    }
+
+    /** Keep the previous stream and overrides alive until the new file has rendered at the same time. */
+    suspend fun switchStream(
+        stream: Original.Stream,
+        audio: PlaybackTrack?,
+    ): Boolean {
+        val previous = selector.original as Original.Stream
+        val parameters = player.trackSelectionParameters
+        val subtitle = tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
+        val converted = stream.url.encodedPath.endsWith(".m3u8")
+        switchPosition = positionMs
+        current.value = PlaybackState.Loading
+        var accepted = false
+        try {
+            val pending = CompletableDeferred<Boolean>()
+            switching = pending
+            rendered = false
+            selector.original = stream
+            fileVideo = stream.video
+            player.trackSelectionParameters =
+                parameters
+                    .buildUpon()
+                    .clearOverrides()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitle == null || subtitle.onlineId != null)
+                    .build()
+            prepare(stream, switchPosition)
+            if (withTimeoutOrNull(if (converted) 50000L else 20000L) { pending.await() } != true) return false
+            if (kotlin.math.abs(player.currentPosition - switchPosition) > 2000L) return false
+            val available = tracks
+            val selection = player.trackSelectionParameters.buildUpon()
+            for (wanted in listOfNotNull(audio, subtitle)) {
+                if (wanted.onlineId != null) continue
+                val sound = wanted == audio
+                val candidates = available.filter { (it.mime?.startsWith("audio/") == true) == sound }
+                val match = if (sound && converted) candidates.singleOrNull() else candidates.match(wanted)
+                if (match == null) return false
+                val group = player.currentTracks.groups[match.group]
+                selection.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, match.index))
+            }
+            player.trackSelectionParameters = selection.build()
+            accepted = true
+            return true
+        } finally {
+            switching = null
+            if (!accepted) {
+                selector.original = previous
+                fileVideo = previous.video
+                player.trackSelectionParameters = parameters
+                prepare(previous, switchPosition)
+            } else if (player.playbackState == Player.STATE_READY) {
+                current.value = if (player.isPlaying) PlaybackState.Playing else PlaybackState.Paused
+            }
+        }
+    }
+
+    private fun List<PlaybackTrack>.match(wanted: PlaybackTrack): PlaybackTrack? {
+        if (wanted.sidecarId != null) singleOrNull { it.sidecarId == wanted.sidecarId }?.let { return it }
+        val matches =
+            filter {
+                audioLanguage(it.language) == audioLanguage(wanted.language) && it.commentary == wanted.commentary &&
+                    it.forced == wanted.forced && it.sdh == wanted.sdh
+            }
+        return matches.singleOrNull()
+            ?: matches.singleOrNull { it.label == wanted.label && it.channels == wanted.channels }
     }
 
     fun reopen(
@@ -600,7 +703,10 @@ class OriginalPlayback(
         showTracks?.rememberSubtitlesOff()
     }
 
-    fun seekTo(positionMs: Long) = player.seekTo(positionMs.coerceAtLeast(0))
+    fun seekTo(positionMs: Long) {
+        if (switching != null) switchPosition = positionMs.coerceAtLeast(0)
+        player.seekTo(positionMs.coerceAtLeast(0))
+    }
 
     /** Re-prepare the failed source in place: Media3 retains its position and track overrides. */
     fun retryOriginal() {

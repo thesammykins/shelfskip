@@ -205,6 +205,7 @@ fun <T> PosterGrid(
     onPoster: (ImageBitmap?) -> Unit,
     onOpen: (T) -> Unit,
     modifier: Modifier = Modifier,
+    onNearEnd: (() -> Unit)? = null,
 ) {
     val target = remember(items, focus) { items.indexOfFirst { id(it) == focus } }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = target.coerceAtLeast(0))
@@ -223,6 +224,9 @@ fun <T> PosterGrid(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         itemsIndexed(items, key = { _, item -> id(item) }) { index, item ->
+            if (onNearEnd != null && index >= items.size - 8) {
+                LaunchedEffect(items.size, onNearEnd) { onNearEnd() }
+            }
             val url = remember(item, poster) { poster(item) }
             var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
             val start = if (index == target) Modifier.focusRequester(requester) else Modifier

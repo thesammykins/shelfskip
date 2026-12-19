@@ -94,6 +94,7 @@ internal fun SubtitleSection(
     onLanguages: (LanguageDefaults) -> Unit,
     playback: PlaybackOutput,
     onPlayback: (PlaybackOutput) -> Unit,
+    showProvider: Boolean = true,
 ) {
     val style = playback.subtitles
 
@@ -105,7 +106,11 @@ internal fun SubtitleSection(
     Picker("Subtitle language", languages.subtitles, ::languageOptions, ::languageName) {
         onLanguages(languages.copy(subtitles = it))
     }
-    SubtitleProviderRow(playback.subtitleProvider) { onPlayback(playback.copy(subtitleProvider = it)) }
+    if (showProvider) {
+        SubtitleProviderRow(
+            playback.subtitleProvider,
+        ) { onPlayback(playback.copy(subtitleProvider = it)) }
+    }
     Picker("Subtitle size", style.size, { SubtitleStyle.Size.entries }, {
         if (it == SubtitleStyle.Size.ExtraLarge) "Extra large" else it.name
     }) { update(style.copy(size = it)) }
@@ -129,11 +134,13 @@ internal fun PlaybackCueRows(
     onIntroSkip: (MarkerSkip) -> Unit,
     onCreditsSkip: (MarkerSkip) -> Unit,
     modifier: Modifier = Modifier,
+    showMarkers: Boolean = true,
 ) {
     Picker("Episode autoplay", cues.autoplay, { EpisodeAutoplay.entries }, {
         it.seconds?.let { seconds -> "$seconds s" }
             ?: "Off"
     }, onAutoplay)
+    if (!showMarkers) return
     Picker("Skip intro", cues.intro, { MarkerSkip.entries }, { it.name }, onIntroSkip)
     Box(modifier) { Picker("Skip credits", cues.credits, { MarkerSkip.entries }, { it.name }, onCreditsSkip) }
 }

@@ -122,10 +122,13 @@ import com.sammykins.player.model.Chapter
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MarkerSkip
+import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.StereoLayout
+import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
@@ -225,6 +228,7 @@ fun PlayerRoute(
     pip: PlayerPictureInPicture? = null,
     keepsPlace: Boolean = true,
     streamPart: com.sammykins.player.model.MediaPart? = null,
+    streamDetails: com.sammykins.player.model.TitleDetails? = null,
     downloadBytes: Long? = null,
     remote: PlaybackRemote? = null,
     jellyfin: com.sammykins.player.jellyfin.JellyfinPlayback? = null,
@@ -249,6 +253,7 @@ fun PlayerRoute(
                 jellyfin,
                 cast,
                 qualities,
+                streamDetails,
             )
         }
     val replacement = model.replacement
@@ -525,7 +530,7 @@ fun PlayerRoute(
         CastRemote(sender, casting, title.name, title.durationMs, modifier)
         return
     }
-    val onCast = if (sender != null && !videoOnly) castPicker(sender) else null
+    val onCast = if (sender != null && !videoOnly && !model.switching) castPicker(sender) else null
     LaunchedEffect(controls, pinned, videoOnly) {
         if (videoOnly) return@LaunchedEffect
         if (controls != Controls.Hidden || pinned) {
@@ -994,7 +999,7 @@ private fun PlayerScreen(
             },
             gestures =
                 PlayerGestures(
-                    onSwipeDown = onSwipeDown.takeIf { playing && sheet == null },
+                    onSwipeDown = onSwipeDown.takeIf { sheet == null },
                     gestureKey = gestureKey,
                     onTapRelease = { mobileBack?.cancel() },
                     onTap = {
@@ -1669,6 +1674,30 @@ private fun Shelf(
 
 private val PlaybackTrack.audio get() = mime?.startsWith("audio/") == true
 
+private fun exampleQualities(): List<StreamQuality> {
+    val video = Track.Video(1, null, null, "h264", VideoFormat(1920, 1080, 8, DynamicRange.Sdr))
+    val file = MediaPart("1", "", null, listOf(video), bitrateKbps = 6200)
+    return listOf(StreamQuality(file), StreamQuality(file, StreamLimit.HD), StreamQuality(file, StreamLimit.SD))
+}
+
+@Preview(widthDp = 360, heightDp = 420)
+@Composable
+private fun QualityPicker() =
+    DialogPreview(input = Input.Touch) {
+        val choices = exampleQualities()
+        PlayerPanel("Quality", {}, action = PanelAction.BackToPlayback) {
+            StreamChoices(choices, choices.first(), remember { FocusRequester() }) {}
+        }
+    }
+
+@Preview(widthDp = 360, heightDp = 480)
+@Composable
+private fun QualityFailure() =
+    DialogPreview(input = Input.Touch) {
+        val choices = exampleQualities()
+        OptionsSheet(Options(), {}, true, {}, choices.first(), choices, failed = true)
+    }
+
 @Composable
 private fun Example(
     state: PlaybackState,
@@ -1705,7 +1734,10 @@ private fun Example(
         stats = { stats?.let { StatsPanel(it, false, 7_800_000_000L, 6240000) } },
         mobileBack = if (input == Input.Touch) remember { MobileBack() } else null,
         onCast = if (input == Input.Touch) ({}) else null,
-        options = { close -> OptionsSheet(options, {}, input == Input.Touch, close) },
+        options = { close ->
+            val choices = exampleQualities()
+            OptionsSheet(options, {}, input == Input.Touch, close, choices.first(), choices)
+        },
         title =
             Title(
                 "sample",

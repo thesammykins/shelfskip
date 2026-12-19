@@ -1,6 +1,6 @@
 package com.sammykins.player.plex
 
-import com.sammykins.player.model.DownloadQuality
+import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -10,60 +10,103 @@ import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 
-/** One explicitly requested, seekable Cast conversion. Never expose the server manifest to the TV. */
-class CastConversion internal constructor(
+internal class HlsRequest(
     base: HttpUrl,
-    private val calls: Call.Factory,
     client: String,
     title: String,
     index: Int,
-    quality: DownloadQuality,
+    val width: Int,
+    val height: Int,
+    kbps: Int,
+    val audio: Long? = null,
+) {
+    val session = UUID.randomUUID().toString()
+    val endpoint = requireNotNull(base.resolve("/video/:/transcode/universal/"))
+    val start =
+        requireNotNull(endpoint.resolve("start.m3u8"))
+            .newBuilder()
+            .addQueryParameter("path", "/library/metadata/$title")
+            .addQueryParameter("mediaIndex", index.toString())
+            .addQueryParameter("partIndex", "0")
+            .addQueryParameter("session", session)
+            .addQueryParameter("transcodeSessionId", session)
+            .addQueryParameter("protocol", "hls")
+            .addQueryParameter("location", "wan")
+            .addQueryParameter("directPlay", "0")
+            .addQueryParameter("directStream", "0")
+            .addQueryParameter("videoResolution", "${width}x$height")
+            .addQueryParameter("maxVideoBitrate", kbps.toString())
+            .addQueryParameter("videoBitrate", kbps.toString())
+            .apply {
+                if (audio != null) {
+                    addQueryParameter("audioStreamID", audio.toString())
+                    addQueryParameter("subtitleStreamID", "-1")
+                    addQueryParameter("subtitles", "none")
+                }
+            }.addQueryParameter("videoQuality", "100")
+            .addQueryParameter("audioChannelCount", "2")
+            .addQueryParameter("hasMDE", "1")
+            .addQueryParameter("offset", "0")
+            .addQueryParameter("X-Plex-Client-Identifier", client)
+            .addQueryParameter("X-Plex-Platform", "Chrome")
+            .addQueryParameter("X-Plex-Client-Profile-Name", "Chrome")
+            .build()
+    val decision = start.newBuilder().encodedPath("/video/:/transcode/universal/decision").build()
+
+    fun accepts(calls: Call.Factory): Boolean {
+        val result =
+            calls
+                .newCall(Request.Builder().url(decision).build())
+                .read()
+                .jsonObject["MediaContainer"]
+                ?.jsonObject
+                ?: return false
+        if (result.text("transcodeDecisionCode") != "1001") return false
+        val streams =
+            result
+                .rows("Metadata")
+                .flatMap {
+                    it.rows("Media")
+                }.flatMap { it.rows("Part") }
+                .flatMap { it.rows("Stream") }
+        return streams.any { it.text("streamType") == "1" && it.text("decision") == "transcode" } &&
+            streams.any {
+                it.text("streamType") == "2" && it.text("id") == audio.toString() &&
+                    it.text("decision") in setOf("copy", "transcode")
+            }
+    }
+}
+
+/** One explicitly requested, seekable conversion. Never expose the server manifest to the TV. */
+class CastConversion internal constructor(
+    private val calls: Call.Factory,
+    request: HlsRequest,
 ) : Closeable {
-    private val session = UUID.randomUUID().toString()
-    private val endpoint = requireNotNull(base.resolve("/video/:/transcode/universal/"))
+    private val endpoint = request.endpoint
+    private val session = request.session
     val playlist: String
     val segments: Map<String, HttpUrl>
+    val variant: HttpUrl
 
     init {
-        require(quality != DownloadQuality.Original)
-        val start =
-            requireNotNull(endpoint.resolve("start.m3u8"))
-                .newBuilder()
-                .addQueryParameter("path", "/library/metadata/$title")
-                .addQueryParameter("mediaIndex", index.toString())
-                .addQueryParameter("partIndex", "0")
-                .addQueryParameter("session", session)
-                .addQueryParameter("transcodeSessionId", session)
-                .addQueryParameter("protocol", "hls")
-                .addQueryParameter("location", "wan")
-                .addQueryParameter("directPlay", "0")
-                .addQueryParameter("directStream", "0")
-                .addQueryParameter("videoResolution", "${quality.width}x${quality.height}")
-                .addQueryParameter("maxVideoBitrate", quality.kbps.toString())
-                .addQueryParameter("videoBitrate", quality.kbps.toString())
-                .addQueryParameter("videoQuality", "100")
-                .addQueryParameter("audioChannelCount", "2")
-                .addQueryParameter("hasMDE", "1")
-                .addQueryParameter("offset", "0")
-                .addQueryParameter("X-Plex-Client-Identifier", client)
-                .addQueryParameter("X-Plex-Platform", "Chrome")
-                .addQueryParameter("X-Plex-Client-Profile-Name", "Chrome")
-                .build()
         var ready = false
         try {
-            val decision = start.newBuilder().encodedPath("/video/:/transcode/universal/decision").build()
-            calls.newCall(Request.Builder().url(decision).build()).execute().use {
-                if (!it.isSuccessful) throw ConversionRefused()
+            if (request.audio != null) {
+                if (!request.accepts(calls)) throw ConversionRefused()
+            } else {
+                calls.newCall(Request.Builder().url(request.decision).build()).execute().use {
+                    if (!it.isSuccessful) throw ConversionRefused()
+                }
             }
-            val master = manifest(start)
+            val master = manifest(request.start)
             val size =
                 RESOLUTION
                     .find(master.firstOrNull { it.startsWith("#EXT-X-STREAM-INF:") }.orEmpty())
                     ?.groupValues ?: throw ConversionRefused()
-            if (size[1].toInt() > quality.width || size[2].toInt() > quality.height) throw ConversionRefused()
+            if (size[1].toInt() > request.width || size[2].toInt() > request.height) throw ConversionRefused()
             val path = "session/$session/base/index.m3u8"
             if (path !in master) throw ConversionRefused()
-            val variant = requireNotNull(endpoint.resolve(path))
+            variant = requireNotNull(endpoint.resolve(path))
             val files = mutableMapOf<String, HttpUrl>()
             // Only numeric TS names and timing tags may cross the relay, never arbitrary URIs or metadata.
             playlist =

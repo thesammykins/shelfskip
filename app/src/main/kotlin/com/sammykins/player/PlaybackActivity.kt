@@ -28,18 +28,26 @@ import com.sammykins.player.diagnostics.Provider
 import com.sammykins.player.feature.player.CastMedia
 import com.sammykins.player.feature.player.CastPlayback
 import com.sammykins.player.feature.player.HomeResume
+import com.sammykins.player.feature.player.JellyfinPlayer
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
 import com.sammykins.player.feature.player.PlayerPictureInPicture
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.settings.Settings
+import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.shared.PlaybackSystemBars
 
 internal sealed interface Video
+
+internal class JellyfinVideo(
+    val id: String,
+    val part: String?,
+    val offset: Long,
+) : Video
 
 internal data class LocalPlayer(
     val downloadId: Int,
@@ -96,6 +104,59 @@ internal fun NotePlayerOpened(
     LaunchedEffect(route) { Diagnostics.record(Area.Playback, "opened") { name(Field.Provider, provider) } }
 }
 
+private fun EntryProviderScope<Any>.downloadPlayer(
+    provider: Provider,
+    server: PlexServer?,
+    downloads: Downloads,
+    settings: Settings,
+    pip: PlayerPictureInPicture?,
+    nextDownload: (Int) -> Unit,
+    exit: (LocalPlayer) -> Unit,
+) {
+    entry<LocalPlayer> { route ->
+        NotePlayerOpened(route, provider)
+        OpenDownload(
+            downloads,
+            route.downloadId,
+            server,
+            { exit(route) },
+            output = settings.playback,
+            pip = pip,
+            cues = settings.cues,
+            onNext = nextDownload,
+        )
+    }
+}
+
+internal fun EntryProviderScope<Any>.jellyfinPlayers(
+    server: Jellyfin,
+    downloads: Downloads,
+    settings: Settings,
+    quality: PlaybackQuality,
+    replace: (Video) -> Unit,
+    exit: (Video) -> Unit,
+    otherVersion: (JellyfinVideo) -> Unit,
+    pip: PlayerPictureInPicture? = null,
+) {
+    downloadPlayer(Provider.Jellyfin, null, downloads, settings, pip, { replace(LocalPlayer(it)) }, exit)
+    entry<JellyfinVideo> { route ->
+        NotePlayerOpened(route, Provider.Jellyfin)
+        JellyfinPlayer(
+            server,
+            route.id,
+            route.part,
+            route.offset,
+            quality,
+            settings.playback,
+            settings.cues,
+            downloads,
+            onNext = { replace(JellyfinVideo(it.titleId, it.partId, it.startMs)) },
+            pip = pip,
+            onOtherVersion = { otherVersion(route) },
+        ) { exit(route) }
+    }
+}
+
 internal fun EntryProviderScope<Any>.players(
     server: PlexServer?,
     downloads: Downloads,
@@ -110,19 +171,7 @@ internal fun EntryProviderScope<Any>.players(
     cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
-    entry<LocalPlayer> {
-        NotePlayerOpened(it, Provider.Plex)
-        OpenDownload(
-            downloads,
-            it.downloadId,
-            server,
-            exit,
-            output = settings.playback,
-            pip = pip,
-            cues = settings.cues,
-            onNext = nextDownload,
-        )
-    }
+    downloadPlayer(Provider.Plex, server, downloads, settings, pip, nextDownload) { exit() }
     entry<ExtraPlayer> {
         NotePlayerOpened(it, Provider.Plex)
         OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip)
@@ -162,6 +211,7 @@ internal fun EntryProviderScope<Any>.players(
 internal class TouchPlayback(
     val initial: Video,
     val server: PlexServer?,
+    val jellyfin: Jellyfin?,
     val downloads: Downloads,
     val settings: Settings,
     val quality: PlaybackQuality,
@@ -182,7 +232,7 @@ class PlaybackActivity : ComponentActivity() {
         val request = app.playback?.takeIf { it.id == requestId } ?: return finish()
         val settings = request.settings
         val cast =
-            if (request.headset) {
+            if (request.headset || request.jellyfin != null) {
                 null
             } else {
                 applicationContext.let { context ->
@@ -223,6 +273,25 @@ class PlaybackActivity : ComponentActivity() {
                         ),
                     entryProvider =
                         entryProvider {
+                            if (request.jellyfin != null) {
+                                jellyfinPlayers(
+                                    request.jellyfin,
+                                    request.downloads,
+                                    settings,
+                                    request.quality,
+                                    replace = { back[0] = it },
+                                    exit = { finish() },
+                                    otherVersion = {
+                                        setResult(
+                                            RESULT_OK,
+                                            Intent().putExtra("title", it.id).putExtra("playback", request.id),
+                                        )
+                                        finish()
+                                    },
+                                    pip = pip,
+                                )
+                                return@entryProvider
+                            }
                             players(
                                 request.server,
                                 request.downloads,

@@ -22,18 +22,23 @@ private class JellyfinHomeModel : ViewModel() {
     suspend fun refresh(server: Jellyfin) {
         state =
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val hubs =
-                        buildList {
-                            val resume = server.resume()
-                            if (resume.isNotEmpty()) add(Hub(CONTINUE_WATCHING, "Continue Watching", resume))
-                            for (library in server.libraries()) {
-                                val titles = server.browse(library).titles.take(20)
-                                if (titles.isNotEmpty()) add(Hub(library.id, library.name, titles))
-                            }
+                val resume = runCatching { server.resume() }.getOrNull()
+                val libraries = runCatching { server.libraries() }.getOrNull()
+                var failed = resume == null || libraries == null
+                val hubs =
+                    buildList {
+                        if (!resume.isNullOrEmpty()) add(Hub(CONTINUE_WATCHING, "Continue Watching", resume))
+                        for (library in libraries.orEmpty()) {
+                            val titles = runCatching { server.browse(library).titles.take(20) }.getOrNull()
+                            if (titles == null) failed = true
+                            if (!titles.isNullOrEmpty()) add(Hub(library.id, library.name, titles))
                         }
-                    if (hubs.isEmpty()) HomeState.Empty else HomeState.Hubs(hubs)
-                }.getOrDefault(HomeState.Error)
+                    }
+                when {
+                    hubs.isNotEmpty() -> HomeState.Hubs(hubs)
+                    failed -> HomeState.Error
+                    else -> HomeState.Empty
+                }
             }
     }
 }
@@ -44,13 +49,26 @@ fun JellyfinHome(
     destinations: List<NavDestination>,
     onSelect: (Int) -> Unit,
     onOpen: (String) -> Unit,
+    preferences: HomePreferences,
+    playbackRevision: Int,
     onResume: (Title) -> Unit,
 ) {
     val model = viewModel { JellyfinHomeModel() }
     var retry by remember { mutableStateOf(false) }
-    LaunchedEffect(retry) { model.refresh(server) }
+    LaunchedEffect(retry, playbackRevision) { model.refresh(server) }
+    val state = model.state
+    val layout = preferences.layout
+    LaunchedEffect(preferences, state) {
+        if (state is HomeState.Hubs) preferences.discover(state.hubs)
+    }
+    val display =
+        remember(state, layout) {
+            if (state !is HomeState.Hubs) return@remember state
+            val visible = layout.display(state.hubs)
+            if (visible.isEmpty()) HomeState.Empty else HomeState.Hubs(visible)
+        }
     HomeScreen(
-        model.state,
+        display,
         destinations,
         0,
         onSelect,
@@ -66,5 +84,7 @@ fun JellyfinHome(
             onResume(title)
         },
         provider = "Jellyfin",
+        layout = layout,
+        emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { state is HomeState.Hubs },
     )
 }

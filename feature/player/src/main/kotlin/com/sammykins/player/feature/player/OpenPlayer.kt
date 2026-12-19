@@ -59,12 +59,24 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
 
-private val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
+internal val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
+
+internal suspend fun Downloads.savedOriginal(
+    serverId: String,
+    owner: String,
+    part: MediaPart,
+    guid: String?,
+): Download? =
+    all.first().firstOrNull {
+        it.part.serverId == serverId && it.part.quality == DownloadQuality.Original &&
+            it.part.titleAndPart == (owner to part.id) && it.state is DownloadState.Ready &&
+            it.matchesSource(part) && it.offlineTitle().guid == guid
+    }
 
 internal fun PlexServer.stream(part: MediaPart) =
     Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo, part.originalLanguage)
 
-private val Resolution?.label get() =
+internal val Resolution?.label get() =
     when (this) {
         Resolution.UHD -> "4K"
         Resolution.FULL_HD -> "1080p"
@@ -82,14 +94,20 @@ internal fun PlexServer.castQualities(
         for (version in versions) {
             val file = version.parts.singleOrNull() ?: continue
             val current = file == original
-            val supported = CastRelay.contentType(version.container) != null
+            val format =
+                when (CastRelay.contentType(version.container)) {
+                    "video/mp4" -> CastQuality.Format.Mp4
+                    "video/webm" -> CastQuality.Format.WebM
+                    else -> CastQuality.Format.Unsupported
+                }
             val sameEdition =
                 file.edition
                     .orEmpty()
                     .trim()
                     .equals(original.edition.orEmpty().trim(), true)
-            if (!current && (!sameEdition || !supported)) continue
-            val video = file.fileVideo
+            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported)) continue
+            val track = file.tracks.filterIsInstance<Track.Video>().singleOrNull()
+            val video = track?.format
             val resolution = video?.resolution.label
             val range =
                 when (video?.range) {
@@ -100,23 +118,35 @@ internal fun PlexServer.castQualities(
                     else -> null
                 }
             val label = if (current) "Original" else resolution ?: "Other version"
-            val bitrate = file.bitrateKbps?.let { "$it kbps" }
-            val info = listOfNotNull(resolution.takeIf { current }, range, bitrate).joinToString(" · ")
-            if (!supported) {
-                add(CastQuality(label, "Not supported on Cast", null))
+            val info =
+                listOfNotNull(
+                    resolution.takeIf { current },
+                    track?.codec?.uppercase(),
+                    range,
+                    file.bitrateKbps?.let { "$it kbps" },
+                    "Compatibility unknown".takeIf { video?.resolution == Resolution.UHD },
+                ).joinToString(" · ")
+            if (format == CastQuality.Format.Unsupported) {
+                val container = version.container?.uppercase() ?: "Unknown format"
+                add(CastQuality(label, "$container · Needs conversion", format, null))
             } else {
                 add(
-                    CastQuality(label, info) { receiver ->
+                    CastQuality(label, info, format) { receiver ->
                         CastRelay(receiver, partUrl(file), calls, version.container)
                     },
                 )
             }
         }
+        if (original.titleId == null) return@buildList
         val small = original.fileVideo?.resolution in listOf(Resolution.HD, Resolution.SD)
         for (quality in listOf(DownloadQuality.FullHD, DownloadQuality.HD)) {
             if (quality == DownloadQuality.FullHD && small) continue
             add(
-                CastQuality("Up to ${quality.label}", "Convert · ${quality.kbps / 1000} Mbps") { receiver ->
+                CastQuality(
+                    "Up to ${quality.label}",
+                    "Convert · ${quality.kbps / 1000} Mbps",
+                    CastQuality.Format.Conversion,
+                ) { receiver ->
                     val conversion =
                         try {
                             castConversion(original, quality)
@@ -327,6 +357,7 @@ private data class Source(
     val streamPart: MediaPart? = null,
     val downloadBytes: Long? = null,
     val qualities: List<CastQuality> = emptyList(),
+    val details: TitleDetails? = null,
 )
 
 /** Without an explicit [start], resolve the current bookmark and version together from Plex. */
@@ -425,12 +456,13 @@ fun OpenPlayer(
                             version.parts.singleOrNull()?.takeIf { it.id == selectedId }
                         }
                     val saved =
-                        downloads.all.first().firstOrNull {
-                            it.part.serverId == server.storageId &&
-                                it.part.quality == DownloadQuality.Original &&
-                                it.part.titleAndPart == (owner to selectedId) &&
-                                it.state is DownloadState.Ready && known != null && it.matchesSource(known) &&
-                                it.offlineTitle().guid == (resume ?: resolved)?.title?.guid
+                        known?.let {
+                            downloads.savedOriginal(
+                                server.storageId,
+                                owner,
+                                it,
+                                (resume ?: resolved)?.title?.guid,
+                            )
                         }
                     val tag = "PlayerFocus"
                     if (Log.isLoggable(tag, Log.DEBUG)) {
@@ -485,6 +517,7 @@ fun OpenPlayer(
                             selection.copy(partId = part.id),
                             part,
                             qualities = if (cast != null) server.castQualities(details, part) else emptyList(),
+                            details = details,
                         )
                     }
                 }
@@ -507,6 +540,7 @@ fun OpenPlayer(
                     selected.start.partId,
                     onExit,
                     streamPart = selected.streamPart,
+                    streamDetails = selected.details,
                     cast = cast,
                     qualities = selected.qualities,
                     downloadBytes = selected.downloadBytes,

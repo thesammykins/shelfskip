@@ -9,6 +9,7 @@ import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
@@ -466,6 +467,9 @@ class PlexServer internal constructor(
     /** For a media data source. The part URL never contains a credential. */
     val calls: Call.Factory get() = http
 
+    // A cold seek into a converted film can take longer than a normal metadata request.
+    val convertedCalls: Call.Factory by lazy { http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build() }
+
     /** Preview JPEG from the original's BIF index, when the server generated one. */
     fun frameUrl(
         partId: String,
@@ -754,18 +758,41 @@ class PlexServer internal constructor(
         }
     }
 
-    /** Resolve the server's media index again: the details screen merges and sorts copies. */
     fun castConversion(
         part: MediaPart,
         quality: DownloadQuality,
     ): CastConversion {
+        require(quality != DownloadQuality.Original)
+        return CastConversion(http, conversion(part, quality.width, quality.height, quality.kbps, null))
+    }
+
+    fun canConvert(
+        part: MediaPart,
+        limit: StreamLimit,
+        audio: Long,
+    ): Boolean = conversion(part, limit.width, limit.height, limit.kbps, audio).accepts(http)
+
+    fun convert(
+        part: MediaPart,
+        limit: StreamLimit,
+        audio: Long,
+    ): CastConversion = CastConversion(http, conversion(part, limit.width, limit.height, limit.kbps, audio))
+
+    /** Resolve the server's media index again: the details screen merges and sorts copies. */
+    private fun conversion(
+        part: MediaPart,
+        width: Int,
+        height: Int,
+        kbps: Int,
+        audio: Long?,
+    ): HlsRequest {
         val id = part.titleId ?: throw ConversionRefused()
         val index =
             metadata(id).singleOrNull()?.rows("Media").orEmpty().indexOfFirst {
                 it.rows("Part").singleOrNull()?.text("id") == part.id
             }
         if (index < 0) throw ConversionRefused()
-        return CastConversion(base, http, device.identifier, id, index, quality)
+        return HlsRequest(base, device.identifier, id, index, width, height, kbps, audio)
     }
 
     fun partUrl(

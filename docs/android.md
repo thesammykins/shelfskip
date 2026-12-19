@@ -1,6 +1,14 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.286](https://github.com/thesammykins/shelfskip/releases/tag/build-286). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.303](https://github.com/thesammykins/shelfskip/releases/tag/build-303). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+
+## Playback quality
+
+Start a movie or episode as usual. Shelfskip starts with an original file. If playback buffers, open **Playback → Quality** and pick a lower bitrate. The check marks the current stream. Choose a file without **Convert** to return to direct playback.
+
+Plex and Jellyfin can offer other copies of the same edition or convert the stream up to 1080p at 8 Mbps, 720p at 4 Mbps or 480p at 1.5 Mbps. The choices depend on the source, server permissions and selected tracks. An embedded subtitle can rule out conversion. Quality stays hidden for downloads and when there’s no alternative.
+
+The player keeps your place and stays paused if you paused it. If a switch fails, it tries the previous stream again. This choice applies only to the current viewing. Cast and AirPlay have their own quality controls.
 
 ## More
 
@@ -18,7 +26,11 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 ## Jellyfin
 
-Browse Home or Library, or use Search to find a movie or episode. Shelfskip plays the original file on your device and reports progress to that Jellyfin viewer. The device must be able to play the file. You can [watch offline](#watch-offline) if your server allows downloads. Server conversion, casting and watch parties require Plex.
+Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality) or [watch offline](#watch-offline) if your server allows it. Casting and watch parties require Plex.
+
+Use **More → Settings → Appearance → Home shelves** to reorder or hide libraries for this viewer. If a shelf fails to load, the others stay available. Open Home again to retry. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
+
+Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
 
 ### Local Jellyfin setup
 
@@ -41,9 +53,19 @@ Shelfskip starts **Quick Connect** automatically. Approve the code in a Jellyfin
 
 On Android 14 or later, open a movie or episode and choose **Download**. Jellyfin offers the original file when the server allows you to download it. Season downloads and smaller converted copies require Plex.
 
+For Jellyfin, choose **Unmetered only** or **Any network** in **More → Settings → Downloads**. This also changes queued downloads unless you picked a network for that transfer. New downloads include chapter times and available external text subtitles. Download older copies again to add those files.
+
 Open **More → Downloads** with the same viewer and server. If Plex can’t connect at launch, choose **Downloads** on the connection screen. Wait for **Ready offline** before you leave. When the server is unreachable, the list hides transfers and missing files. A local server can still be reachable without internet access.
 
 Play the saved copy from Downloads. Shelfskip remembers where you paused and marks the title watched at 90%. If your server goes offline while you stay on Wi-Fi, keep Shelfskip open. It retries every 15 seconds while progress is waiting to sync. Android can delay retries in the background. If you watched more recently on another device, its position wins. If you signed out, sign back in as the same viewer first.
+
+## Picture-in-picture
+
+On a supported phone, foldable or tablet, swipe down on the video to browse Shelfskip underneath it. This works with Plex and Jellyfin streams and downloads, with the controls visible or hidden. Swipe sideways to seek instead.
+
+Tap the floating video to show Android’s controls. Expand it to return to full screen or close it to stop watching. If you paused before swiping down, the video stays paused at the same spot. Going to the Android Home screen opens picture-in-picture automatically only while the video is playing.
+
+If an episode ends in picture-in-picture, expand the video to see Up Next. The autoplay countdown waits until you can see it.
 
 ## Audio language
 
@@ -61,16 +83,16 @@ Shelfskip uses the server’s original audio flag or original language. If the p
 
 Start an online Plex movie or episode on an Android phone, foldable or tablet with Google Play services. Downloads can’t cast. Keep the sender and Cast receiver on the same Wi-Fi. The sender relays the stream so the receiver never needs your Plex credentials.
 
-Tap **Cast** in the player. Allow local network access if Android asks. Choose **Quality** before selecting the TV, or change it while casting.
+Tap **Cast** in the player. Allow local network access if Android asks. Choose the TV, check the quality and tap **Cast** to start. Until you confirm, playback stays on your device. To switch while casting, open **Quality**, pick a version and tap **Change quality**.
 
 | Quality | What the TV receives |
 | --- | --- |
-| Original (default) | The file you’re playing, unchanged. |
+| Original (selected when available) | The file you’re playing, unchanged. |
 | Another version | A different file from the same edition, if Plex has one. |
 | Up to 1080p | A Plex conversion capped at 8 Mbps. This option is absent for 720p and SD sources. |
 | Up to 720p | A Plex conversion capped at 4 Mbps. |
 
-Direct casting requires a single MP4, M4V or WebM file. The receiver must support its video and audio codecs. If **Original** says **Not supported on Cast**, choose another copy or a conversion. Conversion requires a Plex server that can convert that file. Shelfskip won’t start a conversion automatically.
+Direct casting requires a single MP4, M4V or WebM file. WebM works with Google Cast only. The receiver must support the file’s resolution and codecs. **Compatibility unknown** means you can try the original, including 4K, but the receiver might refuse it. For MKV, choose a different copy or ask Plex to convert the file. Shelfskip won’t start a conversion automatically.
 
 Pause or seek from the sending device. Tap **Play here** to continue on it at the TV’s position. If the receiver rejects a quality change and the previous stream is still playing, choose **Keep watching**. If you lose the connection, playback pauses on your device at the last known TV position.
 
@@ -78,13 +100,18 @@ Both conversion limits were checked with a live Plex server. Handoff and quality
 
 ## Plex AirPlay (experimental)
 
-AirPlay is off by default. With Plex signed in, turn on **Settings → Playback → AirPlay (experimental)**. Shelfskip only looks for AirPlay receivers when this is on. On your Mac, allow AirPlay from other devices on the same network.
+AirPlay is off by default. With Plex signed in, turn on **Settings → Playback → AirPlay (experimental)**. Shelfskip only looks for AirPlay receivers when this is on.
 
-Tap **Cast** in the player and choose the Mac marked **AirPlay**. Accept the request on the Mac within 15 seconds. Enter the four-digit code it shows. Shelfskip sends it when you type the last digit. If the Mac stops taking codes, wait a few minutes before trying again.
+On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change.
+
+Tap **Cast** in the player, choose a receiver marked **AirPlay**, check the quality and tap **Cast** again.
+
+- If **Require Password** is on, enter the receiver’s AirPlay password and tap **Connect**. Shelfskip remembers it with the pairing. If you see **That password didn’t match**, enter it again.
+- If the Mac shows **AirPlay Request**, accept within 15 seconds. Enter the four-digit code it shows. Shelfskip sends it when you type the last digit. If the Mac stops taking codes, wait a few minutes before trying again.
 
 Use **Original** for a compatible MP4 or M4V file. Otherwise choose **Up to 1080p** or **Up to 720p**. Changing quality reconnects to the Mac, which may ask you to accept again. After a conversion, Plex can refuse **Original** for several minutes, which can end the cast. This also affects Google Cast.
 
-The sender ran against a Mac in a test harness. Apple TV and end-to-end playback from a physical Android device remain untested.
+The sender ran against a Mac in a test harness. We haven’t tested password pairing with a real receiver, playback on Apple TV or casting from a physical Android device.
 
 ## Updates
 

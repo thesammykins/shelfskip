@@ -108,6 +108,7 @@ internal fun SettingsScreen(
     onAskAtLaunch: () -> Unit,
     onSwitchUser: () -> Unit,
     modifier: Modifier = Modifier,
+    plex: Boolean = true,
     languages: LanguageDefaults = LanguageDefaults(),
     onLanguages: (LanguageDefaults) -> Unit = {},
     update: UpdateState = UpdateState.Idle,
@@ -152,9 +153,8 @@ internal fun SettingsScreen(
                         editing,
                         { editing = it },
                         showUpdates = onUpdate != null,
-                        showDownloads = askAtLaunch != null,
                         showReport = report != null,
-                        credits = credits,
+                        credits = credits.takeIf { plex },
                     ) { category ->
                         val settings = state.settings
                         when (category) {
@@ -178,17 +178,26 @@ internal fun SettingsScreen(
                                     onIntroSkip,
                                     onCreditsSkip,
                                     Modifier.focusRequester(credits),
+                                    showMarkers = plex,
                                 )
                             }
 
                             Category.Subtitles -> {
-                                SubtitleSection(languages, onLanguages, settings.playback, onPlayback)
+                                SubtitleSection(
+                                    languages,
+                                    onLanguages,
+                                    settings.playback,
+                                    onPlayback,
+                                    showProvider = plex,
+                                )
                             }
 
                             Category.Downloads -> {
-                                Picker("Download quality", settings.downloadQuality, {
-                                    DownloadQuality.entries
-                                }, DownloadQuality::label, onDownloadQuality)
+                                if (plex) {
+                                    Picker("Download quality", settings.downloadQuality, {
+                                        DownloadQuality.entries
+                                    }, DownloadQuality::label, onDownloadQuality)
+                                }
                                 Picker("Download network", settings.unmeteredDownloads, { listOf(false, true) }, {
                                     if (it) "Unmetered only" else "Any network"
                                 }, onUnmeteredDownloads)
@@ -266,7 +275,6 @@ internal fun SettingsPanes(
     editing: Boolean,
     onEdit: (Boolean) -> Unit,
     showUpdates: Boolean = true,
-    showDownloads: Boolean = true,
     showReport: Boolean = true,
     credits: FocusRequester? = null,
     content: @Composable (Category) -> Unit,
@@ -331,7 +339,6 @@ internal fun SettingsPanes(
                     Column(width.panelScroll(listScroll).padding(6.dp)) {
                         Category.entries.forEach { category ->
                             if (!showUpdates && category == Category.Updates) return@forEach
-                            if (!showDownloads && category == Category.Downloads) return@forEach
                             if (!showReport && category == Category.Report) return@forEach
                             val selected = category == current
                             val enter = {

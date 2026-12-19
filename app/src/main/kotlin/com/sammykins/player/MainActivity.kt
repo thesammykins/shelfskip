@@ -42,7 +42,6 @@ import com.sammykins.player.core.designsystem.rememberInput
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.tvhome.WatchLink
-import com.sammykins.player.diagnostics.Provider
 import com.sammykins.player.feature.collection.CollectionRoute
 import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.details.JellyfinDetails
@@ -57,14 +56,13 @@ import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.onboarding.rememberProfiles
 import com.sammykins.player.feature.person.PersonRoute
-import com.sammykins.player.feature.player.JellyfinPlayer
-import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.TitleStatus
 import com.sammykins.player.feature.player.bookmarkRetries
 import com.sammykins.player.feature.player.rememberParty
 import com.sammykins.player.feature.player.syncBookmarks
+import com.sammykins.player.feature.search.SearchPage
 import com.sammykins.player.feature.search.SearchRoute
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.feature.settings.SettingsRoute
@@ -104,12 +102,6 @@ private data object SettingsPage
 private data object PartyPage
 
 private data object ProfilesPage
-
-private class JellyfinVideo(
-    val id: String,
-    val part: String?,
-    val offset: Long,
-)
 
 // A person can lead back to the same title. Give each visit its own focus and scroll state.
 private class Details(
@@ -222,7 +214,7 @@ class MainActivity : ComponentActivity() {
             val party = rememberParty(connected?.takeIf { settings.parties }, quality, openParty)
             val video =
                 when (back.last()) {
-                    is Video, is JellyfinVideo -> true
+                    is Video -> true
                     PartyPage -> party?.watching == true
                     else -> false
                 }
@@ -243,6 +235,26 @@ class MainActivity : ComponentActivity() {
                 profiles.Overlay(userName)
                 if (!profiles.showCatalog) return@PlayerTheme
                 val feedback = PlayerTheme.feedback
+                var viewerSession by remember { mutableIntStateOf(applied) }
+                val handoff = remember(viewerSession) { PlayerHandoff() }
+
+                fun openVideo(
+                    route: Video,
+                    launch: (Intent, Long) -> Unit,
+                ) {
+                    if (!separatePlayer) {
+                        back.add(route)
+                        return
+                    }
+                    // Resume from Home can set storageId and start playback before recomposition.
+                    val files = app.downloads(jellyfin?.storageId ?: storageId)
+                    val request = TouchPlayback(route, connected, jellyfin, files, settings, quality, headset, handoff)
+                    app.playback = request
+                    launch(
+                        Intent(this@MainActivity, PlaybackActivity::class.java).putExtra("playback", request.id),
+                        request.id,
+                    )
+                }
                 if (jellyfin != null) {
                     androidx.compose.runtime.DisposableEffect(jellyfin) {
                         app.jellyfinArtwork = jellyfin
@@ -254,6 +266,7 @@ class MainActivity : ComponentActivity() {
                             allTabs.filterNot { it.first == WatchlistPage }
                         }
                     val destinations = remember { tabs.map { it.second } }
+                    val homePreferences = rememberHomePreferences(jellyfin.storageId)
                     val select: (Int) -> Unit = { index ->
                         val tab = tabs[index].first
                         if (tab == ProfilesPage) {
@@ -264,8 +277,30 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val details: (String) -> Unit = { back.add(Details(it)) }
+                    // Unlike a popped navigation entry, the catalogue underneath PiP stays composed.
+                    var playbackRevision by remember(jellyfin) { mutableIntStateOf(0) }
+
+                    fun otherVersion(id: String) {
+                        if ((back.last() as? Details)?.titleId != id) details(id)
+                    }
+                    var launched by remember(jellyfin) { mutableStateOf<Pair<Long, Any>?>(null) }
+                    val playback =
+                        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                            playbackRevision++
+                            val data = result.data ?: return@rememberLauncherForActivityResult
+                            val source = launched ?: return@rememberLauncherForActivityResult
+                            if (source.first == data.getLongExtra("playback", -1) && source.second === back.last()) {
+                                data.getStringExtra("title")?.let(::otherVersion)
+                            }
+                        }
+
+                    fun playVideo(route: Video) =
+                        openVideo(route) { intent, id ->
+                            launched = id to back.last()
+                            playback.launch(intent)
+                        }
                     val play: (String, String?, Long) -> Unit = { id, part, offset ->
-                        back.add(JellyfinVideo(id, part, offset))
+                        playVideo(JellyfinVideo(id, part, offset))
                     }
                     NavDisplay(
                         backStack = back,
@@ -280,7 +315,14 @@ class MainActivity : ComponentActivity() {
                         entryProvider =
                             entryProvider {
                                 entry<HomeSession> {
-                                    JellyfinHome(jellyfin, destinations, select, details) {
+                                    JellyfinHome(
+                                        jellyfin,
+                                        destinations,
+                                        select,
+                                        details,
+                                        homePreferences,
+                                        playbackRevision,
+                                    ) {
                                         play(it.id, null, it.offsetMs)
                                     }
                                 }
@@ -288,7 +330,12 @@ class MainActivity : ComponentActivity() {
                                 entry<Search> {
                                     SearchRoute(
                                         "Jellyfin",
-                                        { jellyfin.search(it).titles },
+                                        {
+                                            query,
+                                            start,
+                                            ->
+                                            jellyfin.search(query, start).let { SearchPage(it.titles, it.nextIndex) }
+                                        },
                                         { art, w, h -> jellyfin.artworkUrl(art, w, h).toString() },
                                         destinations,
                                         2,
@@ -305,39 +352,28 @@ class MainActivity : ComponentActivity() {
                                         play,
                                         downloads,
                                         { select(3) },
+                                        playbackRevision,
                                     )
                                 }
                                 entry<DownloadsPage> {
                                     DownloadsRoute(downloads, destinations, 3, select, jellyfin::checkViewer) {
-                                        back.add(LocalPlayer(it))
+                                        playVideo(LocalPlayer(it))
                                     }
                                 }
-                                entry<LocalPlayer> { route ->
-                                    NotePlayerOpened(route, Provider.Jellyfin)
-                                    OpenDownload(
-                                        downloads,
-                                        route.downloadId,
-                                        null,
-                                        { if (back.last() === route) back.removeAt(back.lastIndex) },
-                                        output = settings.playback,
-                                        cues = settings.cues,
-                                        onNext = { back[back.lastIndex] = LocalPlayer(it) },
-                                    )
-                                }
-                                entry<JellyfinVideo> { route ->
-                                    NotePlayerOpened(route, Provider.Jellyfin)
-                                    JellyfinPlayer(
-                                        jellyfin,
-                                        route.id,
-                                        route.part,
-                                        route.offset,
-                                        quality,
-                                        settings.playback,
-                                        settings.cues,
-                                    ) {
-                                        if (back.last() === route) back.removeAt(back.lastIndex)
-                                    }
-                                }
+                                jellyfinPlayers(
+                                    jellyfin,
+                                    downloads,
+                                    settings,
+                                    quality,
+                                    replace = { back[back.lastIndex] = it },
+                                    exit = { route -> if (back.last() === route) back.removeAt(back.lastIndex) },
+                                    otherVersion = { route ->
+                                        if (back.last() === route) {
+                                            back.removeAt(back.lastIndex)
+                                            otherVersion(route.id)
+                                        }
+                                    },
+                                )
                                 entry<SettingsPage> {
                                     SettingsRoute(
                                         app.settings,
@@ -349,14 +385,15 @@ class MainActivity : ComponentActivity() {
                                         {},
                                         profiles::open,
                                         jellyfin.storageId,
-                                        {},
+                                        onDownloadNetworkChange = downloads::updateNetworkPolicy,
+                                        homeSettings = { HomeSettings(homePreferences, includeWatchlist = false) },
+                                        plex = false,
                                     )
                                 }
                             },
                     )
                     return@PlayerTheme
                 }
-                var viewerSession by remember { mutableIntStateOf(applied) }
                 var switchServer by remember(viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
                 var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
                 val actions = remember(viewerSession) { HomeActions() }
@@ -374,7 +411,6 @@ class MainActivity : ComponentActivity() {
                     }
                     pickVersion = title
                 }
-                val handoff = remember(viewerSession) { PlayerHandoff() }
                 var launched by remember(viewerSession) { mutableStateOf<Pair<Long, Any>?>(null) }
                 val playback =
                     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -391,17 +427,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                 fun play(route: Video) {
-                    if (!separatePlayer) {
-                        back.add(route)
-                        return
+                    openVideo(route) { intent, id ->
+                        launched = id to back.last()
+                        playback.launch(intent)
                     }
-                    val request =
-                        TouchPlayback(route, connected, app.downloads(storageId), settings, quality, headset, handoff)
-                    app.playback = request
-                    launched = request.id to back.last()
-                    playback.launch(
-                        Intent(this@MainActivity, PlaybackActivity::class.java).putExtra("playback", request.id),
-                    )
                 }
                 val open: (Destination) -> Unit = {
                     when (it) {

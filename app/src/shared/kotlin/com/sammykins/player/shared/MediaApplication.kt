@@ -34,6 +34,7 @@ import com.sammykins.player.feature.onboarding.savedJellyfin
 import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.subtitles
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.playback.ShowTrackPreferences
@@ -182,7 +183,8 @@ abstract class MediaApplication :
     ): OriginalResponse {
         val (id, partId) = original.titleAndPart
         checkViewer()
-        val part = downloadPart(id) ?: throw DownloadSourceFailure(DownloadFailure.ServerRejected)
+        val (details, part) = detailsWithDownload(id)
+        if (part == null) throw DownloadSourceFailure(DownloadFailure.ServerRejected)
         val source =
             try {
                 JSONObject(snapshot.metadataJson).optString("source")
@@ -201,6 +203,10 @@ abstract class MediaApplication :
             response.header("Content-Length")?.toLongOrNull(),
             response.header("Content-Encoding"),
             response.body.byteStream(),
+            details.versions.first { part in it.parts }.chapters.asSequence().map {
+                DownloadChapter(it.startMs, it.name, null)
+            },
+            subtitles = subtitles(part),
         )
     }
 
