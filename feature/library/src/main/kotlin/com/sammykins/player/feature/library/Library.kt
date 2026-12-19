@@ -508,8 +508,8 @@ internal fun LibraryScreen(
     collectionSize: suspend (String) -> Int? = { null },
     countsRevision: Int = 0,
     refresh: ButtonAction = ButtonAction("Refresh library", {}, PlayerIcons.Refresh, iconOnly = true),
-    onApply: (LibraryQuery) -> Unit = {},
-    onHold: (Title) -> Unit = {},
+    onApply: ((LibraryQuery) -> Unit)? = {},
+    onHold: ((Title) -> Unit)? = {},
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
     onOpenTitle: (Title) -> Unit,
 ) {
@@ -533,10 +533,10 @@ internal fun LibraryScreen(
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!touch() || state !is LibraryState.Browse) {
+                if (!touch() || state !is LibraryState.Browse || onApply == null) {
                     PlayerText("Library", Modifier.weight(1f), style = PlayerTheme.type.headline, maxLines = 1)
                 }
-                if (state is LibraryState.Browse &&
+                if (onApply != null && state is LibraryState.Browse &&
                     (state.section.kind == SectionKind.Movies || state.section.kind == SectionKind.Shows)
                 ) {
                     val section = state.section
@@ -557,7 +557,7 @@ internal fun LibraryScreen(
                 }
 
                 LibraryState.Error -> {
-                    CatalogMessage("Can’t reach Plex.", retry = onRetry)
+                    CatalogMessage("Can’t reach the server.", retry = onRetry)
                 }
 
                 is LibraryState.Browse -> {
@@ -617,7 +617,7 @@ internal fun LibraryScreen(
                             }
 
                             LibraryState.Page.Empty -> {
-                                if (state.query.filterCount == 0) {
+                                if (state.query.filterCount == 0 || onApply == null) {
                                     CatalogMessage("No titles in this library.")
                                 } else {
                                     PlayerText("No matching titles.")
@@ -712,7 +712,7 @@ internal fun LibraryScreen(
                                                 if (item.kind is TitleKind.Movie ||
                                                     item.kind is TitleKind.Show
                                                 ) {
-                                                    ({ onHold(item) })
+                                                    onHold?.let { hold -> { hold(item) } }
                                                 } else {
                                                     null
                                                 },

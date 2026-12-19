@@ -899,7 +899,8 @@ internal fun DetailsScreen(
     onPickVersion: () -> Unit = {},
     watchlist: ButtonAction? = null,
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
-    onMark: (Title) -> Unit = {},
+    onMark: ((Title) -> Unit)? = {},
+    allowDownload: Boolean = true,
     restoringExtra: Boolean = false,
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
@@ -976,7 +977,11 @@ internal fun DetailsScreen(
                                     add(ButtonAction("Start over", restart, PlayerIcons.StartOver))
                                 }
                                 val mark = if (title.watched) "Mark unwatched" else "Mark watched"
-                                add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
+                                if (onMark !=
+                                    null
+                                ) {
+                                    add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
+                                }
                                 add(refresh)
                             }
                         PlayerDialog(onDismissRequest = { more = false }) {
@@ -1023,7 +1028,7 @@ internal fun DetailsScreen(
                                 }
                             val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
-                            if (part != null) {
+                            if (part != null && allowDownload) {
                                 if (versions.size > 1) {
                                     add(
                                         ButtonAction(
@@ -1413,7 +1418,7 @@ private fun SeasonRow(
         verticalAlignment = Alignment.CenterVertically,
         contentPadding = PaddingValues(vertical = if (touch()) 0.dp else 8.dp),
     ) {
-        if (state.seasons.size > 1) {
+        if (state.seasons.size > 1 || actions.save == null) {
             itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
                 val selected = index == state.season
                 FilterChip(season.name, selected, { actions.select(index) }, if (selected) focus else Modifier)
@@ -1421,14 +1426,16 @@ private fun SeasonRow(
         } else if (fallback == null) {
             item(key = "name") { PlayerText(state.seasons.single().name, style = PlayerTheme.type.headline) }
         }
-        item(key = "mark") { SeasonWatchButton(state, actions) }
-        item(key = "download") {
-            ToolbarButton(
-                PlayerIcons.Download,
-                null,
-                { actions.save(false) },
-                if (state.seasons.size == 1) focus else Modifier,
-            )
+        if (actions.mark != null) item(key = "mark") { SeasonWatchButton(state, actions) }
+        if (actions.save != null) {
+            item(key = "download") {
+                ToolbarButton(
+                    PlayerIcons.Download,
+                    null,
+                    { actions.save(false) },
+                    if (state.seasons.size == 1) focus else Modifier,
+                )
+            }
         }
     }
 }
@@ -1487,7 +1494,7 @@ private fun SeasonWatchButton(
 ) {
     val season = state.seasons.getOrNull(state.season) ?: return
     ToolbarButton(season.watchIcon, if (season.watched) "Mark season unwatched" else "Mark season watched", {
-        actions.mark(season)
+        actions.mark?.invoke(season)
     })
 }
 
@@ -1498,9 +1505,9 @@ internal class Episodes(
     val play: (Title) -> Unit = {},
     val still: (Title) -> String? = { null },
     val returnTo: String? = null,
-    val mark: (Title) -> Unit = {},
+    val mark: ((Title) -> Unit)? = {},
     /** Saves the chosen season, or every season when true. */
-    val save: (wholeShow: Boolean) -> Unit = {},
+    val save: ((wholeShow: Boolean) -> Unit)? = {},
     /** Opens the show an episode belongs to, by its title id. */
     val openShow: (String) -> Unit = {},
 )

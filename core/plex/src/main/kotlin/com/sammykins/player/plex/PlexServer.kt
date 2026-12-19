@@ -2,6 +2,7 @@ package com.sammykins.player.plex
 
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
+import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LibrarySection
@@ -751,6 +752,20 @@ class PlexServer internal constructor(
                 source.readByteArray()
             }
         }
+    }
+
+    /** Resolve the server's media index again: the details screen merges and sorts copies. */
+    fun castConversion(
+        part: MediaPart,
+        quality: DownloadQuality,
+    ): CastConversion {
+        val id = part.titleId ?: throw ConversionRefused()
+        val index =
+            metadata(id).singleOrNull()?.rows("Media").orEmpty().indexOfFirst {
+                it.rows("Part").singleOrNull()?.text("id") == part.id
+            }
+        if (index < 0) throw ConversionRefused()
+        return CastConversion(base, http, device.identifier, id, index, quality)
     }
 
     fun partUrl(

@@ -73,6 +73,7 @@ private val sampleDestinations =
         NavDestination("Library", PlayerIcons.Library),
         NavDestination("Search", PlayerIcons.Search),
         NavDestination("Downloads", PlayerIcons.Download),
+        NavDestination("Profiles", PlayerIcons.Account, revealLabelOnFocus = true),
         NavDestination("Settings", PlayerIcons.Settings),
     )
 

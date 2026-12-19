@@ -1,5 +1,10 @@
 # Shelfskip changes
 
+## [0.1.268](https://github.com/thesammykins/shelfskip/releases/tag/build-268) (Android)
+
+- Sign in to Jellyfin over HTTPS and switch viewers or servers from Profiles. Jellyfin plays original files locally and saves progress to each viewer’s account. Audio and subtitle choices reset when you resume.
+- Cast a Plex stream from a phone, tablet or foldable. Choose Original, another available copy or server conversion before or during playback. Tap Play here to return to your device. Physical receiver testing is still outstanding.
+
 ## [0.1.259](https://github.com/thesammykins/shelfskip/releases/tag/build-259) (Android)
 
 - Home shows saved shelves while Plex reconnects. Back returns to the shelf and action you opened, and moving to the Details button no longer scrolls Continue Watching off screen.

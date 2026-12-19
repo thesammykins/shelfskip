@@ -236,27 +236,7 @@ private fun PlayerButton(
         Bridged {
             if (action.revealLabelOnFocus) {
                 val focused = interactions.collectIsFocusedAsState().value
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(IconButtonWidth, ButtonHeight), contentAlignment = Alignment.Center) {
-                        Icon(
-                            requireNotNull(action.icon),
-                            contentDescription = if (focused) null else action.label,
-                            modifier = Modifier.size(if (focused) 26.dp else 22.dp),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = focused,
-                        enter = expandHorizontally(tween(180), Alignment.Start) + fadeIn(tween(180)),
-                        exit = shrinkHorizontally(tween(180), Alignment.Start) + fadeOut(tween(120)),
-                    ) {
-                        PlayerText(
-                            action.label,
-                            Modifier.padding(end = 24.dp),
-                            style = PlayerTheme.type.label,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                RevealingLabel(requireNotNull(action.icon), action.label, focused, Modifier.align(Alignment.Center))
             } else if (action.iconOnly) {
                 Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
                     action.progress?.let {
@@ -566,11 +546,33 @@ fun DeleteButton(
     }
 }
 
+@Composable
+private fun RevealingLabel(
+    icon: ImageVector,
+    label: String,
+    focused: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(IconButtonWidth, ButtonHeight), contentAlignment = Alignment.Center) {
+            Icon(icon, if (focused) null else label, Modifier.size(if (focused) 26.dp else 22.dp))
+        }
+        AnimatedVisibility(
+            visible = focused,
+            enter = expandHorizontally(tween(180), Alignment.Start) + fadeIn(tween(180)),
+            exit = shrinkHorizontally(tween(180), Alignment.Start) + fadeOut(tween(120)),
+        ) {
+            PlayerText(label, Modifier.padding(end = 24.dp), style = PlayerTheme.type.label, maxLines = 1)
+        }
+    }
+}
+
 /** One destination in the navigation. */
 @Immutable
 class NavDestination(
     val label: String,
     val icon: ImageVector,
+    val revealLabelOnFocus: Boolean = false,
 ) {
     internal val iconOnly get() = icon == PlayerIcons.Settings
 }
@@ -583,13 +585,15 @@ fun NavItem(
     onClick: () -> Unit,
     labelled: Boolean,
     modifier: Modifier = Modifier,
+    focused: Boolean = false,
 ) {
+    val reveal = destination.revealLabelOnFocus && LocalLayout.current == Layout.Backdrop
     val colors = MaterialTheme.colorScheme
     SelectSurface(
         selected = selected,
         onClick = onClick,
         cue = Cue.Open,
-        modifier = if (labelled) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
+        modifier = if (labelled || reveal) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
         shape = SelectableSurfaceDefaults.shape(shape = Pill),
         colors =
             selectColors(
@@ -606,7 +610,9 @@ fun NavItem(
         glow = selectGlow(focusedGlow = focusGlow()),
     ) {
         Bridged {
-            if (labelled) {
+            if (reveal) {
+                RevealingLabel(destination.icon, destination.label, focused, Modifier.align(Alignment.Center))
+            } else if (labelled) {
                 Row(
                     Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

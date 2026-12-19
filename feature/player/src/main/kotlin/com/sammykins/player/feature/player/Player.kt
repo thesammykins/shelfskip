@@ -137,6 +137,7 @@ import com.sammykins.player.playback.VideoDecoder
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -222,12 +223,30 @@ fun PlayerRoute(
     streamPart: com.sammykins.player.model.MediaPart? = null,
     downloadBytes: Long? = null,
     remote: PlaybackRemote? = null,
+    jellyfin: com.sammykins.player.jellyfin.JellyfinPlayback? = null,
+    cast: ((CastMedia) -> CastPlayback?)? = null,
+    qualities: List<CastQuality> = emptyList(),
 ) {
     val context = LocalContext.current
     val model =
         viewModel(
             key = "$serverId:${title.id}:$partId",
-        ) { PlayerModel(context, original, startMs, serverId, title, server, output, keepsPlace, streamPart) }
+        ) {
+            PlayerModel(
+                context,
+                original,
+                startMs,
+                serverId,
+                title,
+                server,
+                output,
+                keepsPlace,
+                streamPart,
+                jellyfin,
+                cast,
+                qualities,
+            )
+        }
     val replacement = model.replacement
     val version =
         remember(replacement) {
@@ -244,6 +263,9 @@ fun PlayerRoute(
         }
     val engine = model.engine
     val state by model.state.collectAsState()
+    val sender = model.cast
+    val casting = sender?.state
+    val local = casting == null || casting == CastState.Local
     val mobileBack = if (touch() && remote == null && !rememberHeadset()) remember(engine) { MobileBack() } else null
     var controls by remember(engine) { mutableStateOf(Controls.Hidden) }
     var showStats by remember(engine) { mutableStateOf(false) }
@@ -255,12 +277,21 @@ fun PlayerRoute(
     var leaving by remember(engine) { mutableStateOf(false) }
     val videoOnly = pip?.videoOnly == true
 
+    val exitScope = androidx.compose.runtime.rememberCoroutineScope()
+
     fun leave(action: () -> Unit) {
         if (leaving) return
         leaving = true
         pip?.departing()
-        // Popping the entry clears the model, which saves the final playback position.
-        action()
+        if (jellyfin == null) {
+            action()
+        } else {
+            engine.pause()
+            exitScope.launch {
+                kotlinx.coroutines.withTimeoutOrNull(1500) { model.finishJellyfin() }
+                action()
+            }
+        }
     }
     val dismiss = {
         leave {
@@ -313,7 +344,7 @@ fun PlayerRoute(
     DisposableEffect(engine, pip) {
         val detach =
             pip?.attach(dismiss = dismiss) { command ->
-                if (!leaving) {
+                if (!leaving && model.cast?.state.let { it == null || it == CastState.Local }) {
                     when (command) {
                         PlayerPictureInPicture.Action.Play -> {
                             engine.play()
@@ -335,15 +366,25 @@ fun PlayerRoute(
             }
         onDispose { detach?.invoke() }
     }
-    LaunchedEffect(engine, pip) {
-        pip?.let { window -> model.state.collect { if (!leaving) window.updateState(it) } }
+    LaunchedEffect(engine, pip, local) {
+        pip?.let { window ->
+            if (local) {
+                model.state.collect { if (!leaving) window.updateState(it) }
+            } else {
+                window.updateState(PlaybackState.Loading)
+            }
+        }
     }
     DisposableEffect(engine, lifecycle, pip) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP && !leaving && pip?.ownsPlaybackOnStop != true) {
+                    val output = model.cast
+                    if (output?.state is CastState.Choosing || output?.state is CastState.Connecting) {
+                        output.leave(false)
+                    }
                     engine.pause()
-                    model.bookmark(engine.positionMs)
+                    model.bookmark(model.positionMs)
                 }
             }
         lifecycle.addObserver(observer)
@@ -472,9 +513,14 @@ fun PlayerRoute(
         if ((state == PlaybackState.Paused || state == PlaybackState.Ended) &&
             !leaving
         ) {
-            model.bookmark(engine.positionMs)
+            model.bookmark(model.positionMs)
         }
     }
+    if (sender != null && casting is CastState.Remote) {
+        CastRemote(sender, casting, title.name, title.durationMs, modifier)
+        return
+    }
+    val onCast = if (sender != null && !videoOnly) castPicker(sender) else null
     LaunchedEffect(controls, pinned, videoOnly) {
         if (videoOnly) return@LaunchedEffect
         if (controls != Controls.Hidden || pinned) {
@@ -501,7 +547,7 @@ fun PlayerRoute(
         }
     Box(
         modifier.onPreviewKeyEvent { event ->
-            if (leaving || videoOnly ||
+            if (leaving || videoOnly || !local ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             ) {
                 return@onPreviewKeyEvent false
@@ -597,7 +643,7 @@ fun PlayerRoute(
             seek = {
                 mobileBack?.cancel()
                 cue = null
-                engine.seekTo(it)
+                model.seek(it)
                 position = it
             },
             now = { engine.positionMs },
@@ -639,6 +685,7 @@ fun PlayerRoute(
             },
             cue = shownCue,
             touchLocked = model.touchLocked,
+            onCast = onCast.takeIf { state == PlaybackState.Playing || state == PlaybackState.Paused },
             onTouchLockChange = { model.touchLocked = it },
             next = next?.title,
             countdown = countdown,
@@ -714,6 +761,7 @@ private fun PlayerScreen(
     mobileBack: MobileBack? = null,
     touchLocked: Boolean = false,
     onTouchLockChange: (Boolean) -> Unit = {},
+    onCast: (() -> Unit)? = null,
     video: @Composable () -> Unit,
 ) {
     val terminal = state is PlaybackState.Failed || state == PlaybackState.CannotShowHdrCorrectly
@@ -931,6 +979,7 @@ private fun PlayerScreen(
             sheet = sheet,
             notice = notice,
             onTouchClose = exit,
+            onCast = onCast,
             touchLocked = touchLocked && !terminal,
             onTouchLockChange = { locked ->
                 mobileBack?.cancel()
@@ -1622,6 +1671,7 @@ private fun Example(
         toggleStats = {},
         stats = { stats?.let { StatsPanel(it, false, 7_800_000_000L, 6240000) } },
         mobileBack = if (input == Input.Touch) remember { MobileBack() } else null,
+        onCast = if (input == Input.Touch) ({}) else null,
         options = { close -> OptionsSheet(options, {}, input == Input.Touch, close) },
         title =
             Title(

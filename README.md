@@ -1,8 +1,8 @@
 # Shelfskip
 
-**An open-source Plex client for Android TV, Google TV, phones, foldables, tablets and Android XR, with an experimental [Meta Quest 3 app](#meta-quest-3).**
+**An open-source Plex and Jellyfin client for Android TV, Google TV, phones, foldables, tablets and Android XR, with an experimental [Meta Quest 3 app](#meta-quest-3).**
 
-Watch movies and TV shows from your Plex Media Server, save a season for a trip or watch with friends. You’ll need a Plex account with access to a server.
+Watch movies and TV shows from your Plex or Jellyfin server. With Plex you can also save a season for a trip, cast to a TV or watch with friends.
 
 **[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-237) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
@@ -35,6 +35,10 @@ If you have Android build 202, 208 or 242, download the [Android APK](https://gi
 
 For Meta Quest 3, use the separate [experimental Quest APK](https://github.com/thesammykins/shelfskip/releases/tag/build-237).
 
+For Jellyfin, enter your server’s HTTPS address and use **Quick Connect** or your username and password. Open **Profiles** to switch accounts. Jellyfin plays original files on the device and saves progress to the selected viewer’s account. Casting and downloads are Plex only.
+
+For Plex:
+
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
 3. Open a movie or episode and press **Play**. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
@@ -46,6 +50,8 @@ In **Settings → Appearance → Home shelves**, you can reorder or hide rows, c
 On supported Android phones and tablets, swipe down while a video is playing to watch in picture-in-picture while you browse Shelfskip. Tap the floating video to bring up Android’s controls.
 
 When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
+
+To cast a Plex stream from a phone, tablet or foldable with Google Play services, tap **Cast** in the player. **Quality** defaults to **Original**. Choose another available copy or ask Plex to convert the video to up to 1080p or 720p. You can change quality while casting. Keep the sending device on the same Wi-Fi as the TV because it relays the video. Tap **Play here** to bring playback back. Physical receiver testing is still outstanding.
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 

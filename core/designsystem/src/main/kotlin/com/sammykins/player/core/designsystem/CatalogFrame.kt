@@ -70,8 +70,9 @@ fun CatalogQueryField(
     onDoneEditing: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    provider: String = "Plex",
 ) {
-    val prompt = if (touch()) "Search Plex" else "Search Plex library"
+    val prompt = if (touch()) "Search $provider" else "Search $provider library"
     // Down from the text field ends editing and moves on to the results, once the field has turned back
     // into its row.
     var downRepeats by remember { mutableStateOf<Int?>(null) }

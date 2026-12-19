@@ -106,7 +106,7 @@ internal fun SettingsScreen(
     onQuality: (PlaybackQuality) -> Unit,
     onDownloadQuality: (DownloadQuality) -> Unit,
     userName: String,
-    askAtLaunch: Boolean,
+    askAtLaunch: Boolean?,
     onAskAtLaunch: () -> Unit,
     onSwitchUser: () -> Unit,
     modifier: Modifier = Modifier,
@@ -151,6 +151,7 @@ internal fun SettingsScreen(
                         editing,
                         { editing = it },
                         showUpdates = onUpdate != null,
+                        showDownloads = askAtLaunch != null,
                         credits = credits,
                     ) { category ->
                         val settings = state.settings
@@ -202,7 +203,11 @@ internal fun SettingsScreen(
 
                             Category.Account -> {
                                 PreferenceRow("Switch user", userName, onSwitchUser)
-                                ToggleRow("Ask at launch", askAtLaunch, onClick = onAskAtLaunch)
+                                if (askAtLaunch !=
+                                    null
+                                ) {
+                                    ToggleRow("Ask at launch", askAtLaunch, onClick = onAskAtLaunch)
+                                }
                                 if (onParty != null) {
                                     ToggleRow("Watch parties (experimental)", settings.parties, {
                                         onParties(!settings.parties)
@@ -250,6 +255,7 @@ internal fun SettingsPanes(
     editing: Boolean,
     onEdit: (Boolean) -> Unit,
     showUpdates: Boolean = true,
+    showDownloads: Boolean = true,
     credits: FocusRequester? = null,
     content: @Composable (Category) -> Unit,
 ) {
@@ -313,6 +319,7 @@ internal fun SettingsPanes(
                     Column(width.panelScroll(listScroll).padding(6.dp)) {
                         Category.entries.forEach { category ->
                             if (!showUpdates && category == Category.Updates) return@forEach
+                            if (!showDownloads && category == Category.Downloads) return@forEach
                             val selected = category == current
                             val enter = {
                                 current = category

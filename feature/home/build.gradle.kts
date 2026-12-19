@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(projects.core.plex)
+    implementation(projects.core.jellyfin)
     implementation(projects.core.designsystem)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.lifecycle.runtime.compose)

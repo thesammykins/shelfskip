@@ -68,6 +68,8 @@ class PlexSession(
 
     fun switchUser() = home.switchUser()
 
+    internal fun hasAccount() = linked.exists() || server.exists()
+
     private val connections = mutableMapOf<String, PlexServer>()
     private var account: PlexAccount? = null
 
@@ -134,7 +136,7 @@ class PlexSession(
 
     @Synchronized
     internal fun account(): PlexAccount? {
-        if (!linked.exists() && !server.exists()) return null
+        if (!hasAccount()) return null
         return account ?: device.refresh().also { account = it }
     }
 

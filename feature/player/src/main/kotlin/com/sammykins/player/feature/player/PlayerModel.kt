@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.Title
@@ -64,6 +65,9 @@ internal class PlayerModel(
     /** False for an extra, which always plays from its start and tells neither this box nor Plex where it stopped. */
     private val keepsPlace: Boolean = true,
     streamPart: MediaPart? = null,
+    private val jellyfin: JellyfinPlayback? = null,
+    private val sender: ((CastMedia) -> CastPlayback?)? = null,
+    qualities: List<CastQuality> = emptyList(),
 ) : ViewModel() {
     var replacement by mutableStateOf<Located.Found?>(null)
         private set
@@ -90,7 +94,10 @@ internal class PlayerModel(
             } else {
                 replacement = found
                 skippedMarkers.clear()
-                engine.reopen(server.stream(found.part), position)
+                val stream = server.stream(found.part)
+                cast?.close?.invoke()
+                engine.reopen(stream, position)
+                cast = castFor(server.castQualities(found.details, found.part))
             }
         }
     }
@@ -115,6 +122,16 @@ internal class PlayerModel(
                 },
         )
     val state = engine.state
+    var cast by mutableStateOf(castFor(qualities))
+        private set
+    val positionMs get() = (cast?.state as? CastState.Remote)?.positionMs ?: engine.positionMs
+
+    private fun castFor(qualities: List<CastQuality>): CastPlayback? {
+        val title = playingTitle
+        if (qualities.isEmpty() || title.durationMs <= 0) return null
+        return sender?.invoke(CastMedia(qualities, title.name, title.durationMs, engine, ::bookmark))
+    }
+
     var touchLocked by mutableStateOf(false)
     private val timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
     val sleepTimer = timer.asStateFlow()
@@ -134,7 +151,8 @@ internal class PlayerModel(
             alarm =
                 viewModelScope.launch {
                     delay(value.count.minutes)
-                    engine.pause()
+                    val output = cast
+                    if (output?.state is CastState.Remote) output.play(false) else engine.pause()
                     timer.value = SleepTimer.Off
                 }
         }
@@ -150,10 +168,28 @@ internal class PlayerModel(
 
     private val bookmarks = Channel<Bookmark>(Channel.UNLIMITED)
     private var savedFinalPosition = false
+    private var played = false
 
-    init {
-        val app = context.applicationContext
+    private val writer =
         CoroutineScope(Dispatchers.IO).launch {
+            if (jellyfin != null) {
+                var started = false
+                var last = startMs
+                for (point in bookmarks) {
+                    last = point.position
+                    runCatching {
+                        if (!started) {
+                            jellyfin.start(last)
+                            started = true
+                        } else {
+                            jellyfin.progress(last, point.send)
+                        }
+                    }
+                }
+                if (started) runCatching { jellyfin.stop(last) }
+                return@launch
+            }
+            val app = context.applicationContext
             val journal = PlaybackProgress(app, serverId)
             val session = UUID.randomUUID().toString()
             // A slow Plex reply must not hold up the next checkpoint or the last pause on exit.
@@ -165,9 +201,15 @@ internal class PlayerModel(
                 .buffer(Channel.UNLIMITED)
                 .collect { server?.sync(journal, it.title.id, session, it.at) }
         }
+
+    init {
         // A killed process sends no pause, so the journal keeps the place to within one interval.
         viewModelScope.launch {
             state.collectLatest {
+                if (jellyfin != null && it == PlaybackState.Playing) {
+                    played = true
+                    record(engine.positionMs, false)
+                }
                 while (it == PlaybackState.Playing) {
                     delay(CHECKPOINT_MS)
                     record(engine.positionMs, send = false)
@@ -179,11 +221,23 @@ internal class PlayerModel(
     /** Journals [position] and sends it to Plex. Call on a pause, a stop or the end. */
     fun bookmark(position: Long) = record(position, send = true)
 
+    fun seek(position: Long) {
+        val paused = state.value == PlaybackState.Paused
+        engine.seekTo(position)
+        if (jellyfin != null) record(position, send = paused)
+    }
+
     /** A dismissed PiP task is stopped, so navigation may not clear this model until it resumes. */
     fun saveFinalPosition() {
         if (savedFinalPosition) return
         savedFinalPosition = true
-        bookmark(engine.positionMs)
+        bookmark(positionMs)
+        if (jellyfin != null) bookmarks.close()
+    }
+
+    suspend fun finishJellyfin() {
+        saveFinalPosition()
+        writer.join()
     }
 
     private fun record(
@@ -191,7 +245,7 @@ internal class PlayerModel(
         send: Boolean,
     ) {
         val title = playingTitle
-        if (keepsPlace &&
+        if ((keepsPlace || played) &&
             title.durationMs > 0
         ) {
             bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title))
@@ -200,6 +254,7 @@ internal class PlayerModel(
 
     override fun onCleared() {
         saveFinalPosition()
+        cast?.close?.invoke()
         bookmarks.close()
         engine.close()
     }

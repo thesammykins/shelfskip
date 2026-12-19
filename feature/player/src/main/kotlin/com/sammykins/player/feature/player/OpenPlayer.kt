@@ -43,10 +43,12 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
+import com.sammykins.player.playback.CastRelay
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.RemoteProgress
+import com.sammykins.player.plex.ConversionRefused
 import com.sammykins.player.plex.ExtraStream
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +62,71 @@ private val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().s
 
 internal fun PlexServer.stream(part: MediaPart) =
     Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo)
+
+private val Resolution?.label get() =
+    when (this) {
+        Resolution.UHD -> "4K"
+        Resolution.FULL_HD -> "1080p"
+        Resolution.HD -> "720p"
+        Resolution.SD -> "SD"
+        else -> null
+    }
+
+internal fun PlexServer.castQualities(
+    details: TitleDetails,
+    original: MediaPart,
+): List<CastQuality> =
+    buildList {
+        val versions = details.versions.sortedByDescending { original in it.parts }
+        for (version in versions) {
+            val file = version.parts.singleOrNull() ?: continue
+            val current = file == original
+            val supported = CastRelay.contentType(version.container) != null
+            val sameEdition =
+                file.edition
+                    .orEmpty()
+                    .trim()
+                    .equals(original.edition.orEmpty().trim(), true)
+            if (!current && (!sameEdition || !supported)) continue
+            val video = file.fileVideo
+            val resolution = video?.resolution.label
+            val range =
+                when (video?.range) {
+                    DynamicRange.Hdr10 -> "HDR10"
+                    DynamicRange.Hlg -> "HLG"
+                    is DynamicRange.DolbyVision -> "Dolby Vision"
+                    DynamicRange.Sdr -> "SDR"
+                    else -> null
+                }
+            val label = if (current) "Original" else resolution ?: "Other version"
+            val bitrate = file.bitrateKbps?.let { "$it kbps" }
+            val info = listOfNotNull(resolution.takeIf { current }, range, bitrate).joinToString(" · ")
+            if (!supported) {
+                add(CastQuality(label, "Not supported on Cast", null))
+            } else {
+                add(
+                    CastQuality(label, info) { receiver ->
+                        CastRelay(receiver, partUrl(file), calls, version.container)
+                    },
+                )
+            }
+        }
+        val small = original.fileVideo?.resolution in listOf(Resolution.HD, Resolution.SD)
+        for (quality in listOf(DownloadQuality.FullHD, DownloadQuality.HD)) {
+            if (quality == DownloadQuality.FullHD && small) continue
+            add(
+                CastQuality("Up to ${quality.label}", "Convert · ${quality.kbps / 1000} Mbps") { receiver ->
+                    val conversion =
+                        try {
+                            castConversion(original, quality)
+                        } catch (e: ConversionRefused) {
+                            throw UnsupportedOperationException(e)
+                        }
+                    CastRelay.hls(receiver, calls, conversion.playlist, conversion.segments, conversion)
+                },
+            )
+        }
+    }
 
 private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
     val kind =
@@ -89,13 +156,7 @@ internal fun TitleDetails.facts(part: MediaPart): List<String> {
     return listOfNotNull(
         year?.toString(),
         contentRating,
-        when (video?.resolution) {
-            Resolution.UHD -> "4K"
-            Resolution.FULL_HD -> "1080p"
-            Resolution.HD -> "720p"
-            Resolution.SD -> "SD"
-            else -> null
-        },
+        video?.resolution.label,
         when (val range = video?.range) {
             DynamicRange.Hdr10 -> {
                 "HDR10"
@@ -263,6 +324,7 @@ private data class Source(
     val start: PlayerStart,
     val streamPart: MediaPart? = null,
     val downloadBytes: Long? = null,
+    val qualities: List<CastQuality> = emptyList(),
 )
 
 /** Without an explicit [start], resolve the current bookmark and version together from Plex. */
@@ -291,6 +353,7 @@ fun OpenPlayer(
     resolved: TitleDetails? = null,
     home: HomeResume? = null,
     onNextDownload: ((Int) -> Unit)? = null,
+    cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     var offline by remember(server, home) { mutableStateOf(false) }
     if (server == null || offline) {
@@ -418,6 +481,7 @@ fun OpenPlayer(
                             server.stream(part),
                             selection.copy(partId = part.id),
                             part,
+                            qualities = if (cast != null) server.castQualities(details, part) else emptyList(),
                         )
                     }
                 }
@@ -440,6 +504,8 @@ fun OpenPlayer(
                     selected.start.partId,
                     onExit,
                     streamPart = selected.streamPart,
+                    cast = cast,
+                    qualities = selected.qualities,
                     downloadBytes = selected.downloadBytes,
                     output = output,
                     onEnd = onEnd,

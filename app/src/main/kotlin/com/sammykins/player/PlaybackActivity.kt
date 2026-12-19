@@ -20,6 +20,8 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
 import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.feature.player.CastMedia
+import com.sammykins.player.feature.player.CastPlayback
 import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
@@ -91,6 +93,7 @@ internal fun EntryProviderScope<Any>.players(
     otherVersion: (Player) -> Unit,
     advance: () -> Unit,
     pip: PlayerPictureInPicture? = null,
+    cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
     entry<LocalPlayer> {
@@ -117,6 +120,7 @@ internal fun EntryProviderScope<Any>.players(
             downloads,
             exit,
             home = route.home,
+            cast = cast,
             onNextDownload = nextDownload,
             output = settings.playback,
             pip = pip,
@@ -160,6 +164,14 @@ class PlaybackActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val request = app.playback?.takeIf { it.id == requestId } ?: return finish()
         val settings = request.settings
+        val cast =
+            if (request.headset) {
+                null
+            } else {
+                applicationContext.let { context ->
+                    { media: CastMedia -> googleCast(context, media) }
+                }
+            }
         setContent {
             if (app.playback !== request) {
                 LaunchedEffect(Unit) { finish() }
@@ -209,6 +221,7 @@ class PlaybackActivity : ComponentActivity() {
                                     finish()
                                 },
                                 pip = pip,
+                                cast = cast,
                             )
                         },
                 )

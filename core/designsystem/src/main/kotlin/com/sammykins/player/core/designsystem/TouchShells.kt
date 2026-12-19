@@ -128,7 +128,7 @@ internal fun TouchScreenShell(
                     page(Modifier.weight(1f).fillMaxWidth())
                     ShortNavigationBar(containerColor = Color.Transparent) {
                         destinations.forEachIndexed { index, destination ->
-                            val hideLabel = iconsOnly || destination.iconOnly
+                            val hideLabel = iconsOnly || destination.iconOnly || destination.revealLabelOnFocus
                             ShortNavigationBarItem(
                                 modifier = navigationFocus(index),
                                 selected = index == selected,
@@ -148,7 +148,7 @@ internal fun TouchScreenShell(
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(colors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent)) {
                         destinations.forEachIndexed { index, destination ->
-                            val hideLabel = destination.iconOnly || fontScale > 1.1f
+                            val hideLabel = destination.iconOnly || destination.revealLabelOnFocus || fontScale > 1.1f
                             WideNavigationRailItem(
                                 modifier = navigationFocus(index),
                                 selected = index == selected,

@@ -48,6 +48,12 @@ object PlayerIcons {
     val Refresh = icon("Refresh", "M17.65,6.35A8,8 0 1,0 20,13h-2.02a6,6 0 1,1 -1.75,-5.23L13,11h7V4z")
     val Refreshing = icon("Refreshing", "M6,2v6l4,4 -4,4v6h12v-6l-4,-4 4,-4V2zM8,4h8v3l-4,4 -4,-4zM8,17l4,-4 4,4v3H8z")
     val Play = icon("Play", "M8,5v14l11,-7z")
+    val Cast =
+        icon(
+            "Cast",
+            "M3 3h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7v-2h7V5H3v3H1V5a2 2 0 0 1 2-2Z" +
+                "M1 10a11 11 0 0 1 11 11h-2a9 9 0 0 0-9-9ZM1 14a7 7 0 0 1 7 7H6a5 5 0 0 0-5-5ZM1 18a3 3 0 0 1 3 3H1Z",
+        )
     val Pause = icon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
     val LockTouch =
         icon(

@@ -123,6 +123,7 @@ fun ScreenShell(
                 selected = index == selected,
                 onClick = { onSelect(index) },
                 labelled = labelled && !destination.iconOnly,
+                focused = index == focusedNav,
                 modifier =
                     (
                         if (index == selected) {
@@ -219,6 +220,7 @@ fun PlayerShell(
     videoOnly: Boolean = false,
     touchLocked: Boolean = false,
     onTouchLockChange: ((Boolean) -> Unit)? = null,
+    onCast: (() -> Unit)? = null,
     overlay: (@Composable () -> Unit)? = null,
 ) {
     val profile = LocalDisplayProfile.current
@@ -258,6 +260,7 @@ fun PlayerShell(
             videoOnly,
             touchLocked,
             onTouchLockChange,
+            onCast,
         )
         return
     }

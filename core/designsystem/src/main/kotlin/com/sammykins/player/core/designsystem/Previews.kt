@@ -49,6 +49,18 @@ private class LookProvider : PreviewParameterProvider<PreviewLook> {
         }
 }
 
+@Preview(widthDp = 360, heightDp = 520)
+@Preview(widthDp = 840, heightDp = 360)
+@Composable
+private fun CastPlayerPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme, input = Input.Touch) {
+        CastPlayer("Living room", "Southern Passage", 6_240_000, 1_927_000, true, {
+        }, {}, {}, {}, quality = "Original", changeQuality = {})
+    }
+}
+
 @Preview(device = TV)
 @Composable
 private fun ConnectionPreview(

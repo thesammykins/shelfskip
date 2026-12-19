@@ -28,6 +28,7 @@ import com.sammykins.player.core.downloads.sourceStamp
 import com.sammykins.player.core.downloads.titleAndPart
 import com.sammykins.player.feature.onboarding.PlexSession
 import com.sammykins.player.feature.settings.PlayerSettings
+import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.playback.ShowTrackPreferences
@@ -62,13 +63,17 @@ abstract class MediaApplication :
     @Volatile
     var artworkServer: PlexServer? = null
 
+    @Volatile
+    var jellyfinArtwork: Jellyfin? = null
+
     // A card that comes into view mid-fetch can reuse the same viewer-scoped download.
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: Context): ImageLoader {
         val calls =
             Call.Factory { request ->
                 artworkServer?.takeIf { it.ownsArtwork(request.url) }?.calls?.newCall(request)
-                    ?: throw IOException("Plex is not connected")
+                    ?: jellyfinArtwork?.takeIf { it.ownsArtwork(request.url) }?.calls?.newCall(request)
+                    ?: throw IOException("Artwork server is not connected")
             }
         return ImageLoader
             .Builder(context)

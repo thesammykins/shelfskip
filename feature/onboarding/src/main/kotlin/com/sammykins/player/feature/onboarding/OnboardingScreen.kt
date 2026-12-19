@@ -67,6 +67,7 @@ fun OnboardingRoute(
     onCachedHome: (CachedHome) -> Unit = {},
     show: Boolean = true,
     onLinkCode: ((String?) -> Unit)? = null,
+    onProfiles: (() -> Unit)? = null,
 ) {
     val model = viewModel { OnboardingViewModel(session) }
     val state by model.state.collectAsStateWithLifecycle()
@@ -97,17 +98,23 @@ fun OnboardingRoute(
         feedback.action(Cue.Back, model::backToUsers),
     )
     BackHandler((state as? OnboardingState.Users)?.offline == true, feedback.action(Cue.Back, model::retry))
-    OnboardingScreen(
-        state,
-        onPick = model::pick,
-        onRetry = model::retry,
-        onSignInAgain = model::signInAgain,
-        onDownloads = model::offlineUsers,
-        onUser = model::pickUser,
-        onUsers = model::backToUsers,
-        onKey = model::key,
-        modifier = modifier,
-    )
+    Box(modifier) {
+        OnboardingScreen(
+            state,
+            onPick = model::pick,
+            onRetry = model::retry,
+            onSignInAgain = model::signInAgain,
+            onDownloads = model::offlineUsers,
+            onUser = model::pickUser,
+            onUsers = model::backToUsers,
+            onKey = model::key,
+        )
+        if (onProfiles != null && state != OnboardingState.Starting && state !is OnboardingState.Connecting) {
+            Box(Modifier.fillMaxSize().catalogInsets(), contentAlignment = Alignment.TopEnd) {
+                PlayerButton(ButtonAction("Profiles", onProfiles, PlayerIcons.Account, iconOnly = true))
+            }
+        }
+    }
 }
 
 @Composable

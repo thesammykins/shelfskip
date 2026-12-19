@@ -44,14 +44,19 @@ import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.tvhome.WatchLink
 import com.sammykins.player.feature.collection.CollectionRoute
 import com.sammykins.player.feature.details.DetailsRoute
+import com.sammykins.player.feature.details.JellyfinDetails
 import com.sammykins.player.feature.downloads.DownloadsRoute
 import com.sammykins.player.feature.home.HomeRoute
 import com.sammykins.player.feature.home.HomeSettings
+import com.sammykins.player.feature.home.JellyfinHome
 import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.rememberHomePreferences
+import com.sammykins.player.feature.library.JellyfinLibrary
 import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
+import com.sammykins.player.feature.onboarding.rememberProfiles
 import com.sammykins.player.feature.person.PersonRoute
+import com.sammykins.player.feature.player.JellyfinPlayer
 import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.TitleStatus
@@ -80,6 +85,7 @@ private data object Home
 
 private data class HomeSession(
     val generation: Int,
+    val profile: String? = null,
 )
 
 private data object Library
@@ -93,6 +99,14 @@ private data object WatchlistPage
 private data object SettingsPage
 
 private data object PartyPage
+
+private data object ProfilesPage
+
+private class JellyfinVideo(
+    val id: String,
+    val part: String?,
+    val offset: Long,
+)
 
 // A person can lead back to the same title. Give each visit its own focus and scroll state.
 private class Details(
@@ -118,6 +132,7 @@ private val allTabs =
         Search to NavDestination("Search", PlayerIcons.Search),
         DownloadsPage to NavDestination("Downloads", PlayerIcons.Download),
         WatchlistPage to NavDestination("Watchlist", PlayerIcons.Bookmark),
+        ProfilesPage to NavDestination("Profiles", PlayerIcons.Account, revealLabelOnFocus = true),
         SettingsPage to NavDestination("Settings", PlayerIcons.Settings),
     )
 
@@ -155,6 +170,22 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) { session.preloadHome() }
         var freshLaunch = savedInstanceState == null
         setContent {
+            val profiles = rememberProfiles(session)
+            val jellyfin = profiles.active
+            var applied by remember { mutableIntStateOf(profiles.generation) }
+            if (applied != profiles.generation) {
+                LaunchedEffect(profiles.generation) {
+                    app.playback = null
+                    app.tvHome.connect(null)
+                    app.artworkServer = null
+                    app.jellyfinArtwork = null
+                    connected = null
+                    watchIntent = null
+                    setIntent(Intent(Intent.ACTION_MAIN))
+                    applied = profiles.generation
+                }
+                return@setContent
+            }
             var storageId by remember { mutableStateOf("") }
             var userName by remember { mutableStateOf("") }
             var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
@@ -162,8 +193,8 @@ class MainActivity : ComponentActivity() {
             val settings by app.settings.values.collectAsState(Settings())
             val screen = window.decorView.display
             val quality =
-                remember(settings.quality, connected, screen, LocalConfiguration.current) {
-                    val calls = connected?.calls
+                remember(settings.quality, connected, jellyfin, screen, LocalConfiguration.current) {
+                    val calls = jellyfin?.calls ?: connected?.calls
                     settings.quality.copy(target = { app.playbackTarget(screen, calls) })
                 }
             val profile = settings.profile.resolve(rememberAttachedDisplay())
@@ -175,7 +206,7 @@ class MainActivity : ComponentActivity() {
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
                 }
             if (input == Input.Touch && storageId.isNotEmpty()) AskForDownloadNotifications(downloads)
-            val back = remember { mutableStateListOf<Any>(HomeSession(0)) }
+            val back = remember(jellyfin) { mutableStateListOf<Any>(HomeSession(applied, jellyfin?.storageId)) }
             val openParty = {
                 if (back.last() != PartyPage) back.add(PartyPage)
                 Unit
@@ -183,7 +214,7 @@ class MainActivity : ComponentActivity() {
             val party = rememberParty(connected?.takeIf { settings.parties }, quality, openParty)
             val video =
                 when (back.last()) {
-                    is Video -> true
+                    is Video, is JellyfinVideo -> true
                     PartyPage -> party?.watching == true
                     else -> false
                 }
@@ -201,8 +232,96 @@ class MainActivity : ComponentActivity() {
                 input = input,
                 playbackActive = video,
             ) {
+                profiles.Overlay(userName)
+                if (!profiles.showCatalog) return@PlayerTheme
                 val feedback = PlayerTheme.feedback
-                var viewerSession by remember { mutableIntStateOf(0) }
+                if (jellyfin != null) {
+                    androidx.compose.runtime.DisposableEffect(jellyfin) {
+                        app.jellyfinArtwork = jellyfin
+                        onDispose { app.jellyfinArtwork = null }
+                    }
+                    val tabs =
+                        remember {
+                            allTabs.filterNot { it.first == DownloadsPage || it.first == WatchlistPage }
+                        }
+                    val destinations = remember { tabs.map { it.second } }
+                    val select: (Int) -> Unit = { index ->
+                        val tab = tabs[index].first
+                        if (tab == ProfilesPage) {
+                            profiles.open()
+                        } else if (tab != back.last()) {
+                            if (back.size > 1) back.removeAt(back.lastIndex)
+                            if (tab != Home) back.add(tab)
+                        }
+                    }
+                    val details: (String) -> Unit = { back.add(Details(it)) }
+                    val play: (String, String?, Long) -> Unit = { id, part, offset ->
+                        back.add(JellyfinVideo(id, part, offset))
+                    }
+                    NavDisplay(
+                        backStack = back,
+                        onBack = {
+                            if (back.size > 1) back.removeAt(back.lastIndex) else finish()
+                        },
+                        entryDecorators =
+                            listOf(
+                                rememberSaveableStateHolderNavEntryDecorator(),
+                                rememberViewModelStoreNavEntryDecorator(),
+                            ),
+                        entryProvider =
+                            entryProvider {
+                                entry<HomeSession> {
+                                    JellyfinHome(jellyfin, destinations, select, details) {
+                                        play(it.id, null, it.offsetMs)
+                                    }
+                                }
+                                entry<Library> { JellyfinLibrary(jellyfin, destinations, select, details) }
+                                entry<Search> {
+                                    SearchRoute(
+                                        "Jellyfin",
+                                        { jellyfin.search(it).titles },
+                                        { art, w, h -> jellyfin.artworkUrl(art, w, h).toString() },
+                                        destinations,
+                                        2,
+                                        select,
+                                        details,
+                                    )
+                                }
+                                entry<Details> {
+                                    JellyfinDetails(jellyfin, it.titleId, quality, details, play)
+                                }
+                                entry<JellyfinVideo> { route ->
+                                    JellyfinPlayer(
+                                        jellyfin,
+                                        route.id,
+                                        route.part,
+                                        route.offset,
+                                        quality,
+                                        settings.playback,
+                                        settings.cues,
+                                    ) {
+                                        if (back.last() === route) back.removeAt(back.lastIndex)
+                                    }
+                                }
+                                entry<SettingsPage> {
+                                    SettingsRoute(
+                                        app.settings,
+                                        destinations,
+                                        destinations.lastIndex,
+                                        select,
+                                        jellyfin.userName,
+                                        null,
+                                        {},
+                                        profiles::open,
+                                        jellyfin.storageId,
+                                        {},
+                                    )
+                                }
+                            },
+                    )
+                    return@PlayerTheme
+                }
+                var viewerSession by remember { mutableIntStateOf(applied) }
                 var switchServer by remember(viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
                 var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
                 val actions = remember(viewerSession) { HomeActions() }
@@ -311,7 +430,9 @@ class MainActivity : ComponentActivity() {
                 val catalogDestinations = remember(catalogTabs) { catalogTabs.map { it.second } }
                 val selectCatalogTab: (Int) -> Unit = { index ->
                     val key = catalogTabs[index].first
-                    if (connected == null) {
+                    if (key == ProfilesPage) {
+                        profiles.open()
+                    } else if (connected == null) {
                         if (back.last() == DownloadsPage) {
                             if (key != DownloadsPage) back.removeAt(back.lastIndex)
                         } else if (key != Home) {
@@ -369,7 +490,7 @@ class MainActivity : ComponentActivity() {
                                         if (welcome != null) arrive(welcome)
                                         cached = snapshot
                                         if (snapshot == null) actions.finish(offlineId = offlineId)
-                                    }, show = cached == null)
+                                    }, show = cached == null, onProfiles = profiles::open)
                                 }
                                 if (connected != null || cached != null) {
                                     HomeRoute(

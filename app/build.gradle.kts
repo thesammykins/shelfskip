@@ -37,6 +37,7 @@ dependencies {
     implementation(projects.feature.search)
     implementation(projects.feature.collection)
     implementation(projects.feature.person)
+    implementation(libs.google.cast)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)

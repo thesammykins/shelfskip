@@ -88,21 +88,7 @@ internal class OfflineHome(
         return runCatching { owner.restoreMember(memberKey(), user, sealed) }.getOrNull()
     }
 
-    private fun memberKey(): SecretKey {
-        val alias = "plex-home-member"
-        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return keys.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-            val purpose = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            init(
-                KeyGenParameterSpec
-                    .Builder(alias, purpose)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .build(),
-            )
-            generateKey()
-        }
-    }
+    private fun memberKey() = profileKey("plex-home-member")
 
     fun storageId(
         server: String,
@@ -198,5 +184,20 @@ internal class OfflineHome(
             init(key)
             doFinal("${user.uuid}:$pin".toByteArray())
         }
+    }
+}
+
+internal fun profileKey(alias: String): SecretKey {
+    val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    return keys.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+        val purpose = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        init(
+            KeyGenParameterSpec
+                .Builder(alias, purpose)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        generateKey()
     }
 }

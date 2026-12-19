@@ -11,7 +11,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -253,6 +255,7 @@ internal fun TouchPlayerShell(
     videoOnly: Boolean = false,
     touchLocked: Boolean = false,
     onTouchLockChange: ((Boolean) -> Unit)? = null,
+    onCast: (() -> Unit)? = null,
 ) {
     val hinge = rememberHinge().takeUnless { videoOnly }
     val view = LocalView.current
@@ -341,16 +344,19 @@ internal fun TouchPlayerShell(
                 ) { sheet() }
             }
             if (onTouchLockChange != null && sheet == null && notice == null && (dockVisible || hinge != null)) {
-                FilledTonalIconButton(
-                    onClick = { onTouchLockChange(true) },
-                    modifier =
-                        Modifier
-                            .align(
-                                Alignment.TopEnd,
-                            ).windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(16.dp)
-                            .size(48.dp),
-                ) { Icon(PlayerIcons.LockTouch, contentDescription = PlayerIcons.LockTouch.name) }
+                Row(
+                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onCast != null) {
+                        FilledTonalIconButton(onClick = onCast, modifier = Modifier.size(48.dp)) {
+                            Icon(PlayerIcons.Cast, contentDescription = PlayerIcons.Cast.name)
+                        }
+                    }
+                    FilledTonalIconButton(onClick = { onTouchLockChange(true) }, modifier = Modifier.size(48.dp)) {
+                        Icon(PlayerIcons.LockTouch, contentDescription = PlayerIcons.LockTouch.name)
+                    }
+                }
             }
             if (onClose != null && notice == null) {
                 AnimatedVisibility(

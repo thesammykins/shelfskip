@@ -246,6 +246,7 @@ internal fun HomeScreen(
     emptyMessage: String? = null,
     watchlist: Boolean = false,
     firstFrame: FirstFrame? = null,
+    provider: String = "Plex",
 ) {
     val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
     var poster by remember(hubs.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
@@ -259,7 +260,7 @@ internal fun HomeScreen(
                 }
 
                 HomeState.Error -> {
-                    CatalogMessage("Can’t reach Plex.", retry = onRetry)
+                    CatalogMessage("Can’t reach $provider.", retry = onRetry)
                 }
 
                 HomeState.Empty -> {

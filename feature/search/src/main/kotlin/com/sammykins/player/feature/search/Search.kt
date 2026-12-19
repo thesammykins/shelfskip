@@ -76,7 +76,7 @@ internal sealed interface SearchState {
 }
 
 private class SearchViewModel(
-    private val server: PlexServer,
+    private val find: suspend (String) -> List<Title>,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<SearchState>(SearchState.Prompt)
     val state = mutableState.asStateFlow()
@@ -102,7 +102,7 @@ private class SearchViewModel(
             request =
                 viewModelScope.launch {
                     if (wait) delay(300)
-                    val titles = withContext(Dispatchers.IO) { runCatching { server.search(query) } }.getOrNull()
+                    val titles = withContext(Dispatchers.IO) { runCatching { find(query) } }.getOrNull()
                     mutableState.value =
                         when {
                             titles == null -> SearchState.Error(query)
@@ -121,8 +121,27 @@ fun SearchRoute(
     selected: Int,
     onSelect: (Int) -> Unit,
     onOpenTitle: (String) -> Unit,
+) = SearchRoute(
+    "Plex",
+    server::search,
+    { art, w, h -> server.artworkUrl(art, w, h).toString() },
+    destinations,
+    selected,
+    onSelect,
+    onOpenTitle,
+)
+
+@Composable
+fun SearchRoute(
+    provider: String,
+    find: suspend (String) -> List<Title>,
+    artwork: (Artwork, Int, Int) -> String?,
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onOpenTitle: (String) -> Unit,
 ) {
-    val model = viewModel { SearchViewModel(server) }
+    val model = viewModel { SearchViewModel(find) }
     val state by model.state.collectAsStateWithLifecycle()
     val restore = remember { model.returnTo }
     var editing by remember { mutableStateOf(false) }
@@ -144,7 +163,7 @@ fun SearchRoute(
             val intent =
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Plex library")
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search $provider library")
             if (intent.resolveActivity(context.packageManager) != null) {
                 {
                     runCatching { speech.launch(intent) }
@@ -156,9 +175,7 @@ fun SearchRoute(
         }
     SearchScreen(state, destinations, selected, onSelect, editing, {
         editing = it
-    }, model::query, model::retry, restore, voice = voice, artwork = { art, width, height ->
-        server.artworkUrl(art, width, height).toString()
-    }) { id ->
+    }, model::query, model::retry, restore, voice = voice, artwork = artwork, provider = provider) { id ->
         model.returnTo = id
         onOpenTitle(id)
     }
@@ -177,6 +194,7 @@ internal fun SearchScreen(
     restore: String?,
     voice: (() -> Unit)? = null,
     artwork: (Artwork, Int, Int) -> String? = { _, _, _ -> null },
+    provider: String = "Plex",
     onOpenTitle: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -197,6 +215,7 @@ internal fun SearchScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CatalogQueryField(
                     query = state.query,
+                    provider = provider,
                     onQueryChange = onQuery,
                     editing = editing,
                     onStartEditing = { onEditing(true) },
@@ -252,7 +271,7 @@ internal fun SearchScreen(
                 }
 
                 is SearchState.Error -> {
-                    CatalogMessage("Can’t reach Plex.", retry = onRetry)
+                    CatalogMessage("Can’t reach $provider.", retry = onRetry)
                 }
 
                 is SearchState.Results -> {

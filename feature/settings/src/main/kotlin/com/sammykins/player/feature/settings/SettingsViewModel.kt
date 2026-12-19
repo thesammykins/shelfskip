@@ -175,7 +175,7 @@ fun SettingsRoute(
     selected: Int,
     onSelect: (Int) -> Unit,
     userName: String,
-    askAtLaunch: Boolean,
+    askAtLaunch: Boolean?,
     onAskAtLaunch: () -> Unit,
     onSwitchUser: () -> Unit,
     serverId: String,
