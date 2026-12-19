@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
         val app = application as PlayerApplication
         app.artworkServer = null
         val session = app.session
+        lifecycleScope.launch(Dispatchers.IO) { session.preloadHome() }
         var freshLaunch = savedInstanceState == null
         setContent {
             var storageId by remember { mutableStateOf("") }
@@ -473,6 +474,13 @@ class MainActivity : ComponentActivity() {
                                     pickVersion = pickVersion == route.titleId,
                                     onPickVersion = { pickVersion = null },
                                     season = route.season,
+                                    onTogether =
+                                        party?.takeIf { it.canInvite }?.let { model ->
+                                            { title ->
+                                                model.watchTogether(title)
+                                                openParty()
+                                            }
+                                        },
                                     partyStatus =
                                         if (activeParty !=
                                             null
@@ -539,7 +547,13 @@ class MainActivity : ComponentActivity() {
                             )
                             entry<PartyPage> {
                                 if (party != null) {
-                                    PartyRoute(party, settings.playback) {
+                                    PartyRoute(party, settings.playback, {
+                                        if (back.last() !=
+                                            Library
+                                        ) {
+                                            back.add(Library)
+                                        }
+                                    }) {
                                         if (back.last() == PartyPage) back.removeAt(back.lastIndex)
                                     }
                                 }

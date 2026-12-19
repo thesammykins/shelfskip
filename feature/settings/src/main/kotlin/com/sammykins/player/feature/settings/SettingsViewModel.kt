@@ -33,6 +33,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 internal sealed class UpdateState(
     val label: String,
+    val changes: String = "",
 ) {
     data object Idle : UpdateState("Check for update")
 
@@ -42,13 +43,18 @@ internal sealed class UpdateState(
 
     class Available(
         val release: Release,
-    ) : UpdateState("Download build ${release.build}")
+    ) : UpdateState("Download 0.1.${release.build}", release.changes)
 
-    data object Downloading : UpdateState("Downloading…")
+    class Downloading(
+        changes: String,
+    ) : UpdateState("Downloading…", changes)
 
     class Ready(
         val installer: Intent,
-    ) : UpdateState("Install update")
+        changes: String,
+    ) : UpdateState("Install update", changes)
+
+    data object Incompatible : UpdateState("Different signing key")
 
     data object Failed : UpdateState("Update unavailable · Try again")
 }
@@ -74,27 +80,35 @@ class SettingsViewModel(
 
     internal fun checkOrInstall(context: Context) {
         val state = update
-        if (state is UpdateState.Checking || state is UpdateState.Downloading) return
+        if (state is UpdateState.Checking || state is UpdateState.Downloading ||
+            state is UpdateState.Incompatible
+        ) {
+            return
+        }
         if (state is UpdateState.Ready) {
             try {
                 context.startActivity(state.installer)
             } catch (_: android.content.ActivityNotFoundException) {
                 update = UpdateState.Failed
+            } catch (_: SecurityException) {
+                update = UpdateState.Failed
             }
             return
         }
         val app = context.applicationContext
-        update = if (state is UpdateState.Available) UpdateState.Downloading else UpdateState.Checking
+        update = if (state is UpdateState.Available) UpdateState.Downloading(state.changes) else UpdateState.Checking
         viewModelScope.launch {
             update =
                 try {
                     if (state is UpdateState.Available) {
-                        UpdateState.Ready(downloadRelease(app, state.release))
+                        UpdateState.Ready(downloadRelease(app, state.release), state.changes)
                     } else {
                         newerRelease(app)?.let { UpdateState.Available(it) } ?: UpdateState.Current
                     }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (_: IncompatibleInstallation) {
+                    UpdateState.Incompatible
                 } catch (_: Exception) {
                     UpdateState.Failed
                 }
@@ -199,7 +213,7 @@ fun SettingsRoute(
         onIntroSkip = model::setIntroSkip,
         onCreditsSkip = model::setCreditsSkip,
         onUnmeteredDownloads = model::setUnmeteredDownloads,
-        updateLabel = model.update.label,
+        update = model.update,
         onUpdate = if (showUpdates) ({ model.checkOrInstall(context) }) else null,
         homeSettings = homeSettings,
         onParty = onParty,

@@ -103,6 +103,26 @@ class PlaybackProgress(
             if (saved != guid && !legacy && !store.contains("$key$MANUAL")) -2L else store.getLong("$key$POSITION", -2)
         }
 
+    // Pause, stop and teardown can all record the same finish while Plex is replying. Keep the
+    // start of that uninterrupted bookmark for acknowledgement and its latest time for conflicts.
+    private data class Pending(
+        val since: Long,
+        val at: Long,
+        val position: Long,
+        val guid: String?,
+    )
+
+    private fun pending(key: String): Pending? {
+        val since = store.getLong("$key$AT", -1)
+        if (since < 0) return null
+        return Pending(
+            since,
+            store.getLong("$key$LATEST", since),
+            store.getLong("$key$POSITION", 0),
+            store.getString("$key$GUID", null),
+        )
+    }
+
     /** A fresh online read must not rewind an offline pause that is still being sent. */
     fun pendingPosition(
         titleId: String,
@@ -110,9 +130,9 @@ class PlaybackProgress(
     ): Long? =
         synchronized(LOCK) {
             val key = "$prefix$titleId"
-            val at = store.getLong("$key$AT", -1)
-            if (at < 0 || store.getString("$key$GUID", null) != remote.guid || newer(key, remote, at)) return null
-            store.getLong("$key$POSITION", 0).coerceAtLeast(0)
+            val local = pending(key) ?: return null
+            if (local.guid != remote.guid || newer(key, remote, local.at)) return null
+            local.position.coerceAtLeast(0)
         }
 
     private fun newer(
@@ -127,6 +147,11 @@ class PlaybackProgress(
         return remote.offsetMs.toString() !in echoes
     }
 
+    private fun samePlace(
+        a: Long,
+        b: Long,
+    ) = a == b || (a >= 0 && b >= 0 && abs(a - b) < 1_000)
+
     /** Records where [titleId] stands now, for the next [sync] to send. */
     fun checkpoint(
         titleId: String,
@@ -138,23 +163,20 @@ class PlaybackProgress(
         require(positionMs in 0..durationMs)
         val position = if (positionMs >= durationMs - durationMs / 10) WATCHED else positionMs
         synchronized(LOCK) {
-            // Leaving the player pauses, stops and tears down a few milliseconds apart, and Plex counts each
-            // finish, so a place within a second of what Plex already has isn't sent again.
             val key = "$prefix$titleId"
             if (recordedAt <= store.getLong("$key$MANUAL", -1)) return
             if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
-            val known = store.getLong("$key$POSITION", -2)
-            val same = known == position || (known >= 0 && position >= 0 && abs(known - position) < 1_000)
             val changed = store.getString("$key$GUID", null) != guid
-            if (!changed && same && !store.contains("$key$AT")) return
+            val same = !changed && samePlace(store.getLong("$key$POSITION", -2), position)
+            if (same && !store.contains("$key$AT")) return
             val edit =
                 store
                     .edit()
                     .putString("$key$GUID", guid)
                     .putLong("$key$POSITION", position)
-                    .putLong("$key$AT", recordedAt)
                     .putLong("$key$LATEST", recordedAt)
                     .remove("$key$MANUAL")
+            if (!same) edit.putLong("$key$AT", recordedAt)
             if (changed) edit.remove("$key$SEEN").remove("$key$ECHO")
             if (!edit.commit()) Log.w("Bookmarks", "Could not persist playback position")
         }
@@ -196,25 +218,20 @@ class PlaybackProgress(
     /**
      * Sends [titleId]'s unsent progress unless someone else reported viewing it later. Plex stamps each report,
      * so a stamp other than the one after this box's last send, and later than this box's progress, wins.
+     * A queued pause expires if playback has written a newer checkpoint than [throughMs].
      * [read] and [send] may throw; then the progress stays for the next sync. Returns whether it sent, or
      * null when there is no pending change or a write is still awaiting confirmation.
      */
     fun sync(
         titleId: String,
         read: () -> RemoteProgress,
+        throughMs: Long = Long.MAX_VALUE,
         send: (Unsent) -> Unit,
     ): Boolean? =
         synchronized(syncLock) {
             val key = "$prefix$titleId"
-            val (at, position, guid) =
-                synchronized(LOCK) {
-                    if (!store.contains("$key$AT")) return null
-                    Triple(
-                        store.getLong("$key$AT", 0),
-                        store.getLong("$key$POSITION", 0),
-                        store.getString("$key$GUID", null),
-                    )
-                }
+            val (since, at, position, guid) = synchronized(LOCK) { pending(key) } ?: return null
+            if (at > throughMs) return null
             val remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
             if (guid != remote.guid) return null
@@ -227,7 +244,8 @@ class PlaybackProgress(
                     read()
                 }
             synchronized(LOCK) {
-                if (store.getString("$key$GUID", null) != guid || after.guid != guid) return null
+                val local = pending(key) ?: return null
+                if (local.guid != guid || after.guid != guid) return null
                 // Plex can publish a timestamp before its offsets. Retain every delayed echo
                 // for that stamp, even across retries and a process restart.
                 val edit = store.edit()
@@ -244,10 +262,11 @@ class PlaybackProgress(
                     val echoes = previous + position.coerceAtLeast(0).toString() + after.offsetMs.toString()
                     edit.putLong("$key$SEEN", stamp).putStringSet("$key$ECHO", echoes)
                 }
-                val current = store.getLong("$key$AT", -1) == at && store.getLong("$key$POSITION", -2) == position
+                val current = local.since == since && samePlace(local.position, position) && (!newer || local.at == at)
                 val confirmed = newer || position == WATCHED || after.offsetMs == position
                 if (current && confirmed) {
-                    edit.putLong("$key$POSITION", if (newer) after.offsetMs else position).remove("$key$AT")
+                    if (newer) edit.putLong("$key$POSITION", after.offsetMs)
+                    edit.remove("$key$AT")
                 }
                 if (!edit.commit()) Log.w("Bookmarks", "Could not persist progress acknowledgement")
                 if (!confirmed) return null

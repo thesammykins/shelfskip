@@ -42,6 +42,23 @@ internal class OfflineHome(
         return users().singleOrNull { it.uuid == last }
     }
 
+    /** Only a previously connected viewer can see shelves before the household refresh. */
+    fun launchViewer(): HomeUser? {
+        val user = last() ?: return null
+        if (user.uuid != store.getString("last", null)) return null
+        if (user.uuid == store.getString("linked", null)) return user
+        val sealed = store.getString("member", null) ?: return null
+        return user.takeIf {
+            runCatching {
+                PlexAccount.canRestoreMember(
+                    memberKey(),
+                    user,
+                    sealed,
+                )
+            }.getOrDefault(false)
+        }
+    }
+
     fun load(account: PlexAccount): List<HomeUser> {
         val linked = store.getString("linked", null) ?: account.userId()
         val members = account.homeUsers()

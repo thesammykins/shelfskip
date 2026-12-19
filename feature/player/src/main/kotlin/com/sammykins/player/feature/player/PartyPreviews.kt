@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -22,6 +23,7 @@ import com.sammykins.player.party.LocalOriginal
 import com.sammykins.player.party.PartyItem
 import com.sammykins.player.party.PauseRequest
 import com.sammykins.player.party.Timeline
+import com.sammykins.player.plex.PlexFriend
 
 private val exampleItem = PartyItem("First snow", 2886000, series = "Northern Lights", season = 2, episode = 1)
 private val exampleRoom =
@@ -78,6 +80,78 @@ private class PartyDisplays : PreviewParameterProvider<Pair<DisplayProfile, Layo
         DisplayProfile.entries.asSequence().flatMap { profile ->
             Layout.entries.map { profile to it }
         }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun TogetherPreview(
+    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+) {
+    PlayerTheme(display.first, display.second) {
+        PlayerBackground {
+            TogetherControls(
+                "First snow",
+                "Rae, Mika, Noor",
+                true,
+                723000L,
+                2886000L,
+                {},
+                {},
+                {},
+                ButtonAction("Leave", {}),
+            )
+        }
+    }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun FriendsPreview() {
+    val friends = listOf(PlexFriend(1, "Rae"), PlexFriend(2, "Mika"), PlexFriend(3, "Noor"))
+    PlayerTheme { PlayerBackground { InviteFriends(TogetherPage.Invite("First snow", friends) {}, {}) } }
+}
+
+@Preview(widthDp = 390, heightDp = 844)
+@Composable
+private fun TogetherHomePreview() {
+    PlayerTheme(input = Input.Touch) { PlayerBackground { TogetherHome({}, {}, {}) } }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun TogetherLobbyPreview() {
+    PlayerTheme {
+        PlayerBackground {
+            TogetherLobby(
+                "First snow",
+                "You · Rae · Mika · Noor",
+                "3 of 4 ready",
+                listOf(
+                    ButtonAction("Start watching", {}, primary = true),
+                    ButtonAction("Invite friends", {}),
+                    ButtonAction("End party", {}),
+                ),
+            )
+        }
+    }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun PartyChoicePreview(
+    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+) {
+    PlayerTheme(display.first, display.second) {
+        PlayerBackground { PartyChoice(null, {}, {}) }
+    }
+}
+
+@Preview(widthDp = 390, heightDp = 844)
+@Composable
+private fun PartyPreferencePreview() {
+    PlayerTheme(input = Input.Touch) {
+        PlayerBackground { PartyChoice(PartyMode.Plex, {}, {}) }
+    }
 }
 
 @Preview(widthDp = 960, heightDp = 540)

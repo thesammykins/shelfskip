@@ -25,6 +25,9 @@ class HomeSnapshot private constructor(
     private val origin = requireNotNull(data.origin.toHttpUrlOrNull())
     val storageId: String get() = data.storageId
 
+    // A Continue Watching-only refresh must not renew old promoted rows.
+    val usable: Boolean get() = System.currentTimeMillis() - data.fetchedAt in 0L..86_400_000L
+
     init {
         require(
             origin.isHttps && origin ==
@@ -83,6 +86,7 @@ class HomeSnapshot private constructor(
         val storageId: String,
         val origin: String,
         val rows: List<Row>,
+        val fetchedAt: Long = 0,
     )
 
     @Serializable
@@ -107,7 +111,9 @@ class HomeSnapshot private constructor(
                         .decodeFromString<Stored>(
                             file.readText(),
                         ).takeIf { it.storageId == storageId }
+                        ?.let { if (it.fetchedAt == 0L) it.copy(fetchedAt = file.lastModified()) else it }
                         ?.let(::HomeSnapshot)
+                        ?.takeIf { it.usable }
                 }
             } catch (_: Exception) {
                 null // This cache is disposable. Sign-in and a fresh read still work.
@@ -139,7 +145,7 @@ class HomeSnapshot private constructor(
                     .fragment(null)
                     .build()
             return HomeSnapshot(
-                Stored(storageId, origin.toString(), shelves),
+                Stored(storageId, origin.toString(), shelves, System.currentTimeMillis()),
             )
         }
 

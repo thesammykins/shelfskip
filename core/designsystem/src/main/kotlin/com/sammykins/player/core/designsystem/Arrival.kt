@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
 data class HomeArrival(
@@ -110,6 +113,7 @@ fun OpeningHome(
     arrival: HomeArrival?,
     loading: Boolean,
     hasTitles: Boolean,
+    cacheOnly: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable (FirstFrame?) -> Unit,
 ) {
@@ -124,7 +128,9 @@ fun OpeningHome(
     }
 
     val frames =
-        if (welcome?.onFirstReveal != null && motion && PlayerTheme.hasPosterBackground) {
+        if (welcome != null &&
+            (if (motion) welcome.onFirstReveal != null && PlayerTheme.hasPosterBackground else cacheOnly)
+        ) {
             remember { FirstFrame() }
         } else {
             null
@@ -178,7 +184,14 @@ fun OpeningHome(
             LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { skip() }
             LaunchedEffect(loading, frames, motion) {
                 if (loading) return@LaunchedEffect
-                if (frames != null) {
+                if (frames != null && !motion) {
+                    // Cover the first disk decode, but never wait for Plex on a cache miss.
+                    withTimeoutOrNull(100L) {
+                        withFrameNanos { }
+                        val hero = frames.cards.values.firstOrNull { it.expanded }
+                        if (hero != null) snapshotFlow { hero.image() != null }.first { it }
+                    }
+                } else if (frames != null) {
                     // Sample once at the end of the mark's gather. Later decodes never restart it.
                     withFrameNanos { }
                     if (frames.cards.isNotEmpty()) {

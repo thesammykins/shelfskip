@@ -1,5 +1,13 @@
 # Shelfskip changes
 
+## [0.1.259](https://github.com/thesammykins/shelfskip/releases/tag/build-259) (Android)
+
+- Home shows saved shelves while Plex reconnects. Back returns to the shelf and action you opened, and moving to the Details button no longer scrolls Continue Watching off screen.
+- Shelfskip saves your playback position locally even when Plex is busy.
+- On phones and foldables, playback respects your screen orientation and controls wrap onto two rows when space is tight.
+- Eligible accounts can invite Plex friends to Watch Together. Self-hosted parties remain available.
+- Settings checks for stable Android releases and shows release notes. Install this update manually over builds 202, 208 or 242.
+
 ## [0.1.242](https://github.com/thesammykins/shelfskip/releases/tag/build-242) (Android)
 
 - If a playlist repeats a film or episode, Shelfskip plays it each time and shows one card for the title.

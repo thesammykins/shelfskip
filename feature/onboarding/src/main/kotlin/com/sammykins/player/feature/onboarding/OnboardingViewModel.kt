@@ -75,12 +75,18 @@ internal class OnboardingViewModel(
 
     fun retry() =
         step {
-            val saved = session.saved()
+            val saved = io { session.saved() }
             if (saved == null && choices.isNotEmpty()) {
                 showChoices()
                 return@step
             }
             mutableState.value = saved?.let { OnboardingState.Connecting(it.name) } ?: OnboardingState.Starting
+            if (saved != null) {
+                io { session.launchHome(saved) }?.let {
+                    cachedHome.value = CachedHome(it, arrival = arrival(saved.name))
+                    monitor("home-snapshot-ready")
+                }
+            }
             try {
                 restoreAccount()
             } catch (error: PlexHttpException) {
@@ -122,7 +128,7 @@ internal class OnboardingViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: PlexSignInRequired) {
-                    cachedHome.value = CachedHome()
+                    revokeCachedHome()
                     mutableState.value = OnboardingState.SignInRequired(canOpenDownloads = offlineServerName() != null)
                 } catch (e: Exception) {
                     val offlineId =
@@ -137,7 +143,14 @@ internal class OnboardingViewModel(
             }
     }
 
-    private fun offlineServerName(): String? = session.saved()?.name?.takeIf { session.home.users().isNotEmpty() }
+    private suspend fun revokeCachedHome() {
+        val id = cachedHome.value.snapshot?.storageId
+        cachedHome.value = CachedHome()
+        if (id != null) io { session.forgetHome(id) }
+    }
+
+    private suspend fun offlineServerName(): String? =
+        io { session.saved()?.name?.takeIf { session.home.users().isNotEmpty() } }
 
     private suspend fun home(account: PlexAccount) {
         val members = io { session.home.load(account) }
@@ -146,7 +159,7 @@ internal class OnboardingViewModel(
         val restored = io { session.home.restore(last, account) } ?: return showUsers()
         selected = last
         try {
-            choose(restored, session.saved()?.identifier)
+            choose(restored, io { session.saved()?.identifier })
         } catch (error: PlexSignInRequired) {
             if (restored === account) throw error
             session.switchUser()
@@ -154,13 +167,14 @@ internal class OnboardingViewModel(
         }
     }
 
-    fun offlineUsers() {
-        users = OnboardingState.Users(session.home.users(), true)
-        showUsers()
-        val last = session.home.last() ?: return
-        val machine = session.saved()?.identifier ?: return
-        offline.trySend(session.home.storageId(machine, last))
-    }
+    fun offlineUsers() =
+        step {
+            val machine = io { session.saved()?.identifier } ?: return@step
+            users = OnboardingState.Users(session.home.users(), true)
+            showUsers()
+            val last = session.home.last() ?: return@step
+            offline.send(session.home.storageId(machine, last))
+        }
 
     fun backToUsers() {
         val current = state.value
@@ -168,6 +182,7 @@ internal class OnboardingViewModel(
     }
 
     private fun showUsers() {
+        cachedHome.value = CachedHome()
         pin = ""
         choices = emptyList()
         mutableState.value = users
@@ -192,7 +207,7 @@ internal class OnboardingViewModel(
         pin = ""
         if (code == null) mutableState.value = OnboardingState.Starting
         step {
-            val saved = session.saved()
+            val saved = io { session.saved() }
             if (users.offline) {
                 if (io { session.home.accepts(selected, code) }) {
                     val storage = session.home.storageId(checkNotNull(saved).identifier, selected)
@@ -214,10 +229,10 @@ internal class OnboardingViewModel(
     }
 
     private suspend fun link() {
+        cachedHome.value = CachedHome()
         mutableState.value = OnboardingState.Starting
-        val device = session.device
         while (true) {
-            val code = io { device.beginLink() }
+            val code = io { session.device.beginLink() }
             mutableState.value = OnboardingState.Linking(code.code, code.link.toString())
             Log.i(TAG, "Showing a link code until ${code.expiresAt}")
             while (Instant.now().isBefore(code.expiresAt)) {
@@ -225,7 +240,7 @@ internal class OnboardingViewModel(
                 // A dropped poll is retried on the next tick; only the code's expiry starts over.
                 val account =
                     try {
-                        io { device.poll(code) }
+                        io { session.device.poll(code) }
                     } catch (e: IOException) {
                         Log.w(TAG, "Link poll failed: ${e.message}")
                         null
@@ -255,6 +270,7 @@ internal class OnboardingViewModel(
             }
 
             preferred != null -> {
+                revokeCachedHome()
                 mutableState.value = OnboardingState.NoAccess
             }
 
@@ -275,20 +291,25 @@ internal class OnboardingViewModel(
         mutableState.value = OnboardingState.ChoosingServer(choices.map { ServerOption(it.identifier, it.name) })
     }
 
+    private fun arrival(name: String): HomeArrival {
+        val home = session.home
+        return HomeArrival(name, if (home.welcomeShown) null else ({ home.welcomeShown = true }))
+    }
+
     private suspend fun connect(choice: ServerChoice) {
         mutableState.value = OnboardingState.Connecting(choice.name)
         val storageId = session.home.storageId(choice.identifier, selected)
-        val snapshot = io { session.cachedHome(storageId) }?.takeIf { it.hubs.isNotEmpty() }
-        // Either result can reach the first composition of Home, even on a cache hit.
-        val home = session.home
-        val arrival = HomeArrival(choice.name, if (home.welcomeShown) null else ({ home.welcomeShown = true }))
-        if (snapshot != null) cachedHome.value = CachedHome(snapshot, arrival = arrival)
+        val arrival = arrival(choice.name)
+        if (cachedHome.value.snapshot?.storageId != storageId) {
+            cachedHome.value = CachedHome()
+            io { session.cachedHome(storageId) }?.let { cachedHome.value = CachedHome(it, arrival = arrival) }
+        }
         val connection =
             io {
                 monitor("plex-identity-start")
                 val server = choice.connect(storageId)
                 monitor("plex-identity-matched")
-                home.save(selected, viewer)
+                session.home.save(selected, viewer)
                 session.save(choice, server)
                 Connection(server, selected.title, arrival)
             }

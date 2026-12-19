@@ -1,6 +1,14 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -142,12 +151,12 @@ class ButtonAction(
     val iconOnly: Boolean = false,
     val progress: Float? = null,
     val cue: Cue = Cue.Tap,
+    val revealLabelOnFocus: Boolean = false,
 )
 
 /**
  * Material's connected button group: 2 dp gaps, fully round outer ends and small inner corners.
- * The focused button becomes a full pill and fills, and only its shape changes, so it never grows
- * over its neighbours.
+ * The focused button becomes a filled pill. A revealing label moves its neighbours rather than covering them.
  */
 @Composable
 fun ButtonGroup(
@@ -196,6 +205,7 @@ private fun PlayerButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val interactions = remember { MutableInteractionSource() }
     val size =
         if (action.iconOnly) {
             modifier
@@ -210,6 +220,7 @@ private fun PlayerButton(
         onClick = action.onClick,
         onLongClick = action.onLongClick,
         cue = action.cue,
+        interactionSource = interactions,
         modifier = size,
         shape = clickShape(shape = shape, focusedShape = Pill, pressedShape = pressedShape()),
         colors =
@@ -223,7 +234,30 @@ private fun PlayerButton(
         glow = clickGlow(focusedGlow = focusGlow()),
     ) {
         Bridged {
-            if (action.iconOnly) {
+            if (action.revealLabelOnFocus) {
+                val focused = interactions.collectIsFocusedAsState().value
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(IconButtonWidth, ButtonHeight), contentAlignment = Alignment.Center) {
+                        Icon(
+                            requireNotNull(action.icon),
+                            contentDescription = if (focused) null else action.label,
+                            modifier = Modifier.size(if (focused) 26.dp else 22.dp),
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = focused,
+                        enter = expandHorizontally(tween(180), Alignment.Start) + fadeIn(tween(180)),
+                        exit = shrinkHorizontally(tween(180), Alignment.Start) + fadeOut(tween(120)),
+                    ) {
+                        PlayerText(
+                            action.label,
+                            Modifier.padding(end = 24.dp),
+                            style = PlayerTheme.type.label,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else if (action.iconOnly) {
                 Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
                     action.progress?.let {
                         val stroke = Stroke(with(LocalDensity.current) { 2.5.dp.toPx() }, cap = StrokeCap.Round)

@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.settings
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.CatalogTheme
@@ -30,6 +38,7 @@ import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.ToggleRow
+import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
@@ -43,6 +52,7 @@ import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.SubtitleMode
 import com.sammykins.player.playback.SubtitleSample
 import com.sammykins.player.playback.SubtitleStyle
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -132,11 +142,52 @@ internal fun PlaybackCueRows(
 }
 
 @Composable
-internal fun UpdateRow(
-    label: String,
+internal fun UpdateSection(
+    state: UpdateState,
     onUpdate: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    PreferenceRow("App updates", label, onUpdate)
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val remoteScroll =
+        Modifier.onPreviewKeyEvent {
+            val direction =
+                when (it.key) {
+                    Key.DirectionDown -> if (scroll.canScrollForward) 1 else return@onPreviewKeyEvent false
+                    Key.DirectionUp -> if (scroll.canScrollBackward) -1 else return@onPreviewKeyEvent false
+                    else -> return@onPreviewKeyEvent false
+                }
+            if (it.type == KeyEventType.KeyDown) {
+                scope.launch { scroll.scrollBy(direction * scroll.viewportSize / 2f) }
+            }
+            true
+        }
+    val incompatible = state is UpdateState.Incompatible
+    if (!incompatible || !touch()) {
+        // Removing the focused row on TV sends focus back to the first settings category.
+        PreferenceRow(
+            "App updates",
+            if (incompatible) "Back" else state.label,
+            if (incompatible) onBack else onUpdate,
+            remoteScroll,
+        )
+    }
+    if (incompatible || state.changes.isNotBlank()) {
+        Column(Modifier.panelScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlayerText(if (incompatible) state.label else "What changed", style = PlayerTheme.type.title)
+            if (incompatible) {
+                PlayerText(
+                    "This copy needs an update signed with its original key. " +
+                        "Keep it installed to retain your downloads and settings.",
+                )
+            } else {
+                state.changes
+                    .lineSequence()
+                    .filter { it.isNotBlank() }
+                    .forEach { PlayerText(it.removePrefix("- ")) }
+            }
+        }
+    }
 }
 
 @Composable

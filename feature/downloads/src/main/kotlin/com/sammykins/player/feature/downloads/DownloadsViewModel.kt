@@ -37,13 +37,17 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 class DownloadsViewModel(
     private val downloads: Downloads,
     context: Context,
 ) : ViewModel() {
     private val armed = MutableStateFlow<Int?>(null)
-    private val posters = mutableMapOf<Int, ImageBitmap?>()
+
+    // A batch of episodes can share one poster. Room keeps the bytes fixed for the life of a row.
+    private val posterKeys = mutableMapOf<Int, String>()
+    private val posters = mutableMapOf<String, ImageBitmap?>()
     private val progress = mutableMapOf<String, PlaybackProgress>()
     private val openProgress =
         context.applicationContext.let { app ->
@@ -53,7 +57,9 @@ class DownloadsViewModel(
 
     val state: StateFlow<DownloadsState> =
         combine(downloads.all, online(context.applicationContext), refresh) { list, online, _ ->
-            posters.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })
+            if (posterKeys.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })) {
+                posters.keys.retainAll(posterKeys.values.toSet())
+            }
             DownloadsState.Ready(
                 rows = list.map { it.toRow() }.grouped(),
                 storage = storage(list),
@@ -114,12 +120,15 @@ class DownloadsViewModel(
 
     private suspend fun Download.toRow(): DownloadRow {
         val poster =
-            posters.getOrPut(id) {
-                snapshot.poster?.let { bytes ->
-                    withContext(Dispatchers.Default) {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }
+            snapshot.poster?.let { bytes ->
+                val key = posterKeys.getOrPut(id) { MessageDigest.getInstance("SHA-256").digest(bytes).toHexString() }
+                if (key !in posters) {
+                    posters[key] =
+                        withContext(Dispatchers.Default) {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }
                 }
+                posters[key]
             }
         val saved = offlineTitle()
         val episode = saved.episode?.let { EpisodeOf(it.showId, it.show, it.season, it.episode) }

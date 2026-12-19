@@ -31,7 +31,9 @@ In landscape on a tablet, the shelves stretch across the screen and navigation s
 
 ## Getting started
 
-For updates, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) or the separate [experimental Quest APK](https://github.com/thesammykins/shelfskip/releases/tag/build-237) and install it over the previous version. The in-app update check uses a separate testing channel. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
+If you have Android build 202, 208 or 242, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update** over the existing app. Those builds check a separate testing channel. From 0.1.259 onwards, use **Settings → App updates → Check for update** for stable Android releases. If Android reports a signature conflict, stop. **Uninstalling removes your downloads.**
+
+For Meta Quest 3, use the separate [experimental Quest APK](https://github.com/thesammykins/shelfskip/releases/tag/build-237).
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
@@ -53,7 +55,9 @@ If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip
 
 ## Watch together
 
-Turn on **Settings → Account → Watch parties (experimental)** on each device, then open **Party**. Each viewer plays a compatible copy from their own Plex library and chooses their own audio and subtitles. Guests can request a pause. The host decides whether to pause for everyone.
+On Android, open **Party**. On eligible Plex accounts, choose **Watch Together** beside Play to invite friends who have access to the same movie or episode on the same server. Anyone in the room can pause or seek. This feature is experimental.
+
+Choose **Self-hosted** for separate libraries, playlists or host controls. Each viewer plays a compatible copy from their own Plex library and chooses their own audio and subtitles. Guests can request a pause. The host decides whether to pause for everyone.
 
 Two people can connect directly over a local network or private VPN. For a group, [host a relay with Docker Compose](party-server/HOSTING.md). The guide includes a [two-client check](party-server/HOSTING.md#check-two-clients) and examples for [Nginx](party-server/HOSTING.md#nginx), [Caddy](party-server/HOSTING.md#caddy) and [Pangolin](party-server/HOSTING.md#pangolin).
 

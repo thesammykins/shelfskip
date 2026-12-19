@@ -72,6 +72,32 @@ class PartyModel internal constructor(
 ) : ViewModel() {
     private val prefs = context.getSharedPreferences("party", Context.MODE_PRIVATE)
     val address get() = prefs.getString("address", "").orEmpty()
+    private val preferenceKey = "mode:${server.storageId}"
+    internal val together = TogetherModel(server, viewModelScope)
+    val canInvite get() = !active && together.member != null
+
+    fun watchTogether(title: Title) {
+        together.title = title
+    }
+
+    internal var preference by mutableStateOf(
+        prefs.getString(preferenceKey, null)?.let { saved -> PartyMode.entries.find { it.name == saved } },
+    )
+        private set
+    internal var mode by mutableStateOf(preference)
+        private set
+
+    internal fun selectMode(choice: PartyMode) {
+        prefs.edit { putString(preferenceKey, choice.name) }
+        preference = choice
+        mode = choice
+    }
+
+    internal fun selfHostedOnce() {
+        together.close()
+        mode = PartyMode.SelfHosted
+    }
+
     internal var screen by mutableStateOf<PartyState>(PartyState.Entry())
         private set
     internal var room by mutableStateOf<PartySession?>(null)
@@ -79,7 +105,7 @@ class PartyModel internal constructor(
     internal var joined by mutableStateOf<Connection.Joined?>(null)
         private set
     val active get() = room != null && screen !is PartyState.Finished
-    val watching get() = room != null && screen is PartyState.Watching
+    val watching get() = (room != null && screen is PartyState.Watching) || together.page is TogetherPage.Video
     val label get() = if (active) joined?.let { "Party · ${it.connectedCount}" } ?: "Reconnecting…" else "Party"
     internal var dismissed by mutableStateOf(false)
     private val library by lazy { PartyLibrary(server, quality) }
@@ -159,6 +185,9 @@ class PartyModel internal constructor(
                             when {
                                 item == null -> {
                                     screen = PartyState.Lobby
+                                    val title = together.title
+                                    together.title = null
+                                    if (title != null && session.host) play(title.id)
                                 }
 
                                 session.host -> {
@@ -464,6 +493,7 @@ class PartyModel internal constructor(
     }
 
     override fun onCleared() {
+        together.close()
         room?.close()
     }
 }

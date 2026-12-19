@@ -200,11 +200,11 @@ private fun DetailActions(focus: FocusRequester) {
         ButtonGroup(
             listOf(
                 ButtonAction("Resume", {}, PlayerIcons.Play, primary = true),
-                ButtonAction("Start over", {}),
+                ButtonAction("Watch Together", {}, PlayerIcons.Party, revealLabelOnFocus = true),
                 ButtonAction("Downloading", {}, PlayerIcons.Download, iconOnly = true, progress = 0.64f),
                 ButtonAction("More", {}),
             ),
-            Modifier.focusRequester(focus),
+            actionModifier = { if (it == 1) Modifier.focusRequester(focus) else Modifier },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip("Unwatched", selected = true, onClick = {})

@@ -461,7 +461,13 @@ open class LibraryActivity : ComponentActivity() {
                         entry<Watchlist> { WatchlistRoute(server, tabs, 4, select, open) }
                         entry<PartyPage> {
                             if (party != null) {
-                                PartyRoute(party, settings.playback) {
+                                PartyRoute(party, settings.playback, {
+                                    if (back.last() !=
+                                        Library
+                                    ) {
+                                        back.add(Library)
+                                    }
+                                }) {
                                     if (back.last() == PartyPage) back.removeAt(back.lastIndex)
                                 }
                             }
@@ -518,6 +524,13 @@ open class LibraryActivity : ComponentActivity() {
                                 pickVersion = app.chooseVersion == route.id,
                                 onPickVersion = { app.chooseVersion = null },
                                 season = route.season,
+                                onTogether =
+                                    party?.takeIf { it.canInvite }?.let { model ->
+                                        { title ->
+                                            model.watchTogether(title)
+                                            openParty()
+                                        }
+                                    },
                                 partyStatus =
                                     if (activeParty !=
                                         null

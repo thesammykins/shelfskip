@@ -37,7 +37,7 @@ data class Settings(
     val downloadQuality: DownloadQuality = DownloadQuality.Original,
     val cues: PlaybackCues = PlaybackCues(),
     val unmeteredDownloads: Boolean = false,
-    val parties: Boolean = false,
+    val parties: Boolean = true,
 )
 
 /**
@@ -54,7 +54,7 @@ class PlayerSettings(
         store.data
             .map { prefs ->
                 Settings(
-                    parties = prefs[Parties] ?: false,
+                    parties = prefs[Parties] ?: true,
                     theme = prefs[Theme].parse(PanelTheme.Material),
                     background = prefs[CatalogBackground].parse(PosterBackground.Grain),
                     layout = prefs[Layout].parse(LayoutSetting.Automatic),

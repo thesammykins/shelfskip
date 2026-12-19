@@ -27,7 +27,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
@@ -148,13 +152,18 @@ internal class PlayerModel(
     private var savedFinalPosition = false
 
     init {
-        val journal = PlaybackProgress(context, serverId)
-        val session = UUID.randomUUID().toString()
+        val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
-            for ((position, send, title, at) in bookmarks) {
-                journal.checkpoint(title.id, position, title.durationMs, at, title.guid)
-                if (send) server?.sync(journal, title.id, session)
-            }
+            val journal = PlaybackProgress(app, serverId)
+            val session = UUID.randomUUID().toString()
+            // A slow Plex reply must not hold up the next checkpoint or the last pause on exit.
+            bookmarks
+                .consumeAsFlow()
+                .onEach { (position, _, title, at) ->
+                    journal.checkpoint(title.id, position, title.durationMs, at, title.guid)
+                }.filter { it.send }
+                .buffer(Channel.UNLIMITED)
+                .collect { server?.sync(journal, it.title.id, session, it.at) }
         }
         // A killed process sends no pause, so the journal keeps the place to within one interval.
         viewModelScope.launch {

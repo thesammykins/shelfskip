@@ -33,6 +33,7 @@ internal fun PlexServer.sync(
     journal: PlaybackProgress,
     titleId: String,
     session: String,
+    throughMs: Long = Long.MAX_VALUE,
 ) {
     try {
         lateinit var title: Title
@@ -40,7 +41,7 @@ internal fun PlexServer.sync(
             journal.sync(titleId, {
                 title = details(titleId).title
                 RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
-            }) {
+            }, throughMs) {
                 when (it) {
                     is Unsent.Watched -> setWatched(title, true)
                     is Unsent.Position -> report(title, it.ms.coerceAtMost(title.durationMs), PlayState.PAUSED, session)

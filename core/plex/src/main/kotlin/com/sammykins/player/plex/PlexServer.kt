@@ -127,6 +127,7 @@ class PlexAccount internal constructor(
     @Volatile private var credential = token
 
     internal val watchlist = PlexWatchlist(device, this)
+    internal val together = WatchTogether(device, this)
 
     fun userId(): String =
         withCredential {
@@ -149,14 +150,27 @@ class PlexAccount internal constructor(
         key: SecretKey,
         user: HomeUser,
         sealed: String,
-    ): PlexAccount {
-        val bytes = Base64.getDecoder().decode(sealed)
-        require(bytes.size > 12 + 16)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-        cipher.updateAAD(user.uuid.toByteArray())
-        val token = cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
-        return PlexAccount(device, token, switched = true)
+    ): PlexAccount = PlexAccount(device, unseal(key, user, sealed), switched = true)
+
+    companion object {
+        fun canRestoreMember(
+            key: SecretKey,
+            user: HomeUser,
+            sealed: String,
+        ): Boolean = unseal(key, user, sealed).isNotBlank()
+
+        private fun unseal(
+            key: SecretKey,
+            user: HomeUser,
+            sealed: String,
+        ): String {
+            val bytes = Base64.getDecoder().decode(sealed)
+            require(bytes.size > 12 + 16)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+            cipher.updateAAD(user.uuid.toByteArray())
+            return cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
+        }
     }
 
     fun homeUsers(): List<HomeUser> =
@@ -239,7 +253,7 @@ class PlexAccount internal constructor(
                     it.connections,
                     device,
                     ServerAccess(it.accessToken ?: token),
-                    watchlist,
+                    this,
                     refreshAccess = { renewServerAccess(it.clientIdentifier) },
                 )
             }
@@ -258,12 +272,12 @@ class ServerChoice internal constructor(
     private val connections: List<Connection>,
     private val device: PlexDevice,
     internal val access: ServerAccess,
-    private val watchlist: PlexWatchlist,
+    private val account: PlexAccount,
     private val refreshAccess: () -> ServerAccess,
 ) {
     fun connect(storageId: String = identifier): PlexServer {
         val url = reachableAddress()
-        return PlexServer(url, device, access, identifier, storageId, watchlist, refreshAccess)
+        return PlexServer(url, device, access, identifier, storageId, account, refreshAccess)
     }
 
     private class ProbeResult(
@@ -376,11 +390,14 @@ class PlexServer internal constructor(
     val identifier: String,
     /** Local keys include the Home member. Plex requests always use the real machine identifier. */
     val storageId: String,
-    val watchlist: PlexWatchlist,
+    private val account: PlexAccount,
     private val refreshAccess: () -> ServerAccess,
     socketFactory: SocketFactory? = null,
     dns: Dns? = null,
 ) {
+    val watchlist get() = account.watchlist
+    val together get() = account.together
+
     @Volatile private var access = access
 
     @Synchronized
@@ -437,8 +454,7 @@ class PlexServer internal constructor(
     fun onNetwork(
         socketFactory: SocketFactory,
         dns: Dns,
-    ): PlexServer =
-        PlexServer(base, device, access, identifier, storageId, watchlist, refreshAccess, socketFactory, dns)
+    ): PlexServer = PlexServer(base, device, access, identifier, storageId, account, refreshAccess, socketFactory, dns)
 
     private val timelineChanges =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -797,7 +813,7 @@ class PlexServer internal constructor(
             try {
                 homeSnapshot(continuing)
             } catch (error: IOException) {
-                if (previous?.storageId != storageId || error is PlexSignInRequired ||
+                if (previous?.storageId != storageId || !previous.usable || error is PlexSignInRequired ||
                     (error is PlexHttpException && error.status !in 500..599)
                 ) {
                     throw error
@@ -1204,6 +1220,18 @@ class PlexServer internal constructor(
 
     private val copyIndexes = ConcurrentHashMap<String, CopyIndex>()
 
+    /** Only identities, never progress or playable files. A real lookup joins the same per-kind compute. */
+    fun prepareDetails(title: Title) {
+        if (title.guid == null) return
+        val kind =
+            when (title.kind) {
+                is TitleKind.Movie -> "movie"
+                is TitleKind.Episode -> "show"
+                else -> return
+            }
+        copyIndexes.compute(kind) { _, existing -> existing ?: readCopyIndex(kind, firstPageOnly = true) }
+    }
+
     // Plex filters only primary GUIDs. Read secondary IDs too, without artwork, files or summaries.
     private fun copyIndex(
         kind: String,
@@ -1215,11 +1243,11 @@ class PlexServer internal constructor(
             },
         ).groups
 
-    private fun <T> libraryRecords(
+    private inline fun <T> libraryRecords(
         type: String,
         decode: (JsonObject) -> T,
         includeMedia: Boolean = false,
-        configure: HttpUrl.Builder.() -> Unit,
+        configure: HttpUrl.Builder.(Int) -> Unit,
     ): List<T> {
         val records = mutableListOf<T>()
         val pageSize = 500
@@ -1230,7 +1258,7 @@ class PlexServer internal constructor(
                         .newBuilder()
                         .addQueryParameter("type", type)
                         .titleFields(includeMedia)
-                        .apply(configure)
+                        .apply { configure(records.size) }
                         .addQueryParameter("X-Plex-Container-Start", records.size.toString())
                         .addQueryParameter("X-Plex-Container-Size", pageSize.toString())
                         .build(),
@@ -1250,9 +1278,14 @@ class PlexServer internal constructor(
         val identities = row.identities()
     }
 
-    private fun readCopyIndex(kind: String): CopyIndex {
+    private fun readCopyIndex(
+        kind: String,
+        firstPageOnly: Boolean = false,
+    ): CopyIndex? {
         val records =
-            libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey) {
+            libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey) { offset ->
+                // Never publish a partial graph: a later record can join two earlier groups.
+                if (firstPageOnly && offset != 0) return null
                 addQueryParameter(
                     "excludeFields",
                     listOf(

@@ -14,7 +14,10 @@ import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.TogetherSession
+import com.sammykins.player.plex.TogetherState
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /** One decoder per matched item. The room outlives it. Run follow on the playback thread. */
 internal class PartyPlayback(
@@ -35,6 +38,43 @@ internal class PartyPlayback(
             showTracks = show?.let { ShowTrackPreferences(context, server.storageId, it) },
             autoplay = false,
         )
+
+    suspend fun follow(session: TogetherSession) {
+        var lastSeek = 0L
+        try {
+            while (true) {
+                val state = session.state.value
+                val playback = engine.state.value
+                if (state == TogetherState.Disconnected || playback == PlaybackState.Ended ||
+                    playback is PlaybackState.Failed || playback == PlaybackState.CannotShowHdrCorrectly
+                ) {
+                    return
+                }
+                if (state !is TogetherState.Playback || playback == PlaybackState.Loading) {
+                    session.ready(false)
+                    engine.pause()
+                } else {
+                    val target = state.positionMs
+                    val now = System.nanoTime() / 1_000_000
+                    val drift = abs(target - engine.positionMs)
+                    // Let a decoder finish catching up before seeking again.
+                    if (drift > (if (state.paused) 80 else 500) && now - lastSeek > 1000) {
+                        session.ready(false)
+                        engine.seekTo(target)
+                        lastSeek = now
+                    } else {
+                        session.ready(true)
+                        if (state.paused && playback == PlaybackState.Playing) engine.pause()
+                        if (!state.paused && playback == PlaybackState.Paused) engine.play()
+                    }
+                }
+                delay(40)
+            }
+        } finally {
+            session.ready(false)
+            engine.pause()
+        }
+    }
 
     suspend fun follow(
         room: PartySession,

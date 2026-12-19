@@ -54,14 +54,21 @@ private fun rememberThumbnailRequest(
     size: IntSize? = null,
 ): ImageRequest {
     val context = LocalContext.current
-    return remember(context, url, cacheOnly, size) {
+    // Keep successful requests intact when Plex connects. Only cache misses need a network retry.
+    var cacheHit by remember(context, url, size) { mutableStateOf(false) }
+    val offline = cacheOnly || cacheHit
+    return remember(context, url, offline, size) {
         ImageRequest
             .Builder(context)
             .data(url)
             .allowHardware(false) // The theme reads the poster pixels.
-            .networkCachePolicy(if (cacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
-            .apply { if (size != null) size(size.width, size.height) }
-            .build()
+            .apply {
+                if (offline) {
+                    networkCachePolicy(CachePolicy.DISABLED)
+                    listener(onSuccess = { _, _ -> cacheHit = true }, onError = { _, _ -> cacheHit = false })
+                }
+                if (size != null) size(size.width, size.height)
+            }.build()
     }
 }
 
@@ -104,7 +111,7 @@ fun rememberCatalogStill(
     size: IntSize,
     cacheOnly: Boolean,
 ): CatalogStill {
-    val bitmap = remember(url, size, cacheOnly) { mutableStateOf<ImageBitmap?>(null) }
+    val bitmap = remember(url, size) { mutableStateOf<ImageBitmap?>(null) }
     val painter =
         if (url == null) {
             null
@@ -203,7 +210,9 @@ fun <T> PosterGrid(
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = target.coerceAtLeast(0))
     PrefetchArtwork(grid) { items.getOrNull(it)?.let(poster) }
     val requester = remember { FocusRequester() }
-    var placed by remember { mutableStateOf(false) }
+    // Only follow a Watchlist replacement if the user hasn't already left the original card.
+    var followTarget by remember { mutableStateOf(true) }
+    var placed by remember(focus) { mutableStateOf(!followTarget) }
     var selected by remember(items) { mutableStateOf(target.coerceAtLeast(0)) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(posterWidth),
@@ -224,6 +233,7 @@ fun <T> PosterGrid(
                 onClick = { onOpen(item) },
                 focusModifier =
                     start.onFocusChanged {
+                        if (index == target) followTarget = it.isFocused
                         if (it.isFocused) {
                             selected = index
                             onPoster(image)

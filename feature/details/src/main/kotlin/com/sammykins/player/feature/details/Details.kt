@@ -360,10 +360,23 @@ internal class DetailsModel(
     var playError by mutableStateOf(false)
         private set
     private var seasonJob: Job? = null
+    private var loading: Job? = null
+    private var updated = System.nanoTime()
+    private var revision = server.libraryRevision
+    private var entered = false
 
     init {
         // The player sends its last bookmark as it closes, after this page has already reloaded.
         viewModelScope.launch { server.viewingProgressChanges.collect { refresh() } }
+        // Overlap the first request with composition. A retained entry still reloads after playback.
+        load()
+    }
+
+    fun enter() {
+        if (entered && returnCredit == null && returnExtra == null) load()
+        entered = true
+        returnCredit = null
+        returnExtra = null
     }
 
     /** Re-reads progress in place, so Resume and episode progress update without moving focus. */
@@ -401,10 +414,6 @@ internal class DetailsModel(
             Log.w(TAG, "Couldn't refresh progress", e)
         }
     }
-
-    private var loading: Job? = null
-    private var updated = System.nanoTime()
-    private var revision = server.libraryRevision
 
     suspend fun check(manual: Boolean) {
         if (state !is DetailsState.Ready) return
@@ -696,6 +705,7 @@ fun DetailsRoute(
     season: Int? = null,
     onPlayExtra: (extraId: String) -> Unit = {},
     partyStatus: (@Composable (Title) -> Unit)? = null,
+    onTogether: ((Title) -> Unit)? = null,
 ) {
     val serverId = server.storageId
     val model =
@@ -714,11 +724,7 @@ fun DetailsRoute(
             }
         }
     }
-    LaunchedEffect(model) {
-        if (restore == null && restoreExtra == null) model.load()
-        model.returnCredit = null
-        model.returnExtra = null
-    }
+    LaunchedEffect(model) { model.enter() }
     val watchlist =
         (model.state as? DetailsState.Ready)?.details?.watchlistId?.let { id ->
             val list =
@@ -807,6 +813,7 @@ fun DetailsRoute(
                 onPickVersion,
                 watchlist = watchlist,
                 partyStatus = partyStatus,
+                onTogether = onTogether,
                 refresh =
                     refreshAction("title") {
                         model.check(manual = true)
@@ -895,6 +902,7 @@ internal fun DetailsScreen(
     onMark: (Title) -> Unit = {},
     restoringExtra: Boolean = false,
     partyStatus: (@Composable (Title) -> Unit)? = null,
+    onTogether: ((Title) -> Unit)? = null,
     /** Full-width rows below the actions and any episodes, on both TV and touch. */
     rows: @Composable () -> Unit = {},
     artwork: @Composable (Title) -> Unit,
@@ -1009,6 +1017,11 @@ internal fun DetailsScreen(
                                     ),
                                 )
                             }
+                            val shared =
+                                next ?: title.takeIf {
+                                    part != null && (it.kind is TitleKind.Movie || it.kind is TitleKind.Episode)
+                                }
+                            val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
                             if (part != null) {
                                 if (versions.size > 1) {
@@ -1074,6 +1087,25 @@ internal fun DetailsScreen(
                                     cue = Cue.Open,
                                 ),
                             )
+                            if (onTogether != null && shared != null) {
+                                val suffix =
+                                    if (number?.season != null && number.episode != null) {
+                                        " S${number.season} E${number.episode}"
+                                    } else {
+                                        ""
+                                    }
+                                // The touch toolbar pins Play at the trailing edge.
+                                add(
+                                    if (touch()) size else afterPlay,
+                                    ButtonAction(
+                                        "Watch Together$suffix",
+                                        { onTogether(shared) },
+                                        PlayerIcons.Party,
+                                        cue = Cue.Open,
+                                        revealLabelOnFocus = true,
+                                    ),
+                                )
+                            }
                         }
                     if (info) {
                         MediaInfo(state.details, part, screenOutput) { showInfo(false) }
@@ -1848,7 +1880,7 @@ private fun Example(
     DetailsScreen(state, {
     }, PlaybackQuality(), DownloadQuality.Original, { _, _ -> null }, { _, _, _ -> }, { _, _, _ -> }, {
         "1080p SDR on this screen"
-    }, info, {}, watchlist = membership.action {}, rows = {
+    }, info, {}, watchlist = membership.action {}, onTogether = {}, rows = {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             CastAndCrew(exampleCredits, null, { null }) {}
             MoreRows(sampleExtras, sampleRelated, { null }, { null }, {}, {})

@@ -27,7 +27,7 @@ internal suspend fun PlexServer.watchlistState(): HomeState =
 private class WatchlistViewModel : ViewModel() {
     var state by mutableStateOf<HomeState>(HomeState.Loading)
         private set
-    var returnTo: String? = null
+    var returnTo: ShelfPosition? = null
 
     suspend fun load(server: PlexServer) {
         if (state !is HomeState.Hubs) state = HomeState.Loading
@@ -53,15 +53,15 @@ fun WatchlistRoute(
         selected = selected,
         onSelect = onSelect,
         onRetry = { retry++ },
-        restore = remember { model.returnTo },
+        restore = remember(model) { model.returnTo },
         artwork = { art, width, height -> server.artworkUrl(art, width, height).toString() },
-        onOpenTitle = { title ->
+        onOpenTitle = { title, card ->
             title.destination?.let {
-                model.returnTo = title.id
+                model.returnTo = card
                 onOpen(it)
             }
         },
-        onResume = {},
+        onResume = { _, _ -> },
         watchlist = true,
         emptyMessage = "No Watchlist titles available on this server.",
     )

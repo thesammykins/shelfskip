@@ -31,13 +31,14 @@ class PlexSession(
     context: Context,
     private val onSignOut: () -> Unit = {},
 ) {
-    private val folder = File(context.filesDir, "plex").apply { mkdirs() }
-    private val identity = File(folder, "device")
-    private val server = File(folder, "server")
-    private val linked = File(folder, "linked")
-    private val homeSnapshots = File(context.noBackupFilesDir, "home-shelves")
+    // Both activities construct the session on Main. Open the directories on the first I/O call.
+    private val folder by lazy { File(context.filesDir, "plex").apply { mkdirs() } }
+    private val server by lazy { File(folder, "server") }
+    private val linked by lazy { File(folder, "linked") }
+    private val homeSnapshots by lazy { File(context.noBackupFilesDir, "home-shelves") }
 
     internal val device: PlexDevice by lazy {
+        val identity = File(folder, "device")
         val id = if (identity.exists()) identity.readText() else UUID.randomUUID().toString().also(identity::writeText)
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val keys =
@@ -73,29 +74,61 @@ class PlexSession(
     private fun homeFile(storageId: String) =
         File(homeSnapshots, UUID.nameUUIDFromBytes(storageId.toByteArray()).toString())
 
-    internal fun cachedHome(storageId: String): HomeSnapshot? {
-        val file = homeFile(storageId)
-        val snapshot = HomeSnapshot.read(file, storageId)
-        if (Log.isLoggable("PlayerMonitor", Log.DEBUG)) {
-            val modified = file.lastModified()
-            if (snapshot == null || snapshot.hubs.isEmpty() || modified <= 0) {
-                Log.d("PlayerMonitor", "home-snapshot-miss")
-            } else {
-                val age = (System.currentTimeMillis() - modified).coerceAtLeast(0) / 1000
-                Log.d("PlayerMonitor", "home-snapshot-hit $age")
+    // Account and download reconnection hold the session monitor across network calls.
+    private val cacheLock = Any()
+    private var recent: HomeSnapshot? = null
+
+    /** Decode alongside Activity setup. Only onboarding can publish, after checking the credential. */
+    fun preloadHome() {
+        val machine =
+            try {
+                saved() ?: return
+            } catch (_: IOException) {
+                return
             }
-        }
-        return snapshot
+        val viewer = home.last() ?: return
+        cachedHome(home.storageId(machine.identifier, viewer))
     }
+
+    internal fun launchHome(machine: SavedServer): HomeSnapshot? {
+        val viewer = home.launchViewer() ?: return null
+        return cachedHome(home.storageId(machine.identifier, viewer))
+    }
+
+    internal fun forgetHome(storageId: String) {
+        synchronized(cacheLock) {
+            if (recent?.storageId == storageId) recent = null
+            homeFile(storageId).delete()
+        }
+    }
+
+    internal fun cachedHome(storageId: String): HomeSnapshot? =
+        synchronized(cacheLock) {
+            recent?.takeIf { it.storageId == storageId && it.usable }?.let { return it }
+            val file = homeFile(storageId)
+            val snapshot = HomeSnapshot.read(file, storageId)?.takeIf { it.hubs.isNotEmpty() }
+            if (Log.isLoggable("PlayerMonitor", Log.DEBUG)) {
+                val modified = file.lastModified()
+                if (snapshot == null || modified <= 0) {
+                    Log.d("PlayerMonitor", "home-snapshot-miss")
+                } else {
+                    val age = (System.currentTimeMillis() - modified).coerceAtLeast(0) / 1000
+                    Log.d("PlayerMonitor", "home-snapshot-hit $age")
+                }
+            }
+            recent = snapshot
+            snapshot
+        }
 
     @Synchronized
     fun saveHome(
         connected: PlexServer,
         snapshot: HomeSnapshot,
     ) {
-        if (connections[connected.storageId] === connected) {
+        if (connections[connected.storageId] === connected && snapshot.storageId == connected.storageId) {
             homeSnapshots.mkdirs()
             snapshot.save(homeFile(connected.storageId))
+            synchronized(cacheLock) { recent = snapshot.takeIf { it.hubs.isNotEmpty() } }
         }
     }
 
@@ -168,6 +201,7 @@ class PlexSession(
         connections.clear()
         home.forget()
         homeSnapshots.deleteRecursively()
+        synchronized(cacheLock) { recent = null }
         onSignOut()
     }
 }

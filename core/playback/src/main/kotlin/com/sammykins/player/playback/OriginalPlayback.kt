@@ -45,7 +45,6 @@ import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
 import kotlinx.coroutines.Dispatchers
@@ -476,7 +475,7 @@ class OriginalPlayback(
                 .setSubtitleConfigurations(original.subtitles.map { it.track.configuration() })
                 .build()
         val source =
-            DefaultMediaSourceFactory(sources, FfmpegSubtitleExtractorsFactory())
+            DefaultMediaSourceFactory(sources, OriginalExtractors())
                 .withFfmpegSubtitles(sources)
                 .createMediaSource(item)
         player.setMediaSource(source, startMs)

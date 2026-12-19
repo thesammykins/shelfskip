@@ -90,7 +90,7 @@ private fun HomePreview(
     state: HomeState,
     profile: DisplayProfile = DisplayProfile.Tv,
     layout: Layout = Layout.Backdrop,
-    restore: String? = null,
+    restore: ShelfPosition? = null,
     input: Input = Input.Remote,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
@@ -102,8 +102,8 @@ private fun HomePreview(
             onRetry = {},
             restore = restore,
             artwork = { _, _, _ -> null },
-            onOpenTitle = {},
-            onResume = {},
+            onOpenTitle = { _, _ -> },
+            onResume = { _, _ -> },
         )
     }
 }
@@ -122,7 +122,7 @@ private fun HomeWatchlistPreview(
     HomeState.Hubs(listOf(sampleHubs.first(), Hub("account.watchlist", "Watchlist", sampleHubs.last().titles))),
     scene.profile,
     scene.layout,
-    restore = "m0",
+    restore = ShelfPosition(WATCHLIST, "m0", 0),
 )
 
 @Preview(device = "id:tv_1080p")
@@ -147,7 +147,7 @@ private fun HomeEmptyPreview() = HomePreview(HomeState.Empty)
 @Composable
 private fun HomePlaylistsPreview(
     @PreviewParameter(LayoutProvider::class) layout: Layout,
-) = HomePreview(HomeState.Hubs(playlistHubs), layout = layout, restore = "p1")
+) = HomePreview(HomeState.Hubs(playlistHubs), layout = layout, restore = ShelfPosition("home.playlists", "p1", 0))
 
 @Preview(device = "id:pixel_9")
 @Composable
@@ -155,7 +155,8 @@ private fun HomePhonePreview() = HomePreview(HomeState.Hubs(playlistHubs), input
 
 @Preview(widthDp = 360, heightDp = 720, fontScale = 1.6f)
 @Composable
-private fun HomeLargeTextPreview() = HomePreview(HomeState.Hubs(sampleHubs), restore = "2", input = Input.Touch)
+private fun HomeLargeTextPreview() =
+    HomePreview(HomeState.Hubs(sampleHubs), restore = ShelfPosition(CONTINUE_WATCHING, "2", 1), input = Input.Touch)
 
 @Preview(device = "id:pixel_9_pro_fold")
 @Composable
@@ -229,8 +230,8 @@ private fun CustomHome(
             onRetry = {},
             restore = null,
             artwork = { _, _, _ -> null },
-            onOpenTitle = {},
-            onResume = {},
+            onOpenTitle = { _, _ -> },
+            onResume = { _, _ -> },
         )
     }
 }

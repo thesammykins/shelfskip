@@ -131,16 +131,39 @@ fun PartyModel.TitleStatus() {
 fun PartyRoute(
     model: PartyModel,
     output: PlaybackOutput,
+    openLibrary: () -> Unit,
     onExit: () -> Unit,
 ) {
     val screen = model.screen
     val room = model.room
     val joined = model.joined
     var confirm by remember { mutableStateOf(false) }
+    var changing by remember(model) { mutableStateOf(false) }
     val exit = {
         room?.close()
+        model.together.close()
         model.dismissed = true
         onExit()
+    }
+    if (model.mode == null || changing) {
+        val cancel = { if (changing) changing = false else exit() }
+        BackHandler(onBack = cancel)
+        PlayerBackground {
+            PartyChoice(model.preference, {
+                model.selectMode(it)
+                changing = false
+            }, cancel)
+        }
+        return
+    }
+    if (model.mode == PartyMode.Plex) {
+        PlayerBackground {
+            TogetherRoute(model, output, { changing = true }, {
+                exit()
+                openLibrary()
+            }, exit)
+        }
+        return
     }
     val leave = {
         if (room == null || screen is PartyState.Finished || joined == null) exit() else confirm = true
@@ -178,6 +201,8 @@ fun PartyRoute(
                 leave,
                 model::direct,
                 browse,
+                change = { changing = true },
+                backToPlex = if (model.preference == PartyMode.Plex) ({ model.selectMode(PartyMode.Plex) }) else null,
             )
         }
         if (confirm) {
@@ -196,7 +221,7 @@ fun PartyRoute(
 }
 
 @Composable
-private fun PartyPanel(content: @Composable () -> Unit) {
+internal fun PartyPanel(content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxSize().catalogInsets(),
         contentAlignment = Alignment.Center,
@@ -211,12 +236,72 @@ private fun PartyPanel(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Heading(label: String) {
+internal fun Heading(label: String) {
     PlayerText(label, style = PlayerTheme.type.headline, maxLines = 2)
 }
 
+internal enum class PartyMode(
+    val label: String,
+    val description: String,
+) {
+    Plex(
+        "Plex Watch Together",
+        "Invite Plex friends to watch one shared movie or episode. Anyone can pause or seek. No party server needed.",
+    ),
+    SelfHosted(
+        "Self-hosted",
+        "Everyone plays their own copy in Shelfskip. The host controls playback across episodes and playlists.",
+    ),
+}
+
 @Composable
-private fun Actions(
+internal fun PartyChoice(
+    saved: PartyMode?,
+    select: (PartyMode) -> Unit,
+    cancel: () -> Unit,
+) {
+    val initial = remember { FocusRequester() }
+    PartyPanel {
+        Heading(if (saved == null) "How do you want to watch?" else "Change party preference")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = if (maxWidth >= 560.dp) (maxWidth - 16.dp) / 2 else maxWidth
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PartyMode.entries.forEach { mode ->
+                    val focus = if (mode == (saved ?: PartyMode.Plex)) Modifier.focusRequester(initial) else Modifier
+                    WideRow(
+                        { select(mode) },
+                        Modifier.widthIn(max = width).fillMaxWidth().then(focus),
+                        cue = Cue.Open,
+                    ) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val icon = if (mode == PartyMode.Plex) PlayerIcons.Party else PlayerIcons.Library
+                            PlayerIcon(
+                                if (mode ==
+                                    saved
+                                ) {
+                                    PlayerIcons.Check
+                                } else {
+                                    icon
+                                },
+                                if (mode == saved) "Selected" else null,
+                            )
+                            PlayerText(mode.label, style = PlayerTheme.type.title, maxLines = 2)
+                            PlayerText(mode.description, maxLines = 8)
+                        }
+                    }
+                }
+            }
+        }
+        if (saved != null) PlayerButton(ButtonAction("Cancel", cancel, cue = Cue.Back))
+    }
+    if (!touch()) LaunchedEffect(saved) { initial.requestFocus() }
+}
+
+@Composable
+internal fun Actions(
     actions: List<ButtonAction>,
     focus: Boolean = true,
     first: FocusRequester = remember { FocusRequester() },
@@ -343,6 +428,8 @@ internal fun PartyLobby(
     leave: () -> Unit,
     direct: (String, String?) -> Unit,
     catalog: () -> Unit,
+    change: () -> Unit = {},
+    backToPlex: (() -> Unit)? = null,
 ) {
     val close = ButtonAction(if (host) "End party" else "Leave", leave)
     PartyPanel {
@@ -362,7 +449,7 @@ internal fun PartyLobby(
                 var mode by remember { mutableStateOf("") }
                 val domain = remember { TextFieldState(address) }
                 val code = remember { TextFieldState() }
-                Heading("Watch party · Experimental")
+                Heading("Self-hosted")
                 if (mode.isEmpty()) {
                     Actions(
                         listOf(
@@ -371,6 +458,8 @@ internal fun PartyLobby(
                             ButtonAction("Join", { mode = "join" }, cue = Cue.Open),
                         ),
                     )
+                    backToPlex?.let { PlayerButton(ButtonAction("Back to Plex", it)) }
+                    PlayerButton(ButtonAction("Change preference", change, cue = Cue.Open))
                 } else {
                     val joining = mode == "join"
                     val submit = {

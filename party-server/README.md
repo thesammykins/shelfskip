@@ -6,7 +6,11 @@ The service synchronises playback. Everyone plays their own original from Plex. 
 
 ## Start or join
 
-On each device, sign in to Plex and enable **Settings → Account → Watch parties (experimental)**. Open **Party** in the main menu. For groups, choose **Host on server** or **Join**. Enter the same trusted party server hostname on every device, for example `party.example.org`. The app connects to `wss://party.example.org/party` and remembers the hostname after connecting.
+Sign in to Plex and open **Party**. Watch parties are on by default unless you disabled them in **Settings → Account**. Shelfskip remembers your choice for this profile and server. Choose **Change preference** to switch.
+
+**Plex Watch Together** uses Plex’s private service. On eligible accounts, choose **Watch Together** beside Play on a movie or episode, or use a show’s next episode. Invite Plex friends, then choose **Start watching**. Guests open **Party → Invitations** on the same Plex server. Everyone needs access to the same item and anyone can control playback. Start a new room for the next item. Plex can change this interface without notice.
+
+Choose **Self-hosted** for separate libraries, host controls, playlists and following a series. The rest of this guide covers that mode only. For groups, choose **Host on server** or **Join**. Enter the same trusted party server hostname on every device, for example `party.example.org`. The app connects to `wss://party.example.org/party` and remembers the hostname after connecting.
 
 Update the relay and every device together. Older versions that use 12-character codes are incompatible. Update both devices for direct parties too.
 

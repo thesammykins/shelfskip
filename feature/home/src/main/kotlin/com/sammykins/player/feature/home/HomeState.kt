@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.Title
 import com.sammykins.player.model.destination
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
@@ -31,6 +32,16 @@ internal sealed interface HomeState {
     data class Hubs(
         val hubs: List<Hub>,
     ) : HomeState
+}
+
+/** A title can appear on several shelves. If it leaves this one, take its slot or the new last card. */
+internal data class ShelfPosition(
+    val hubId: String,
+    val titleId: String,
+    val index: Int,
+) {
+    fun indexIn(titles: List<Title>): Int =
+        titles.indexOfFirst { it.id == titleId }.takeIf { it >= 0 } ?: index.coerceAtMost(titles.lastIndex)
 }
 
 /**
@@ -69,10 +80,10 @@ internal class HomeViewModel(
         if (result != HomeState.Error || watchlist !is HomeState.Hubs) watchlist = result
     }
 
-    /** The title Details was opened from, so focus returns to it. */
-    var returnTo: String? = null
+    var returnTo: ShelfPosition? = null
     private var job: Job? = null
     private var pendingRefresh: (suspend () -> Unit)? = null
+    private var preparedDetails = false
 
     /** A new visit can use the latest Plex order. Refreshes on the same visit keep the displayed order. */
     fun beginVisit() {
@@ -100,22 +111,36 @@ internal class HomeViewModel(
         server: PlexServer,
         save: (PlexServer, HomeSnapshot) -> Unit,
     ) {
+        var refreshed: List<Hub> = emptyList()
         val snapshot =
             try {
                 server.homeSnapshot(previous) { continuing ->
-                    val updated =
-                        playable(listOf(continuing)) + latest.orEmpty().filterNot { it.id == continuing.id }
+                    refreshed = playable(listOf(continuing))
+                    val updated = refreshed + latest.orEmpty().filterNot { it.id == continuing.id }
                     if (updated.isNotEmpty() || !latest.isNullOrEmpty()) display(updated)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                if (previous?.usable == false) {
+                    latest = refreshed
+                    mutableState.value = if (refreshed.isEmpty()) HomeState.Error else HomeState.Hubs(refreshed)
+                }
                 if (mutableState.value == HomeState.Loading) mutableState.value = HomeState.Error
                 return
             }
         previous = snapshot
         display(playable(snapshot.hubs))
         withContext(Dispatchers.IO) { runCatching { save(server, snapshot) } }
+        if (!preparedDetails) {
+            val first =
+                snapshot.hubs
+                    .firstOrNull { it.id == "continueWatching" }
+                    ?.titles
+                    ?.firstOrNull() ?: return
+            preparedDetails = true
+            viewModelScope.launch(Dispatchers.IO) { runCatching { server.prepareDetails(first) } }
+        }
     }
 
     private fun display(fresh: List<Hub>) {

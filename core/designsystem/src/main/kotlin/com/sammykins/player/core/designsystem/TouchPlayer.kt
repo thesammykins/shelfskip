@@ -5,7 +5,6 @@ package com.sammykins.player.core.designsystem
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -64,7 +62,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
- * The player on a touch screen: edge to edge with the system bars hidden, landscape on a phone,
+ * The player on a touch screen: edge to edge with the system bars hidden,
  * gestures over the film, and on a foldable half open flat on a table, the film above the hinge and
  * the controls below it. None of it runs under a remote.
  */
@@ -126,26 +124,6 @@ private fun Context.activity(): Activity? =
         is ContextWrapper -> baseContext.activity()
         else -> null
     }
-
-/** Below this smallest width the window is a phone's, which plays films in landscape. */
-private const val PHONE_SMALLEST_WIDTH_DP = 600
-
-@Composable
-private fun TouchPlayback(landscape: Boolean) {
-    val view = LocalView.current
-    DisposableEffect(view, landscape) {
-        val activity = view.context.activity() ?: return@DisposableEffect onDispose {}
-        val before = activity.requestedOrientation
-        if (landscape) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-        onDispose { activity.requestedOrientation = before }
-    }
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
-}
 
 /** A double tap's skip, shown on its side of the film; taps in a row add up. */
 private class Skip(
@@ -276,13 +254,12 @@ internal fun TouchPlayerShell(
     touchLocked: Boolean = false,
     onTouchLockChange: ((Boolean) -> Unit)? = null,
 ) {
-    val currentHinge = rememberHinge()
-    val hinge = currentHinge.takeUnless { videoOnly }
-    val compact = LocalConfiguration.current.smallestScreenWidthDp < PHONE_SMALLEST_WIDTH_DP
-    var landscape by remember { mutableStateOf(compact && hinge == null) }
-    // A tiny pinned window is not a phone layout. Re-read the real display when it expands.
-    if (!videoOnly) landscape = compact && hinge == null
-    TouchPlayback(landscape)
+    val hinge = rememberHinge().takeUnless { videoOnly }
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
     // Movable, so the dock keeps its state as the device folds into tabletop or opens flat again.
     val currentDock by rememberUpdatedState(dock)
     val movableDock = remember { movableContentOf { currentDock() } }

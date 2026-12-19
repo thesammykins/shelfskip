@@ -117,8 +117,8 @@ fun HomeRoute(
     preferences: HomePreferences = rememberHomePreferences(server?.storageId ?: cached?.storageId.orEmpty()),
 ) {
     val model = viewModel(key = server?.storageId ?: cached?.storageId) { HomeViewModel(cached) }
+    val restore = remember(model) { model.returnTo.also { model.beginVisit() } }
     val state by model.state.collectAsStateWithLifecycle()
-    val restore = remember { model.returnTo.also { model.beginVisit() } }
     val load = { if (server != null) model.load(server, save) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, server, lifecycle) {
@@ -169,6 +169,7 @@ fun HomeRoute(
         arrival,
         loading = display == HomeState.Loading,
         hasTitles = display is HomeState.Hubs,
+        cacheOnly = server == null,
         modifier = modifier,
     ) { frame ->
         HomeScreen(
@@ -187,13 +188,13 @@ fun HomeRoute(
             artwork = { art, width, height ->
                 (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
             },
-            onResume = { title ->
-                model.returnTo = title.id
+            onResume = { title, card ->
+                model.returnTo = card
                 onResume(title)
             },
-            onOpenTitle = { title ->
+            onOpenTitle = { title, card ->
                 title.destination?.let {
-                    model.returnTo = title.id
+                    model.returnTo = card
                     onOpen(it)
                 }
             },
@@ -219,8 +220,8 @@ fun DemoHome(
         onRetry = {},
         restore = null,
         artwork = { art, _, _ -> art.path },
-        onOpenTitle = {},
-        onResume = {},
+        onOpenTitle = { _, _ -> },
+        onResume = { _, _ -> },
         modifier = modifier,
     )
 }
@@ -233,10 +234,10 @@ internal fun HomeScreen(
     selected: Int,
     onSelect: (Int) -> Unit,
     onRetry: () -> Unit,
-    restore: String?,
+    restore: ShelfPosition?,
     artwork: (Artwork, Int, Int) -> String?,
-    onOpenTitle: (Title) -> Unit,
-    onResume: (Title) -> Unit,
+    onOpenTitle: (Title, ShelfPosition) -> Unit,
+    onResume: (Title, ShelfPosition) -> Unit,
     modifier: Modifier = Modifier,
     cacheOnly: Boolean = false,
     onCardDraw: () -> Unit = {},
@@ -293,10 +294,9 @@ internal fun HomeScreen(
                                 title = Title::heading,
                                 subtitle = Title::meta,
                                 poster = { it.thumbnail(false, artwork) },
-                                focus =
-                                    restore?.takeIf { id -> titles.any { it.id == id } } ?: titles.first().id,
+                                focus = titles[restore?.indexIn(titles) ?: 0].id,
                                 onPoster = { poster = it },
-                                onOpen = onOpenTitle,
+                                onOpen = { onOpenTitle(it, ShelfPosition(WATCHLIST, it.id, titles.indexOf(it))) },
                             )
                         }
                     } else {
@@ -373,44 +373,42 @@ internal fun Title.thumbnail(
 private fun Rows(
     hubs: List<Hub>,
     layout: HomeLayout,
-    restore: String?,
+    restore: ShelfPosition?,
     artwork: (Artwork, Int, Int) -> String?,
     cacheOnly: Boolean,
     onCardDraw: () -> Unit,
     onPoster: (ImageBitmap?) -> Unit,
-    onOpenTitle: (Title) -> Unit,
-    onResume: (Title) -> Unit,
+    onOpenTitle: (Title, ShelfPosition) -> Unit,
+    onResume: (Title, ShelfPosition) -> Unit,
     firstFrame: FirstFrame?,
 ) {
     val hasContinueWatching = firstFrame != null && hubs.any { it.id == CONTINUE_WATCHING }
-    var focused by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var focused by remember { mutableStateOf<ShelfPosition?>(null) }
     var rowsHaveFocus by remember { mutableStateOf(false) }
-    // A narrower viewport can dispose the focused card before it can request to be revealed.
+    // Capture focus before a resize or a refresh can dispose the card.
     val window = LocalWindowInfo.current.containerSize
-    val resizeTarget = remember(window) { focused.takeIf { rowsHaveFocus } }
-    val (targetHub, target) =
-        remember(hubs, restore, resizeTarget) {
-            if (resizeTarget != null) {
-                val (row, id) = resizeTarget
-                val index = hubs.indexOfFirst { hub -> hub.id == row && hub.titles.any { it.id == id } }
-                if (index >= 0) return@remember index to id
+    val current = remember(window, hubs) { focused.takeIf { rowsHaveFocus } }
+    val target = current ?: restore
+    val targetHub = if (target == null) 0 else hubs.indexOfFirst { it.id == target.hubId }.coerceAtLeast(0)
+    val entry = remember(window) { mutableStateOf(focused != null && current == null) }
+    // A Watchlist removal can arrive after Back. Only replace focus if the active card disappeared.
+    val placement =
+        remember(window, hubs) {
+            val hub = hubs[targetHub]
+            if (current != null && (hub.id != current.hubId || hub.titles.none { it.id == current.titleId })) {
+                mutableStateOf(false)
+            } else {
+                entry
             }
-            if (restore != null) {
-                val index = hubs.indexOfFirst { hub -> hub.titles.any { it.id == restore } }
-                if (index >= 0) return@remember index to restore
-            }
-            0 to
-                hubs
-                    .first()
-                    .titles
-                    .first()
-                    .id
         }
-    val requester = remember { FocusRequester() }
-    var placed by remember(window) { mutableStateOf(focused != null && resizeTarget == null) }
-    // Scroll to restore focus on entry only. Stable keys preserve scroll and focus during refresh.
+    var placed by placement
     val column = rememberLazyListState(initialFirstVisibleItemIndex = targetHub)
-    LaunchedEffect(targetHub, window) { if (!placed) column.scrollToItem(targetHub) }
+    LaunchedEffect(targetHub, placement) {
+        // A poster can stay visible through landscape playback with its shelf heading above the viewport.
+        if (!placed && column.layoutInfo.visibleItemsInfo.none { it.index == targetHub && it.offset >= 0 }) {
+            column.scrollToItem(targetHub)
+        }
+    }
     if (!cacheOnly) {
         PrefetchShelves(column) { shelf, index ->
             hubs.getOrNull(shelf)?.let { hub ->
@@ -438,6 +436,7 @@ private fun Rows(
                         original.copy(titles = original.titles.filter { it.fits(limit) })
                     } ?: original
                 }
+            val position = target?.takeIf { it.hubId == hub.id }
             val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
             val width = if (wide) (WideWidth * scale).coerceAtMost(300.dp) else posterWidth
             val rowPadding = if (wide) 9.dp else 14.dp
@@ -463,18 +462,18 @@ private fun Rows(
                     }
                     if (wide) {
                         val active by remember(hubs, targetHub) {
-                            derivedStateOf { (focused?.first ?: hubs[targetHub].id) == CONTINUE_WATCHING }
+                            derivedStateOf { (focused?.hubId ?: hubs[targetHub].id) == CONTINUE_WATCHING }
                         }
                         ContinueWatching(
                             titles = hub.titles,
-                            restore = target.takeIf { hubIndex == targetHub },
+                            restore = position,
                             cacheOnly = cacheOnly,
                             artwork = artwork,
                             firstFrame = firstFrame,
-                            onOpen = onOpenTitle,
-                            onResume = onResume,
+                            onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.id, hub.titles.indexOf(it))) },
+                            onResume = { onResume(it, ShelfPosition(hub.id, it.id, hub.titles.indexOf(it))) },
                             onSelection = { id, image ->
-                                focused = hub.id to id
+                                focused = ShelfPosition(hub.id, id, hub.titles.indexOfFirst { it.id == id })
                                 onPoster(image)
                             },
                             active = active,
@@ -490,20 +489,17 @@ private fun Rows(
                 } else {
                     PlayerText(hub.name, heading, style = PlayerTheme.type.shelf, maxLines = 2)
                 }
-                val targetIndex =
-                    if (hubIndex == targetHub) {
-                        hub.titles.indexOfFirst { it.id == target }.coerceAtLeast(0)
-                    } else {
-                        0
-                    }
+                val targetIndex = position?.indexIn(hub.titles) ?: 0
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = targetIndex)
                 if (!cacheOnly) {
                     PrefetchArtwork(row) { hub.titles.getOrNull(it)?.thumbnail(wide, artwork) }
                 }
-                if (hubIndex ==
-                    targetHub
-                ) {
-                    LaunchedEffect(targetIndex, window) { if (!placed) row.scrollToItem(targetIndex) }
+                if (hubIndex == targetHub) {
+                    LaunchedEffect(targetIndex, placement) {
+                        if (!placed && row.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                            row.scrollToItem(targetIndex)
+                        }
+                    }
                 }
                 val bleed = rowBleed
                 // Leave room for the wide card's 10% focus lift and border at both ends.
@@ -527,7 +523,8 @@ private fun Rows(
                 ) {
                     itemsIndexed(hub.titles, key = { _, title -> title.id }) { index, title ->
                         val isTarget = hubIndex == targetHub && index == targetIndex
-                        val card = remember(hub.id, title.id) { hub.id to title.id }
+                        val requester = if (isTarget || (continuing && touch())) remember { FocusRequester() } else null
+                        val card = remember(hub.id, title.id, index) { ShelfPosition(hub.id, title.id, index) }
                         val url = remember(title, wide, artwork) { title.thumbnail(wide, artwork) }
                         val candidate =
                             firstFrame?.takeIf {
@@ -543,12 +540,16 @@ private fun Rows(
                             width = width,
                             url = url,
                             firstFrame = candidate,
-                            onOpen = { onOpenTitle(title) },
+                            onOpen = { onOpenTitle(title, card) },
                             onResume =
-                                if (hub.id == CONTINUE_WATCHING &&
+                                if (continuing &&
                                     (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode)
                                 ) {
-                                    { onResume(title) }
+                                    {
+                                        // A tap can open a separate player activity without moving focus on Home.
+                                        requester?.requestFocus()
+                                        onResume(title, card)
+                                    }
                                 } else {
                                     null
                                 },
@@ -567,9 +568,11 @@ private fun Rows(
                             onImage = {
                                 if (focused == card || (focused == null && isTarget)) onPoster(it)
                             },
-                            focusModifier = if (isTarget) Modifier.focusRequester(requester) else Modifier,
+                            focusModifier = if (requester != null) Modifier.focusRequester(requester) else Modifier,
                         )
-                        if (isTarget) LaunchedEffect(window) { if (!placed) placed = requester.requestFocus() }
+                        if (isTarget && requester != null) {
+                            LaunchedEffect(placement) { if (!placed) placed = requester.requestFocus() }
+                        }
                     }
                 }
             }
@@ -593,7 +596,7 @@ private fun TitleCard(
     modifier: Modifier = Modifier,
     focusModifier: Modifier = Modifier,
 ) {
-    var image by remember(url, cacheOnly) { mutableStateOf<ImageBitmap?>(null) }
+    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
@@ -608,11 +611,11 @@ private fun TitleCard(
             reveal.bringIntoView(Rect(-room, 0f, bounds.width + room, bounds.height.toFloat()))
         }
     }
+    // TV aligns the requested top edge. Exclude row padding so the poster and caption request agree.
     Column(
-        Modifier
+        modifier
             .bringIntoViewRequester(reveal)
             .onSizeChanged { bounds = it }
-            .then(modifier)
             .width(width),
     ) {
         MediaCard(

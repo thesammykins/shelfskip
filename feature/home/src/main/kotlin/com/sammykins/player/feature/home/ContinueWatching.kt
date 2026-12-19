@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -45,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +63,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -97,6 +98,7 @@ import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -153,7 +155,7 @@ internal fun TimeHeading(
 @Composable
 internal fun ContinueWatching(
     titles: List<Title>,
-    restore: String?,
+    restore: ShelfPosition?,
     active: Boolean,
     cacheOnly: Boolean,
     artwork: (Artwork, Int, Int) -> String?,
@@ -164,8 +166,8 @@ internal fun ContinueWatching(
     firstFrame: FirstFrame? = null,
     requestFocus: (() -> Unit)? = null,
 ) {
-    var picked by rememberSaveable { mutableStateOf(restore) }
-    val index = titles.indexOfFirst { it.id == picked }.coerceAtLeast(0)
+    var picked by rememberSaveable { mutableStateOf(restore?.titleId) }
+    val index = titles.indexOfFirst { it.id == picked }.takeIf { it >= 0 } ?: restore?.indexIn(titles) ?: 0
     val isTouch = touch()
     val density = LocalDensity.current
     val large = density.fontScale > 1.3f
@@ -179,7 +181,10 @@ internal fun ContinueWatching(
             val height = if (large) 350.dp else 296.dp
             val peek = if (large || titles.size == 1) 0.dp else maxWidth * 0.09f
             val width = maxWidth - peek
-            LaunchedEffect(requestFocus != null) { placed?.invoke() }
+            LaunchedEffect(requestFocus != null) {
+                if (placed != null && restore != null && pager.currentPage != index) pager.scrollToPage(index)
+                placed?.invoke()
+            }
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxWidth().height(height),
@@ -243,13 +248,18 @@ internal fun ContinueWatching(
             return@BoxWithConstraints
         }
         val current = titles[index]
+        val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
+        var returnToInfo by rememberSaveable { mutableStateOf<String?>(null) }
         val play = remember { FocusRequester() }
         val info = remember { FocusRequester() }
         val feedback = PlayerTheme.feedback
-        val window = LocalWindowInfo.current.containerSize
+        val owner = LocalWindowInfo.current
+        val window = owner.containerSize
         val reveal = remember { BringIntoViewRequester() }
         var focused by remember { mutableStateOf(false) }
-        LaunchedEffect(focused, window) { if (focused) reveal.bringIntoView() }
+        var infoFocused by remember { mutableStateOf(false) }
+        // The TV pivot follows the button on Down. Reveal the same full card as on Back.
+        LaunchedEffect(focused, infoFocused, window) { if (focused) reveal.bringIntoView() }
         LaunchedEffect(focused, current.id) {
             if (focused) {
                 val tag = "PlayerFocus"
@@ -287,7 +297,18 @@ internal fun ContinueWatching(
             }
         val queue = remember(titles, index) { titles.drop(index + 1) + titles.take(index) }
         LaunchedEffect(requestFocus != null, window) {
-            if (placed != null && play.requestFocus()) placed?.invoke()
+            val markPlaced = placed ?: return@LaunchedEffect
+            val target = if (playable && returnToInfo == current.id) info else play
+            // Try immediately, but don't spend the entry request before the window owns focus.
+            val granted = target.requestFocus()
+            if (!granted || !owner.isWindowFocused) {
+                snapshotFlow { owner.isWindowFocused }.first { it }
+                withFrameNanos { }
+            }
+            if (focused || target.requestFocus()) {
+                returnToInfo = null
+                markPlaced()
+            }
         }
         val book =
             isTouch && !large && maxWidth >= 630.dp &&
@@ -311,14 +332,29 @@ internal fun ContinueWatching(
         val slots = (maxWidth - width) / (cardWidth + 8.dp)
         val visible = ceil(slots).toInt().coerceAtMost(queue.size)
         val motion = PlayerTheme.motionEnabled
+        // Refill one position on either side when the poster colours settle. During rapid
+        // repeats outside that window, prepare just the visible cards instead of a new batch.
+        val settled =
+            if (!isTouch && !motion && active && !cacheOnly && visible > 0) {
+                val latestIndex = rememberUpdatedState(index)
+                remember(titles, PlayerTheme.colors, latestIndex) { latestIndex.value }
+                    .takeIf { abs(index - it) <= 1 }
+            } else {
+                null
+            }
+        val anchor = settled?.let { maxOf(0, it - 1) } ?: index
+        val last = if (settled != null) settled + visible + 1 else index + visible
+        val pool =
+            remember(titles, anchor, last) {
+                List(minOf(titles.size, last - anchor + 1)) { titles[(anchor + it) % titles.size] }
+            }
         // The hero and the previews use the same still. Keep the request with the title while it's visible.
         val stills =
             if (isTouch || motion) {
                 emptyMap()
             } else {
                 val size = with(density) { IntSize(maxOf(width, cardWidth).roundToPx(), height.roundToPx()) }
-                (0..visible).associate { offset ->
-                    val title = neighbour(offset)
+                pool.associate { title ->
                     key(title.id) {
                         val source = remember(title, artwork) { title.thumbnail(true, artwork) }
                         title.id to rememberCatalogStill(source, size, cacheOnly)
@@ -362,7 +398,10 @@ internal fun ContinueWatching(
                             snapshotFlow { hero.image }.collect { select(current.id, it) }
                         }
                     }
-                    CatalogThumbnail(hero)
+                    CatalogThumbnail(
+                        hero,
+                        Modifier.openingArtwork(firstFrame, current.id, expanded = true) { hero.image },
+                    )
                 } else {
                     val url = remember(current, artwork) { current.thumbnail(true, artwork) }
                     val still: @Composable (String?) -> Unit = { source ->
@@ -393,14 +432,19 @@ internal fun ContinueWatching(
                         still(url)
                     }
                 }
-                val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
-                ContinueOverlay(current, width, height, onOpen, onResume) { primary ->
+                ContinueOverlay(current, width, height, onOpen, onResume, onInfo = { title ->
+                    returnToInfo = title.id
+                    onOpen(title)
+                }) { primary ->
                     if (primary) {
                         Modifier.focusRequester(play).focusProperties {
                             if (playable) down = info
                         }
                     } else {
-                        Modifier.focusRequester(info).focusProperties { up = play }
+                        Modifier.focusRequester(info).onFocusChanged { infoFocused = it.isFocused }.focusProperties {
+                            up =
+                                play
+                        }
                     }
                 }
             }
@@ -474,34 +518,43 @@ internal fun ContinueWatching(
                         }
                     }
                 } else {
-                    // The remote never focuses or scrolls the queue. Compose only the visible stills.
+                    // Measure the reserve, but place only visible cards so hidden previews can't be selected.
+                    val previews = if (settled != null) pool else queue.take(visible)
+                    val first = if (settled != null) index - anchor + 1 else 0
                     val crop = if (queue.size > slots) Modifier.frostedEnd() else Modifier
-                    Row(
-                        Modifier
-                            .weight(
-                                1f,
-                            ).clipToBounds()
-                            .then(crop)
-                            .wrapContentWidth(Alignment.Start, unbounded = true),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        queue.take(visible).forEach { title ->
-                            key(title.id) {
-                                val still = stills[title.id]
-                                Box(
-                                    Modifier
-                                        .width(cardWidth)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .semantics(mergeDescendants = true) {
-                                            onClick {
-                                                choose(title, still?.image)
-                                                feedback.play(Cue.Move)
-                                                true
-                                            }
-                                        },
-                                ) { picture(title, still) }
+                    Layout(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clipToBounds()
+                                .then(crop),
+                        content = {
+                            previews.forEach { title ->
+                                key(title.id) {
+                                    val still = stills[title.id]
+                                    Box(
+                                        Modifier
+                                            .width(cardWidth)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .semantics(mergeDescendants = true) {
+                                                onClick {
+                                                    choose(title, still?.image)
+                                                    feedback.play(Cue.Move)
+                                                    true
+                                                }
+                                            },
+                                    ) { picture(title, still) }
+                                }
                             }
+                        },
+                    ) { children, constraints ->
+                        val sizes = constraints.copy(minWidth = 0, maxWidth = Int.MAX_VALUE)
+                        val cells = children.map { it.measure(sizes) }
+                        val step = cardWidth.roundToPx() + 8.dp.roundToPx()
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            repeat(visible) { cells[(first + it) % cells.size].placeRelative(it * step, 0) }
                         }
                     }
                 }
@@ -517,6 +570,7 @@ private fun ContinueOverlay(
     height: Dp,
     onOpen: (Title) -> Unit,
     onResume: (Title) -> Unit,
+    onInfo: (Title) -> Unit = onOpen,
     settled: Boolean = true,
     actionModifier: (Boolean) -> Modifier,
 ) {
@@ -552,9 +606,9 @@ private fun ContinueOverlay(
             actionModifier(false).semantics { contentDescription = "Details for ${target.heading()}" }
         }
     val actions =
-        remember(primary, isTouch) {
+        remember(primary, isTouch, onInfo) {
             if (!playable) return@remember listOf(primary)
-            val details = ButtonAction("Details", open, PlayerIcons.Info, iconOnly = true, cue = Cue.Open)
+            val details = ButtonAction("Details", { onInfo(target) }, PlayerIcons.Info, iconOnly = true, cue = Cue.Open)
             if (isTouch) listOf(details, primary) else listOf(primary, details)
         }
     val bottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))

@@ -93,7 +93,7 @@ internal enum class Category(
 }
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     state: SettingsState,
     destinations: List<NavDestination>,
     selected: Int,
@@ -112,7 +112,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     languages: LanguageDefaults = LanguageDefaults(),
     onLanguages: (LanguageDefaults) -> Unit = {},
-    updateLabel: String = UpdateState.Idle.label,
+    update: UpdateState = UpdateState.Idle,
     onUpdate: (() -> Unit)? = {},
     homeSettings: (@Composable () -> Unit)? = null,
     onParty: (() -> Unit)? = null,
@@ -212,7 +212,7 @@ fun SettingsScreen(
                             }
 
                             Category.Updates -> {
-                                if (onUpdate != null) UpdateRow(updateLabel, onUpdate)
+                                if (onUpdate != null) UpdateSection(update, onUpdate) { editing = false }
                             }
                         }
                     }
@@ -349,7 +349,7 @@ internal fun SettingsPanes(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .panelScroll(detailScroll)
+                                .then(if (current == Category.Updates) Modifier else Modifier.panelScroll(detailScroll))
                                 .padding(horizontal = 10.dp, vertical = if (isTouch) 10.dp else 6.dp)
                                 .focusRequester(detail)
                                 .onFocusChanged {

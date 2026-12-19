@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Matrix
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import android.util.LruCache
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toIntSize
@@ -191,15 +193,36 @@ internal fun rememberStillPoster(base: Color): StillPoster? {
             val field = BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             field.filterMode = BitmapShader.FILTER_MODE_LINEAR
             field.setLocalMatrix(Matrix().apply { setScale(size.width / image.width, size.height / image.height) })
-            // The field is opaque. Blending the base over it by the remaining fraction takes just one source-over.
-            val tinted = CompositeShader(field, solid(base.copy(alpha = 1f - FIELD_OPACITY)), BlendMode.SrcOver)
-            if (!grain) return@StillPoster tinted
-            val opacity = solid(Color.Black.copy(alpha = GRAIN_OPACITY))
-            val speckle = CompositeShader(noise.createShader(size), opacity, BlendMode.DstIn)
-            CompositeShader(tinted, speckle, BlendMode.Overlay)
+            val tint = base.copy(alpha = 1f - FIELD_OPACITY)
+            if (!grain) return@StillPoster CompositeShader(field, solid(tint), BlendMode.SrcOver)
+            RuntimeShader(GRAIN_SHADER).apply {
+                setInputShader("field", field)
+                setInputShader("tile", noise.createShader(size))
+                setColorUniform("tint", tint.toArgb())
+                setFloatUniform(
+                    "opacity",
+                    Color.Black
+                        .copy(alpha = GRAIN_OPACITY)
+                        .toArgb()
+                        .ushr(24) / 255f,
+                )
+            }
         }
     }
 }
+
+// Overlay adds signed grain in proportion to each channel's distance from black or white.
+private const val GRAIN_SHADER = """
+    uniform shader field;
+    uniform shader tile;
+    layout(color) uniform half4 tint;
+    uniform float opacity;
+    half4 main(float2 p) {
+        half3 c = mix(field.eval(p).rgb, tint.rgb, tint.a);
+        half grain = (2.0 * tile.eval(p).r - 1.0) * opacity;
+        return half4(c + grain * min(c, 1.0 - c), 1.0);
+    }
+"""
 
 /** TV shelves can sample a stationary background without copying it into a screen-sized texture. */
 internal class StillPoster(

@@ -1286,7 +1286,12 @@ private fun DockToolbar(
         val compact = trackSpace < maxOf(300.dp, languageWidth * 2)
         val audioWidth = (trackSpace - languageWidth).coerceIn(48.dp, 220.dp)
         val showFormat = audioWidth >= 220.dp * fontScale
-        PlayerToolbar(
+        val mark = { to: Target ->
+            Modifier.focusRequester(targets.getValue(to)).onFocusChanged {
+                if (it.isFocused) onTarget(to)
+            }
+        }
+        val keys =
             Modifier.onPreviewKeyEvent {
                 if (it.key == Key.DirectionDown && controls == Controls.Dock) {
                     if (it.type == KeyEventType.KeyDown) show(Controls.Shelf)
@@ -1294,16 +1299,8 @@ private fun DockToolbar(
                 } else {
                     false
                 }
-            },
-            onRemoteClose = exit,
-        ) {
-            val mark = { to: Target ->
-                Modifier.focusRequester(targets.getValue(to)).onFocusChanged {
-                    if (it.isFocused) {
-                        onTarget(to)
-                    }
-                }
             }
+        val transport: @Composable () -> Unit = {
             if (chapters.isNotEmpty()) {
                 ToolbarButton(PlayerIcons.SkipPrevious, null, {
                     val start = chapters.getOrNull(chapter)?.startMs ?: 0
@@ -1324,7 +1321,8 @@ private fun DockToolbar(
                     chapters.getOrNull(chapter + 1)?.let { seek(it.startMs) }
                 })
             }
-            Spacer(Modifier.width(8.dp))
+        }
+        val actions: @Composable () -> Unit = {
             val audio = tracks.filter { it.audio }
             val subtitles = tracks.filter { !it.audio }
             ToolbarButton(
@@ -1355,6 +1353,23 @@ private fun DockToolbar(
                     },
             )
             ToolbarButton(PlayerIcons.Settings, null, { show(Controls.Options) }, mark(Target.Options))
+        }
+        // Even without labels, Audio and Subtitles each need a 48 dp target.
+        if (touch() && trackSpace < 96.dp) {
+            Column(
+                Modifier.panelScroll(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PlayerToolbar { transport() }
+                PlayerToolbar(keys) { actions() }
+            }
+        } else {
+            PlayerToolbar(keys, onRemoteClose = exit) {
+                transport()
+                Spacer(Modifier.width(8.dp))
+                actions()
+            }
         }
     }
 }
@@ -1765,6 +1780,10 @@ private fun Paused() = Example(PlaybackState.Paused)
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable
 private fun PhoneDock() = Example(PlaybackState.Playing, input = Input.Touch)
+
+@Preview(widthDp = 320, heightDp = 400)
+@Composable
+private fun NarrowDock() = Example(PlaybackState.Playing, input = Input.Touch)
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable

@@ -293,7 +293,11 @@ fun PlayerToolbar(
                 toolbarContentColor = colors.onSurface,
             ),
         content = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = if (touch()) Modifier.actionScroll() else Modifier,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 content()
                 if (onRemoteClose != null && !touch()) ToolbarButton(PlayerIcons.ClosePlayer, null, onRemoteClose)
             }

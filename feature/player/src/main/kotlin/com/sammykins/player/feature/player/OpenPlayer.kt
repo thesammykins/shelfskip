@@ -21,6 +21,7 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.downloads.Download
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.core.downloads.OfflineTitle
 import com.sammykins.player.core.downloads.SavedChapter
 import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.matchesSource
@@ -60,8 +61,7 @@ private val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().s
 internal fun PlexServer.stream(part: MediaPart) =
     Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo)
 
-private fun Download.localTitle(): Title {
-    val saved = offlineTitle()
+private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
     val kind =
         saved.episode?.let { TitleKind.Episode(it.show, it.season, it.episode, it.showId) } ?: TitleKind.Other
     return Title(saved.titleId, snapshot.title, saved.durationMs, saved.offsetMs, kind, guid = saved.guid)
@@ -142,6 +142,15 @@ fun OpenDownload(
     }
 }
 
+private data class SavedPlayback(
+    val row: Download,
+    val original: Original.Download,
+    val title: Title,
+    val startMs: Long,
+    val chapters: List<SavedChapter>,
+    val markers: List<Marker>,
+)
+
 @Composable
 private fun OpenSaved(
     downloads: Downloads,
@@ -156,61 +165,59 @@ private fun OpenSaved(
     modifier: Modifier = Modifier,
     load: suspend () -> Download?,
 ) {
-    var saved by remember { mutableStateOf<Download?>(null) }
-    var local by remember { mutableStateOf<Original.Download?>(null) }
-    var savedChapters by remember { mutableStateOf(emptyList<SavedChapter>()) }
+    val context = LocalContext.current.applicationContext
+    var saved by remember { mutableStateOf<SavedPlayback?>(null) }
     var loading by remember { mutableStateOf(true) }
     val loadRow by rememberUpdatedState(load)
     LaunchedEffect(Unit) {
         saved =
             withContext(Dispatchers.IO) {
-                val row = loadRow()
-                val ready = row?.state as? DownloadState.Ready
-                if (ready != null) {
-                    savedChapters = ready.chapters()
-                    local =
+                val row = loadRow() ?: return@withContext null
+                val ready = row.state as? DownloadState.Ready ?: return@withContext null
+                val metadata = row.offlineTitle()
+                val title = row.localTitle(metadata)
+                val position =
+                    PlaybackProgress(context, row.part.serverId).resumePosition(
+                        title.id,
+                        homeOffset ?: title.offsetMs,
+                        title.guid,
+                        row.downloadedAtMs,
+                    )
+                SavedPlayback(
+                    row = row,
+                    original =
                         Original.Download(
                             ready.file.toFile(),
                             row.trackRoles(),
                             ready.subtitles(),
                             stereoHint = row.stereoHint(),
-                        )
-                }
-                row
+                        ),
+                    title = title,
+                    startMs = if (homeOffset == null || position in 1 until title.durationMs) position else 0L,
+                    chapters = ready.chapters(),
+                    markers = metadata.markers,
+                )
             }
         loading = false
     }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val row = saved
-        val original = local
+        val playback = saved
         when {
             loading -> {
                 Loading()
             }
 
-            row == null || original == null -> {
+            playback == null -> {
                 PlayerButton(ButtonAction("Download unavailable · Go back", onExit))
             }
 
             else -> {
-                val context = LocalContext.current
-                val title = remember(row) { row.localTitle() }
-                val start =
-                    remember(row) {
-                        val position =
-                            PlaybackProgress(context, row.part.serverId).resumePosition(
-                                title.id,
-                                homeOffset ?: title.offsetMs,
-                                title.guid,
-                                row.downloadedAtMs,
-                            )
-                        if (homeOffset == null || position in 1 until title.durationMs) position else 0L
-                    }
+                val row = playback.row
                 var nextId by remember(row) { mutableStateOf<Int?>(null) }
                 PlayerRoute(
-                    original,
-                    title,
-                    start,
+                    playback.original,
+                    playback.title,
+                    playback.startMs,
                     row.part.serverId,
                     server?.takeIf {
                         it.storageId ==
@@ -220,10 +227,10 @@ private fun OpenSaved(
                     onExit,
                     output = output,
                     downloadBytes = row.size,
-                    savedChapters = savedChapters,
+                    savedChapters = playback.chapters,
                     pip = pip,
                     remote = remote,
-                    markers = remember(row) { row.offlineTitle().markers },
+                    markers = playback.markers,
                     cues = cues,
                     loadNext =
                         onNext?.let {

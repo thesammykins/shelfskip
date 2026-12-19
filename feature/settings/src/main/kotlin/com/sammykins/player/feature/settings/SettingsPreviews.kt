@@ -229,16 +229,31 @@ private fun UpdatesPreview(
     PlayerBackground {
         Column(Modifier.padding(16.dp)) {
             listOf(
-                UpdateState.Idle.label,
-                UpdateState.Checking.label,
-                "Download build 42",
-                UpdateState.Downloading.label,
-                "Install update",
-                UpdateState.Current.label,
-                UpdateState.Failed.label,
+                UpdateState.Idle,
+                UpdateState.Checking,
+                UpdateState.Downloading(""),
+                UpdateState.Ready(android.content.Intent(), ""),
+                UpdateState.Current,
+                UpdateState.Failed,
+                UpdateState.Incompatible,
             ).forEach {
-                UpdateRow(it, {})
+                UpdateSection(it, {}, {})
             }
+        }
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 380)
+@Composable
+private fun ReleasePreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = PlayerTheme(profile, input = Input.Touch) {
+    PlayerBackground {
+        Column(Modifier.padding(16.dp)) {
+            val notes =
+                "- On phones, Continue Watching follows your swipe. Resume and Details wait for the card to settle.\n" +
+                    "- Playback stats now show the file, decoder and display separately, including any reported fallback."
+            UpdateSection(UpdateState.Available(Release(208, "", notes)), {}, {})
         }
     }
 }
