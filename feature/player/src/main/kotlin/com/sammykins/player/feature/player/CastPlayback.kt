@@ -27,6 +27,8 @@ sealed interface CastState {
 
     class Device(
         val name: String,
+        /** What kind of receiver it is, when the picker lists more than one kind. */
+        val detail: String? = null,
         val select: () -> Unit,
     )
 
@@ -39,16 +41,36 @@ sealed interface CastState {
         val name: String,
     ) : CastState
 
+    /** The receiver shows a code on its own screen, once, and waits for the viewer to type it here. */
+    class Code(
+        val name: String,
+        val rejected: Boolean,
+        val submit: (String) -> Unit,
+    ) : CastState
+
     data class Remote(
         val name: String,
         val positionMs: Long,
         val playing: Boolean,
     ) : CastState
 
-    enum class Failure : CastState { Network, Unsupported, Permission, Lost, Unavailable }
+    enum class Failure : CastState {
+        Network,
+        Unsupported,
+        Permission,
+        Lost,
+        Unavailable,
+
+        /** Nobody at the receiver accepted this sender. */
+        Refused,
+
+        /** The receiver is taking no codes for now, as after several wrong ones. */
+        Busy,
+    }
 }
 
-class CastPlayback(
+/** Open so `app` can offer the receivers of two senders in one picker. */
+open class CastPlayback(
     val qualities: List<CastQuality>,
     val choose: (CastQuality) -> Unit,
     val discover: () -> Unit,
@@ -57,8 +79,8 @@ class CastPlayback(
     val leave: (resume: Boolean) -> Unit,
     val close: () -> Unit,
 ) {
-    var state by mutableStateOf<CastState>(CastState.Local)
-    var quality by mutableStateOf(qualities.first())
-    var switching by mutableStateOf(false)
-    var qualityFailed by mutableStateOf(false)
+    open var state by mutableStateOf<CastState>(CastState.Local)
+    open var quality by mutableStateOf(qualities.first())
+    open var switching by mutableStateOf(false)
+    open var qualityFailed by mutableStateOf(false)
 }

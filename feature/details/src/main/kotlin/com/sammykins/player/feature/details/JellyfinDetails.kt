@@ -1,5 +1,6 @@
 package com.sammykins.player.feature.details
 
+import android.os.Build
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,22 +12,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.PlayerIcons
+import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.downloads.DownloadState
+import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.core.downloads.OfflineSnapshot
+import com.sammykins.player.core.downloads.offlineMetadata
+import com.sammykins.player.core.downloads.originalPart
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.DownloadQuality
+import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import com.sammykins.player.playback.screenOutput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 
-private class JellyfinDetailsModel : ViewModel() {
+private class JellyfinDetailsModel(
+    private val server: Jellyfin,
+    private val downloads: Downloads,
+) : ViewModel() {
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
+    var original by mutableStateOf<MediaPart?>(null)
+    var downloadError by mutableStateOf(false)
+    private var starting = false
     private var groups = emptyList<List<Title>>()
     var returnTo: String? = null
 
@@ -35,23 +54,53 @@ private class JellyfinDetailsModel : ViewModel() {
         state = (state as DetailsState.Ready).copy(season = index, episodes = groups[index])
     }
 
-    suspend fun load(
-        server: Jellyfin,
-        id: String,
+    fun request(part: MediaPart) =
+        originalPart(server.storageId, requireNotNull(part.titleId), part.id, requireNotNull(part.size))
+
+    fun download(
+        title: Title,
+        part: MediaPart,
     ) {
+        if (starting) return
+        starting = true
+        downloadError = false
+        viewModelScope.launch {
+            try {
+                val poster =
+                    withContext(Dispatchers.IO) {
+                        try {
+                            server.poster(title)
+                        } catch (_: IOException) {
+                            null
+                        }
+                    }
+                val metadata = offlineMetadata(title, title.id, emptyList(), null, part)
+                downloads.start(request(part), OfflineSnapshot(title.name, metadata, poster))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                downloadError = true
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    suspend fun load(id: String) {
         val result =
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val details = server.details(id)
+                    val (details, source) = server.detailsWithDownload(id)
                     val episodes = if (details.title.kind is TitleKind.Show) server.episodes(id) else emptyList()
-                    details to episodes
+                    Triple(details, episodes, source)
                 }.getOrNull()
             }
         if (result == null) {
             state = DetailsState.Failed
             return
         }
-        val (details, episodes) = result
+        val (details, episodes, source) = result
+        original = source?.takeIf { Build.VERSION.SDK_INT >= 34 }
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
         val seasons =
@@ -80,22 +129,29 @@ fun JellyfinDetails(
     quality: PlaybackQuality,
     open: (String) -> Unit,
     play: (String, String?, Long) -> Unit,
+    downloads: Downloads,
+    openDownloads: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val model = viewModel { JellyfinDetailsModel() }
+    val model = viewModel { JellyfinDetailsModel(server, downloads) }
+    val rows by downloads.all.collectAsStateWithLifecycle(emptyList())
+    val request = model.original?.let(model::request)
+    val status = rows.lastOrNull { it.part == request }?.state
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val reload = { retry = !retry }
-    LaunchedEffect(retry) { model.load(server, id) }
+    LaunchedEffect(retry) { model.load(id) }
     androidx.compose.foundation.layout.Box(modifier) {
         DetailsScreen(
             model.state,
             reload,
             quality,
             DownloadQuality.Original,
-            { _, _ -> null },
-            { _, _, _ -> },
+            { _, _ -> status },
+            { title, part, _ ->
+                if (status == null || status is DownloadState.Failed) model.download(title, part) else openDownloads()
+            },
             { title, part, offset -> play(title.id, part.id, offset) },
             { part ->
                 part.tracks
@@ -106,6 +162,7 @@ fun JellyfinDetails(
             },
             info,
             { info = it },
+            server.storageId,
             Episodes(
                 select = model::select,
                 open = {
@@ -124,7 +181,8 @@ fun JellyfinDetails(
             ),
             refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
             onMark = null,
-            allowDownload = false,
+            allowDownload = model.original != null,
+            originalOnly = model.original,
         ) { title ->
             (title.backdrop ?: title.still ?: title.poster)?.let {
                 AsyncImage(
@@ -135,5 +193,6 @@ fun JellyfinDetails(
                 )
             }
         }
+        if (model.downloadError) PlayerText("Couldn’t start the download")
     }
 }

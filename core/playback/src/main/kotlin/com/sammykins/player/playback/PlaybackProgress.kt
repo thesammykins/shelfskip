@@ -25,6 +25,8 @@ data class RemoteProgress(
     val offsetMs: Long,
     val lastViewedAtMs: Long?,
     val guid: String? = null,
+    val watched: Boolean = false,
+    val playCount: Int = 0,
 )
 
 /**
@@ -123,6 +125,10 @@ class PlaybackProgress(
         )
     }
 
+    // A rewatch can begin before the previous finish reaches the server.
+    private fun finishes(key: String): Long =
+        store.getLong("$key$FINISHES", if (pending(key)?.position == WATCHED) 1 else 0)
+
     /** A fresh online read must not rewind an offline pause that is still being sent. */
     fun pendingPosition(
         titleId: String,
@@ -168,7 +174,8 @@ class PlaybackProgress(
             if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
             val changed = store.getString("$key$GUID", null) != guid
             val same = !changed && samePlace(store.getLong("$key$POSITION", -2), position)
-            if (same && !store.contains("$key$AT")) return
+            // Repeated end/stop events must not outrank a later rewatch on another device.
+            if (same && (position == WATCHED || !store.contains("$key$AT"))) return
             val edit =
                 store
                     .edit()
@@ -177,7 +184,9 @@ class PlaybackProgress(
                     .putLong("$key$LATEST", recordedAt)
                     .remove("$key$MANUAL")
             if (!same) edit.putLong("$key$AT", recordedAt)
-            if (changed) edit.remove("$key$SEEN").remove("$key$ECHO")
+            val outstanding = if (changed) 0L else finishes(key)
+            edit.putLong("$key$FINISHES", outstanding + if (!same && position == WATCHED) 1 else 0)
+            if (changed) edit.remove("$key$SEEN").remove("$key$ECHO").remove("$key$TARGET")
             if (!edit.commit()) Log.w("Bookmarks", "Could not persist playback position")
         }
     }
@@ -198,6 +207,8 @@ class PlaybackProgress(
                     edit
                         .putLong("$key$POSITION", if (watched) WATCHED else 0)
                         .putLong("$key$MANUAL", now)
+                        .remove("$key$FINISHES")
+                        .remove("$key$TARGET")
                         .remove("$key$AT")
                         .remove("$key$LATEST")
                         .remove("$key$SEEN")
@@ -232,15 +243,50 @@ class PlaybackProgress(
             val key = "$prefix$titleId"
             val (since, at, position, guid) = synchronized(LOCK) { pending(key) } ?: return null
             if (at > throughMs) return null
-            val remote = read()
+            var remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
             if (guid != remote.guid) return null
-            val newer = newer(key, remote, at)
+            var newer = newer(key, remote, at)
+            while (true) {
+                // Persist the expected count before a non-idempotent scrobble. If the server applied
+                // it but the reply was lost, the next read acknowledges that finish without another write.
+                val target =
+                    synchronized(LOCK) {
+                        if (pending(key)?.since != since || pending(key)?.guid != guid) return null
+                        if (finishes(key) == 0L) break
+                        val attempted = store.getLong("$key$TARGET", -1)
+                        if (attempted >= 0) {
+                            attempted
+                        } else {
+                            if (newer) break
+                            val count = remote.playCount + 1L
+                            if (!store.edit().putLong("$key$TARGET", count).commit()) return null
+                            count
+                        }
+                    }
+                if (remote.playCount < target) {
+                    if (newer) break
+                    send(Unsent.Watched(at))
+                    remote = read()
+                    if (remote.guid != guid || remote.playCount < target) return null
+                } else if (newer && remote.offsetMs != 0L) {
+                    break
+                }
+                synchronized(LOCK) {
+                    if (pending(key)?.guid != guid) return null
+                    val edit = store.edit().remove("$key$TARGET").putLong("$key$FINISHES", finishes(key) - 1)
+                    remote.lastViewedAtMs?.let {
+                        edit.putLong("$key$SEEN", it).putStringSet("$key$ECHO", setOf("0"))
+                    }
+                    if (!edit.commit()) return null
+                }
+                newer = false
+            }
             val after =
-                if (newer) {
+                if (newer || position == WATCHED) {
                     remote
                 } else {
-                    send(if (position == WATCHED) Unsent.Watched(at) else Unsent.Position(position, at))
+                    send(Unsent.Position(position, at))
                     read()
                 }
             synchronized(LOCK) {
@@ -265,7 +311,20 @@ class PlaybackProgress(
                 val current = local.since == since && samePlace(local.position, position) && (!newer || local.at == at)
                 val confirmed = newer || position == WATCHED || after.offsetMs == position
                 if (current && confirmed) {
-                    if (newer) edit.putLong("$key$POSITION", after.offsetMs)
+                    if (newer) {
+                        edit
+                            .putLong(
+                                "$key$POSITION",
+                                if (after.watched &&
+                                    after.offsetMs == 0L
+                                ) {
+                                    WATCHED
+                                } else {
+                                    after.offsetMs
+                                },
+                            ).remove("$key$TARGET")
+                            .remove("$key$FINISHES")
+                    }
                     edit.remove("$key$AT")
                 }
                 if (!edit.commit()) Log.w("Bookmarks", "Could not persist progress acknowledgement")
@@ -274,17 +333,33 @@ class PlaybackProgress(
             !newer
         }
 
-    private companion object {
+    companion object {
+        /** Read the same length-prefixed viewer keys used by the journal, even after file deletion. */
+        fun pendingServers(context: Context): Set<String> =
+            context
+                .getSharedPreferences(
+                    "playback-progress",
+                    Context.MODE_PRIVATE,
+                ).all.keys
+                .mapNotNullTo(mutableSetOf()) { key ->
+                    if (!key.endsWith(AT)) return@mapNotNullTo null
+                    val length = key.substringBefore(':').toIntOrNull() ?: return@mapNotNullTo null
+                    val rest = key.substringAfter(':').removeSuffix(AT)
+                    if (length in 1 until rest.length) rest.take(length) else null
+                }
+
         /** One journal file, written by the player and by whoever drains it on connect. */
-        val LOCK = Any()
-        val syncLocks = ConcurrentHashMap<String, Any>()
-        const val LATEST = ":latest"
-        const val POSITION = ":position"
-        const val AT = ":at"
-        const val MANUAL = ":manual"
-        const val SEEN = ":seen"
-        const val GUID = ":guid"
-        const val ECHO = ":echo"
-        const val WATCHED = -1L
+        private val LOCK = Any()
+        private val syncLocks = ConcurrentHashMap<String, Any>()
+        private const val LATEST = ":latest"
+        private const val FINISHES = ":finishes"
+        private const val TARGET = ":target"
+        private const val POSITION = ":position"
+        private const val AT = ":at"
+        private const val MANUAL = ":manual"
+        private const val SEEN = ":seen"
+        private const val GUID = ":guid"
+        private const val ECHO = ":echo"
+        private const val WATCHED = -1L
     }
 }

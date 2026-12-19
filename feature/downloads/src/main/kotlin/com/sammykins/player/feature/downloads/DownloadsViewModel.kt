@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -26,6 +25,7 @@ import com.sammykins.player.core.downloads.offlineTitle
 import com.sammykins.player.playback.PlaybackProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -42,6 +43,7 @@ import java.security.MessageDigest
 class DownloadsViewModel(
     private val downloads: Downloads,
     context: Context,
+    checkServer: () -> Unit,
 ) : ViewModel() {
     private val armed = MutableStateFlow<Int?>(null)
 
@@ -56,12 +58,12 @@ class DownloadsViewModel(
     private val refresh = MutableStateFlow(0)
 
     val state: StateFlow<DownloadsState> =
-        combine(downloads.all, online(context.applicationContext), refresh) { list, online, _ ->
+        combine(downloads.all, online(context.applicationContext, checkServer), refresh) { list, online, _ ->
             if (posterKeys.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })) {
                 posters.keys.retainAll(posterKeys.values.toSet())
             }
             DownloadsState.Ready(
-                rows = list.map { it.toRow() }.grouped(),
+                rows = list.filter { online || it.state is DownloadState.Ready }.map { it.toRow() }.grouped(),
                 storage = storage(list),
                 offline = !online,
             )
@@ -211,31 +213,36 @@ private fun DownloadFailure.toReason() =
         DownloadFailure.Storage -> FailureReason.Storage
     }
 
-/** Whether the box has a network that reaches the internet. */
-private fun online(context: Context): Flow<Boolean> =
+/** A LAN may reach the server without internet, and a working internet connection may not reach home. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private fun online(
+    context: Context,
+    checkServer: () -> Unit,
+): Flow<Boolean> =
     callbackFlow {
         val manager = context.getSystemService(ConnectivityManager::class.java)
-
-        fun current() =
-            manager
-                .getNetworkCapabilities(
-                    manager.activeNetwork,
-                )?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ==
-                true
         val callback =
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    trySend(true)
+                    trySend(network)
                 }
 
                 override fun onLost(network: Network) {
-                    trySend(current())
+                    trySend(manager.activeNetwork)
                 }
             }
-        trySend(current())
         manager.registerDefaultNetworkCallback(callback)
+        trySend(manager.activeNetwork)
         awaitClose { manager.unregisterNetworkCallback(callback) }
-    }.distinctUntilChanged()
+    }.distinctUntilChanged().transformLatest { network ->
+        emit(false)
+        if (network != null) {
+            while (true) {
+                emit(runCatching { checkServer() }.isSuccess)
+                delay(15_000)
+            }
+        }
+    }
 
 /** The Downloads screen with its view model. [onPlay] opens a ready download in the player. */
 @Composable
@@ -244,10 +251,11 @@ fun DownloadsRoute(
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    checkServer: () -> Unit,
     onPlay: (Int) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val model = viewModel { DownloadsViewModel(downloads, context) }
+    val model = viewModel { DownloadsViewModel(downloads, context, checkServer) }
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()

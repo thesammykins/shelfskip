@@ -1,7 +1,6 @@
 package com.sammykins.player.feature.player
 
 import android.content.Context
-import com.sammykins.player.model.TitleKind
 import com.sammykins.player.party.Alignment
 import com.sammykins.player.party.Connection
 import com.sammykins.player.party.LocalOriginal
@@ -28,14 +27,13 @@ internal class PartyPlayback(
     private val index: Int,
 ) : AutoCloseable {
     private val part = original.part
-    private val show = (original.details.title.kind as? TitleKind.Episode)?.showId
     val engine =
         OriginalPlayback(
             context,
             server.stream(part),
             output = output.copy(speed = PlaybackSpeed.Normal),
             languages = LanguagePreferences(context, server.storageId).defaults,
-            showTracks = show?.let { ShowTrackPreferences(context, server.storageId, it) },
+            showTracks = ShowTrackPreferences(context, server.storageId, original.details.title),
             autoplay = false,
         )
 

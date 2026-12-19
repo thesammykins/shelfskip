@@ -79,14 +79,17 @@ class PlexWatchlist internal constructor(
                 .addPathSegments("actions/$action")
                 .addQueryParameter("ratingKey", id.value)
                 .build()
-        execute(Request.Builder().url(url).put("".toRequestBody())) { request ->
-            device.http.newCall(request).execute().use {
-                if (!it.isSuccessful) throw PlexHttpException(it.code)
+        try {
+            execute(Request.Builder().url(url).put("".toRequestBody())) { request ->
+                device.http.newCall(request).execute().use {
+                    if (!it.isSuccessful) throw PlexHttpException(it.code)
+                }
             }
+            if (contains(id) != listed) throw IOException("Plex did not confirm the Watchlist change")
+        } finally {
+            // Discover may have applied the change even if the reply never arrived.
+            revision.update { it + 1 }
         }
-        if (contains(id) != listed) throw IOException("Plex did not confirm the Watchlist change")
-        // The viewer can already be back on Home by the time Discover answers.
-        revision.update { it + 1 }
     }
 }
 

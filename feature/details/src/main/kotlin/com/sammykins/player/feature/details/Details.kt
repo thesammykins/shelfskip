@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -71,6 +73,7 @@ import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.CatalogTheme
+import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DetailHero
 import com.sammykins.player.core.designsystem.DetailShell
@@ -91,13 +94,14 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.Popover
+import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
 import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
-import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
@@ -123,6 +127,9 @@ import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.playback.LanguagePreferences
+import com.sammykins.player.playback.SeriesAudio
+import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.playback.screenOutput
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +144,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.IOException
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
 internal sealed interface DetailsState {
@@ -790,6 +798,7 @@ fun DetailsRoute(
                 },
                 info,
                 { info = it },
+                serverId,
                 Episodes(
                     select = { index ->
                         val ready = model.state as? DetailsState.Ready
@@ -894,6 +903,7 @@ internal fun DetailsScreen(
     screenOutput: (MediaPart) -> String,
     info: Boolean,
     showInfo: (Boolean) -> Unit,
+    serverId: String,
     episodes: Episodes = Episodes(),
     pickVersion: Boolean = false,
     onPickVersion: () -> Unit = {},
@@ -901,6 +911,7 @@ internal fun DetailsScreen(
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
     onMark: ((Title) -> Unit)? = {},
     allowDownload: Boolean = true,
+    originalOnly: MediaPart? = null,
     restoringExtra: Boolean = false,
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
@@ -953,8 +964,9 @@ internal fun DetailsScreen(
                             }
                         }
                     }
-                    val download = part?.let { downloadState(it, downloadQuality) }
-                    val downloadSize = downloadQuality.estimate(title.durationMs, part?.size ?: 0)
+                    val source = originalOnly ?: part
+                    val download = source?.let { downloadState(it, downloadQuality) }
+                    val downloadSize = downloadQuality.estimate(title.durationMs, source?.size ?: 0)
                     val focus = remember { FocusRequester() }
                     val play = remember { FocusRequester() }
                     val show = title.kind is TitleKind.Show
@@ -984,9 +996,7 @@ internal fun DetailsScreen(
                                 }
                                 add(refresh)
                             }
-                        PlayerDialog(onDismissRequest = { more = false }) {
-                            MoreActions(title.name, choices) { more = false }
-                        }
+                        TitleActions(title, serverId, choices) { more = false }
                     }
                     val actions =
                         buildList {
@@ -1028,8 +1038,8 @@ internal fun DetailsScreen(
                                 }
                             val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
-                            if (part != null && allowDownload) {
-                                if (versions.size > 1) {
+                            if (source != null && allowDownload) {
+                                if (versions.size > 1 && originalOnly == null) {
                                     add(
                                         ButtonAction(
                                             "Download",
@@ -1039,7 +1049,7 @@ internal fun DetailsScreen(
                                             cue = Cue.Open,
                                         ),
                                     )
-                                } else if ((part.size ?: 0) > 0) {
+                                } else if ((source.size ?: 0) > 0) {
                                     add(
                                         ButtonAction(
                                             when (download) {
@@ -1053,7 +1063,13 @@ internal fun DetailsScreen(
                                                 DownloadState.Unavailable -> "Unavailable"
                                             },
                                             {
-                                                picker = VersionAction.Download
+                                                if (originalOnly !=
+                                                    null
+                                                ) {
+                                                    onDownload(title, originalOnly, DownloadQuality.Original)
+                                                } else {
+                                                    picker = VersionAction.Download
+                                                }
                                             },
                                             if (download is DownloadState.Ready) {
                                                 PlayerIcons.DownloadDone
@@ -1113,7 +1129,7 @@ internal fun DetailsScreen(
                             }
                         }
                     if (info) {
-                        MediaInfo(state.details, part, screenOutput) { showInfo(false) }
+                        Popover { MediaInfo(state.details, part, screenOutput) { showInfo(false) } }
                         return@Box
                     }
                     val header: @Composable () -> Unit = {
@@ -1246,20 +1262,73 @@ private fun Heading(
 }
 
 @Composable
+private fun TitleActions(
+    title: Title,
+    serverId: String,
+    choices: List<ButtonAction>,
+    close: () -> Unit,
+) {
+    val context = LocalContext.current
+    val preferences =
+        remember(serverId, title.id, title.guid) {
+            if (title.kind is TitleKind.Show) ShowTrackPreferences(context, serverId, title) else null
+        }
+    var audio by remember(preferences) { mutableStateOf(preferences?.seriesAudio) }
+    var picking by remember(preferences) { mutableStateOf(false) }
+    PlayerDialog(onDismissRequest = { if (picking) picking = false else close() }) {
+        val selected = audio
+        if (picking && selected != null && preferences != null) {
+            SeriesLanguageMenu(selected) {
+                preferences.setSeriesAudio(it)
+                audio = it
+                picking = false
+            }
+        } else {
+            MoreActions(title.name, choices, selected, { picking = true }, close)
+        }
+    }
+}
+
+private fun seriesLanguageName(choice: SeriesAudio) =
+    when (choice) {
+        SeriesAudio.FollowPlayback -> "Use playback setting"
+        SeriesAudio.Original -> "Original language"
+        is SeriesAudio.Language -> Locale.forLanguageTag(choice.code).displayLanguage
+    }
+
+@Composable
+private fun SeriesLanguageMenu(
+    selected: SeriesAudio,
+    choose: (SeriesAudio) -> Unit,
+) {
+    val choices =
+        remember {
+            listOf(SeriesAudio.FollowPlayback, SeriesAudio.Original) +
+                LanguagePreferences.orderedLanguages().map { SeriesAudio.Language(it) }
+        }
+    ChoiceMenu("Audio language", choices, selected, ::seriesLanguageName, choose = choose)
+}
+
+@Composable
 private fun MoreActions(
     name: String,
     choices: List<ButtonAction>,
+    audio: SeriesAudio?,
+    pickAudio: () -> Unit,
     close: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
     DialogPanel(name) {
+        if (audio != null) {
+            PreferenceRow("Audio language", seriesLanguageName(audio), pickAudio, Modifier.focusRequester(first))
+        }
         choices.forEachIndexed { i, choice ->
             PlayerButton(
                 ButtonAction(choice.label, {
                     close()
                     choice.onClick()
                 }, choice.icon, cue = choice.cue),
-                if (i == 0) Modifier.focusRequester(first) else Modifier,
+                if (audio == null && i == 0) Modifier.focusRequester(first) else Modifier,
             )
         }
         PlayerButton(ButtonAction("Back", close, cue = Cue.Back))
@@ -1278,7 +1347,7 @@ private fun MediaInfo(
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    Panel(Modifier.catalogInsets().widthIn(max = 800.dp)) {
+    Panel {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(
                 Modifier.weight(1f, fill = false).panelScroll(scroll),
@@ -1887,7 +1956,7 @@ private fun Example(
     DetailsScreen(state, {
     }, PlaybackQuality(), DownloadQuality.Original, { _, _ -> null }, { _, _, _ -> }, { _, _, _ -> }, {
         "1080p SDR on this screen"
-    }, info, {}, watchlist = membership.action {}, onTogether = {}, rows = {
+    }, info, {}, serverId = "preview", watchlist = membership.action {}, onTogether = {}, rows = {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             CastAndCrew(exampleCredits, null, { null }) {}
             MoreRows(sampleExtras, sampleRelated, { null }, { null }, {}, {})
@@ -2054,6 +2123,42 @@ private val episodeExample =
                 genres = emptyList(),
             ),
     )
+
+private class SeriesProfiles : PreviewParameterProvider<DisplayProfile> {
+    override val values = DisplayProfile.entries.asSequence()
+}
+
+@Preview(widthDp = 640, heightDp = 420)
+@Composable
+private fun SeriesActionsPreview(
+    @PreviewParameter(SeriesProfiles::class) profile: DisplayProfile,
+) = DialogPreview(profile = profile) {
+    MoreActions(
+        "Harbour Lights",
+        listOf(
+            ButtonAction("Mark watched", {
+            }),
+            ButtonAction("Refresh title", {}),
+        ),
+        SeriesAudio.FollowPlayback,
+        {},
+    ) {}
+}
+
+@Preview(widthDp = 540, heightDp = 480)
+@Composable
+private fun SeriesLanguagePreview(
+    @PreviewParameter(SeriesProfiles::class) profile: DisplayProfile,
+) = DialogPreview(profile = profile) {
+    SeriesLanguageMenu(SeriesAudio.Original) {}
+}
+
+@Preview(widthDp = 360, heightDp = 460, fontScale = 1.6f)
+@Composable
+private fun SeriesPhonePreview() =
+    DialogPreview(input = Input.Touch) {
+        MoreActions("Harbour Lights", listOf(ButtonAction("Refresh title", {})), SeriesAudio.Language("ja"), {}) {}
+    }
 
 @Preview(widthDp = 560, heightDp = 280)
 @Composable

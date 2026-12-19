@@ -10,6 +10,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -22,6 +23,7 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
+import com.sammykins.player.diagnostics.ReportSession
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
@@ -75,6 +77,7 @@ private fun Preview(
             onAskAtLaunch = {},
             onSwitchUser = {},
             onParty = {},
+            onAirPlay = {},
         )
     }
 }
@@ -109,7 +112,7 @@ private fun DefaultsPreview(
     )
 }
 
-/** Glass on, Tonal rail picked by name, the display pinned to Projector and passthrough off. */
+/** Glass on, Tonal rail picked by name, the display pinned to Projector, passthrough off and AirPlay on. */
 @Preview(device = TV)
 @Composable
 private fun ChangedPreview(
@@ -124,6 +127,7 @@ private fun ChangedPreview(
                 layout = LayoutSetting.TonalRail,
                 profile = ProfileSetting.Projector,
                 playback = PlaybackOutput(audioPassthrough = false),
+                airPlay = true,
             ),
             detected = DisplayProfile.Tv,
         ),
@@ -298,3 +302,58 @@ private fun PhoneDetailPreview() =
             }
         }
     }
+
+private val exampleReport =
+    """
+    Shelfskip diagnostic report
+    App: 0.1.268 (build 268)
+    Device: Example TV 4K, TV
+    Android: 14 (API 34), arm64-v8a
+    Display: 3840x2160 at 60 Hz
+    Events: 3, newest first, times in UTC
+
+    2026-12-19 03:10:02  playback failed  source=Stream  error=ERROR_CODE_IO_BAD_HTTP_STATUS  http=500  recovery=None  container=video/x-matroska  video=video/hevc  width=3840  height=2160  fps=24  range=Hdr10  audio=audio/eac3  channels=6  decoder=c2.example.hevc.decoder  passthrough=yes
+    2026-12-19 03:09:38  playback opened  provider=Plex
+    2026-12-19 02:48:03  app started
+    """.trimIndent()
+
+private val emptyReport = exampleReport.lineSequence().take(5).joinToString("\n") + "\nEvents: none recorded"
+
+@Composable
+private fun ReportExample(
+    profile: DisplayProfile,
+    state: ReportState,
+    input: Input = Input.Remote,
+) = PlayerTheme(profile, input = input) {
+    PlayerBackground {
+        Column(Modifier.padding(16.dp)) { ReportSection(state, {}) }
+    }
+}
+
+@Preview(widthDp = 700, heightDp = 460)
+@Composable
+private fun ReportPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = ReportExample(profile, ReportState.Ready(exampleReport, hasEvents = true))
+
+@Preview(widthDp = 700, heightDp = 460)
+@Composable
+private fun ReportSavedPreview() =
+    ReportExample(DisplayProfile.Tv, ReportState.Ready(emptyReport, hasEvents = false, note = ReportSession.Note.Saved))
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PhoneReportPreview() =
+    ReportExample(
+        DisplayProfile.Tv,
+        ReportState.Ready(exampleReport, hasEvents = true, note = ReportSession.Note.Copied),
+        Input.Touch,
+    )
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun ReportCodePreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = DialogPreview(profile = profile) {
+    PhoneCode("http://192.0.2.10:40000/0123456789abcdef0123456789abcdef")
+}

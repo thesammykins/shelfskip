@@ -10,7 +10,6 @@ import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.Title
-import com.sammykins.player.model.TitleKind
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
@@ -82,7 +81,7 @@ internal class PlayerModel(
         viewModelScope.launch {
             val found =
                 try {
-                    val title = initialTitle
+                    val title = playingTitle
                     server.locate(title.id, part.id, part.key, part.rendition, title.guid) as? Located.Found
                 } catch (e: CancellationException) {
                     throw e
@@ -110,16 +109,16 @@ internal class PlayerModel(
             original,
             startMs,
             output,
-            onMissing = if (server != null && streamPart != null) ({ recover(server, streamPart) }) else null,
-            languages = languages,
-            showTracks =
-                (title.kind as? TitleKind.Episode)?.showId?.let {
-                    ShowTrackPreferences(
-                        context,
-                        serverId,
-                        it,
-                    )
+            onMissing =
+                if (server != null &&
+                    streamPart != null
+                ) {
+                    ({ recover(server, replacement?.part ?: streamPart) })
+                } else {
+                    null
                 },
+            languages = languages,
+            showTracks = if (keepsPlace || jellyfin != null) ShowTrackPreferences(context, serverId, title) else null,
         )
     val state = engine.state
     var cast by mutableStateOf(castFor(qualities))
@@ -199,7 +198,10 @@ internal class PlayerModel(
                     journal.checkpoint(title.id, position, title.durationMs, at, title.guid)
                 }.filter { it.send }
                 .buffer(Channel.UNLIMITED)
-                .collect { server?.sync(journal, it.title.id, session, it.at) }
+                .collect {
+                    server?.sync(journal, it.title.id, session, it.at)
+                    if (it.title.id in journal.unsent()) bookmarkRetries.tryEmit(Unit)
+                }
         }
 
     init {

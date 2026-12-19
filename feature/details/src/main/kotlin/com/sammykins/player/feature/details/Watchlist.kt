@@ -36,6 +36,15 @@ internal class WatchlistModel(
     var membership by mutableStateOf(Membership.Pending)
         private set
     private var busy = false
+    private var revision = watchlist.changes.value
+
+    init {
+        viewModelScope.launch {
+            watchlist.changes.collect { current ->
+                if (current != revision) refresh()
+            }
+        }
+    }
 
     fun refresh() = request(null)
 
@@ -55,6 +64,7 @@ internal class WatchlistModel(
     private fun request(listed: Boolean?) {
         if (busy) return
         busy = true
+        revision = watchlist.changes.value
         membership = Membership.Pending
         viewModelScope.launch {
             val result =
@@ -63,13 +73,19 @@ internal class WatchlistModel(
                         if (listed == null) watchlist.contains(id) else listed.also { watchlist.set(id, it) }
                     }.getOrNull()
                 }
+            busy = false
+            // Each set publishes once. Another page may have finished a write while we were busy.
+            if (listed != null) revision++
+            if (revision != watchlist.changes.value) {
+                refresh()
+                return@launch
+            }
             membership =
                 when (result) {
                     true -> Membership.Listed
                     false -> Membership.Unlisted
                     null -> Membership.Failed
                 }
-            busy = false
         }
     }
 }

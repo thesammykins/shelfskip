@@ -23,6 +23,7 @@ android {
 
 dependencies {
     implementation(projects.core.designsystem)
+    implementation(projects.core.diagnostics)
     implementation(projects.core.downloads)
     implementation(projects.core.plex)
     implementation(projects.core.playback)
@@ -38,6 +39,7 @@ dependencies {
     implementation(projects.feature.collection)
     implementation(projects.feature.person)
     implementation(libs.google.cast)
+    implementation(libs.airkast.android)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)

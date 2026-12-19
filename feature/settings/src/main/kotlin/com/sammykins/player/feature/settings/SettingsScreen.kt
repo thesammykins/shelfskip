@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -40,7 +39,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DisplayProfile
@@ -61,7 +59,6 @@ import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.ScreenShell
 import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.ToolbarButton
-import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.DownloadQuality
@@ -90,6 +87,7 @@ internal enum class Category(
     Appearance(NavDestination("Appearance", PlayerIcons.Appearance)),
     Account(NavDestination("Account", PlayerIcons.Account)),
     Updates(NavDestination("App updates", PlayerIcons.Refresh)),
+    Report(NavDestination("Report a problem", PlayerIcons.Info)),
 }
 
 @Composable
@@ -117,10 +115,13 @@ internal fun SettingsScreen(
     homeSettings: (@Composable () -> Unit)? = null,
     onParty: (() -> Unit)? = null,
     onParties: (Boolean) -> Unit = {},
+    onAirPlay: ((Boolean) -> Unit)? = null,
     onAutoplay: (EpisodeAutoplay) -> Unit = {},
     onIntroSkip: (MarkerSkip) -> Unit = {},
     onCreditsSkip: (MarkerSkip) -> Unit = {},
     onUnmeteredDownloads: (Boolean) -> Unit = {},
+    report: ReportState? = null,
+    onReport: (ReportAction) -> Unit = {},
 ) {
     val cog = remember { FocusRequester() }
     val categories = remember { FocusRequester() }
@@ -152,6 +153,7 @@ internal fun SettingsScreen(
                         { editing = it },
                         showUpdates = onUpdate != null,
                         showDownloads = askAtLaunch != null,
+                        showReport = report != null,
                         credits = credits,
                     ) { category ->
                         val settings = state.settings
@@ -165,6 +167,11 @@ internal fun SettingsScreen(
                                     languages,
                                     onLanguages,
                                 )
+                                if (onAirPlay != null) {
+                                    ToggleRow("AirPlay (experimental)", settings.airPlay, {
+                                        onAirPlay(!settings.airPlay)
+                                    })
+                                }
                                 PlaybackCueRows(
                                     settings.cues,
                                     onAutoplay,
@@ -194,7 +201,7 @@ internal fun SettingsScreen(
                                     PreferenceRow("Home shelves", "Edit", { open = true })
                                     if (open) {
                                         val close = { open = false }
-                                        PlayerDialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+                                        PlayerDialog(close) {
                                             ShelfEditor(close, homeSettings)
                                         }
                                     }
@@ -219,6 +226,10 @@ internal fun SettingsScreen(
                             Category.Updates -> {
                                 if (onUpdate != null) UpdateSection(update, onUpdate) { editing = false }
                             }
+
+                            Category.Report -> {
+                                if (report != null) ReportSection(report, onReport)
+                            }
                         }
                     }
                 }
@@ -234,7 +245,7 @@ private fun ShelfEditor(
     content: @Composable () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    Panel(Modifier.catalogInsets().widthIn(max = 720.dp)) {
+    Panel {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlayerButton(ButtonAction("Back", close, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
@@ -256,6 +267,7 @@ internal fun SettingsPanes(
     onEdit: (Boolean) -> Unit,
     showUpdates: Boolean = true,
     showDownloads: Boolean = true,
+    showReport: Boolean = true,
     credits: FocusRequester? = null,
     content: @Composable (Category) -> Unit,
 ) {
@@ -320,6 +332,7 @@ internal fun SettingsPanes(
                         Category.entries.forEach { category ->
                             if (!showUpdates && category == Category.Updates) return@forEach
                             if (!showDownloads && category == Category.Downloads) return@forEach
+                            if (!showReport && category == Category.Report) return@forEach
                             val selected = category == current
                             val enter = {
                                 current = category
@@ -356,8 +369,14 @@ internal fun SettingsPanes(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .then(if (current == Category.Updates) Modifier else Modifier.panelScroll(detailScroll))
-                                .padding(horizontal = 10.dp, vertical = if (isTouch) 10.dp else 6.dp)
+                                .then(
+                                    // These two scroll their own text under a row that keeps focus.
+                                    if (current == Category.Updates || current == Category.Report) {
+                                        Modifier
+                                    } else {
+                                        Modifier.panelScroll(detailScroll)
+                                    },
+                                ).padding(horizontal = 10.dp, vertical = if (isTouch) 10.dp else 6.dp)
                                 .focusRequester(detail)
                                 .onFocusChanged {
                                     detailFocused = it.hasFocus

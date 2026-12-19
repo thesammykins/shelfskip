@@ -153,7 +153,7 @@ private fun DownloadsListPreview(
 private fun ShowsPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(Shows, InternalStorage, offline = true))
+    Preview(profile, DownloadsState.Ready(Shows, InternalStorage, offline = false))
 }
 
 @Preview(device = TV)
@@ -187,6 +187,13 @@ private fun TabletPreview() =
 @Composable
 private fun ConfirmTouchPreview() = DialogPreview(input = Input.Touch) { DeleteConfirmation(Rows.first(), {}, {}) }
 
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun DeleteEpisodePreview() =
+    DialogPreview {
+        DeleteConfirmation(Rows.first().copy(title = "Coastlines · Season 1 · E06 · Across the Southern Ocean"), {}, {})
+    }
+
 @Preview(device = TV)
 @Composable
 private fun MeteredTvPreview(
@@ -209,11 +216,18 @@ private fun DeleteArmedPreview(
 private fun OfflinePreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    val paused =
-        Rows.map {
-            if (it.status is RowStatus.Downloading) it.copy(status = RowStatus.Failed(FailureReason.Network)) else it
-        }
-    Preview(profile, DownloadsState.Ready(paused, InternalStorage, offline = true))
+    Preview(
+        profile,
+        DownloadsState.Ready(Shows.filter { it.status == RowStatus.Ready }, InternalStorage, offline = true),
+    )
+}
+
+@Preview(device = TV)
+@Composable
+private fun OfflineEmptyPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) {
+    Preview(profile, DownloadsState.Ready(emptyList(), InternalStorage.copy(downloadsBytes = 0), offline = true))
 }
 
 @Preview(device = TV)

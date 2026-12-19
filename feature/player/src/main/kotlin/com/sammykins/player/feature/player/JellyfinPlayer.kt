@@ -106,7 +106,14 @@ fun JellyfinPlayer(
                         ?.format
                 val version = state.details.versions.first { it.parts.singleOrNull()?.id == part.id }
                 PlayerRoute(
-                    Original.Stream(source.url, source.calls, part.roles, source.subtitles, video),
+                    Original.Stream(
+                        source.url,
+                        source.calls,
+                        part.roles,
+                        source.subtitles,
+                        video,
+                        part.originalLanguage,
+                    ),
                     state.details.title,
                     offset,
                     server.storageId,

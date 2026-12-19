@@ -28,7 +28,7 @@ fun Jellyfin.open(
         info.rows("MediaSources").firstOrNull {
             it.text("Id") == part.id && it.text("SupportsDirectPlay") == "true" && it.text("RequiresOpening") != "true"
         } ?: throw IOException("Jellyfin cannot play this original")
-    return JellyfinPlayback(this, source.part(item), info.required("PlaySessionId"))
+    return JellyfinPlayback(this, source.part(item, part.originalLanguage), info.required("PlaySessionId"))
 }
 
 class JellyfinPlayback internal constructor(

@@ -175,7 +175,7 @@ fun HomeRoute(
         HomeScreen(
             state = display,
             layout = layout,
-            emptyMessage = if (state is HomeState.Hubs) "Choose Home shelves in Settings → Appearance." else null,
+            emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { state is HomeState.Hubs },
             destinations = destinations,
             selected = selected,
             onSelect = onSelect,

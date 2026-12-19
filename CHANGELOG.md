@@ -1,5 +1,17 @@
 # Shelfskip changes
 
+## [0.1.286](https://github.com/thesammykins/shelfskip/releases/tag/build-286) (Android)
+
+- Try [AirPlay](docs/android.md#plex-airplay-experimental) with Plex and a Mac. It’s off by default under **Settings → Playback**. Apple TV remains untested.
+- Plex Watchlist now refreshes on Home and Details if you leave before a change finishes, even when Plex applies the change but its reply gets lost.
+- You can delete a saved video while another file downloads. If a replacement Plex file goes missing, Shelfskip checks its current location instead of reopening the same broken link.
+- [Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin. Downloads shows only playable files when your server is unreachable. Your position and watched status sync to the same viewer when you reconnect.
+- [More](docs/android.md#more) groups Downloads, Profiles and Settings, plus Watchlist and Party when enabled on Plex. Home, Library and Search stay in place.
+- [Report a problem](docs/android.md#report-a-problem) in Settings shows a diagnostic report you can attach to a bug report: device model, Android and Shelfskip versions, and recent errors with the formats involved. It stays on your device until you share, copy or save it. On TV, send it to a phone on the same Wi-Fi or save it to Downloads.
+- [Find a nearby Jellyfin server](docs/android.md#local-jellyfin-setup) or enter a private IP address. Shelfskip tries HTTPS first for a bare IP and asks before using HTTP. Choose **Custom address** for a domain, port or base path.
+- Sign-in, Profiles and menus adapt to their contents and the available screen space. Short confirmations stay compact, and longer lists scroll.
+- Plex and Jellyfin prefer original audio when identified and remember your audio choice on this device. Set a language in **Settings → Playback → Audio language** or on a series page under **More actions → Audio language**. Switching languages in an episode offers to update the series once. Subtitle settings stay separate.
+
 ## [0.1.268](https://github.com/thesammykins/shelfskip/releases/tag/build-268) (Android)
 
 - Open [Profiles](docs/android.md#profiles) to switch Plex Home users or add a Jellyfin viewer. On TV, focus the icon to see its label. On touch screens, tap once.

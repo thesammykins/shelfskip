@@ -1,7 +1,8 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,7 +60,7 @@ private fun WatchedChoices(
     onSeasons: (() -> Unit)?,
     select: (Boolean) -> Unit,
 ) {
-    DialogPanel(name, Modifier.widthIn(max = 380.dp)) {
+    DialogPanel(name, Modifier.width(IntrinsicSize.Max)) {
         if (state == WatchState.Saving) {
             Loading()
         } else {

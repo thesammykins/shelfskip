@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -88,7 +90,10 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
-/** One scrollable page, with the artwork in the row rather than repeated above it. */
+// Home, Library and Search always lead the catalogue. Keep the provider's original indices for routing.
+private const val MORE_INDEX = 3
+private val More = NavDestination("More", PlayerIcons.More)
+
 @Composable
 fun ScreenShell(
     destinations: List<NavDestination>,
@@ -96,6 +101,36 @@ fun ScreenShell(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     selectedFocus: FocusRequester = remember { FocusRequester() },
+    content: @Composable () -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val tabs =
+        remember(destinations) {
+            if (destinations.size > MORE_INDEX) destinations.take(MORE_INDEX) + More else destinations
+        }
+    NavigationShell(tabs, selected.coerceAtMost(MORE_INDEX), { index ->
+        if (index == MORE_INDEX) expanded = true else onSelect(index)
+    }, selectedFocus, modifier, content)
+    if (expanded && destinations.size > MORE_INDEX) {
+        MoreMenu(
+            destinations.drop(MORE_INDEX),
+            selected - MORE_INDEX,
+            onDismiss = { expanded = false },
+            onSelect = {
+                expanded = false
+                onSelect(it + MORE_INDEX)
+            },
+        )
+    }
+}
+
+@Composable
+private fun NavigationShell(
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    selectedFocus: FocusRequester,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     if (touch()) {
@@ -122,8 +157,7 @@ fun ScreenShell(
                 destination,
                 selected = index == selected,
                 onClick = { onSelect(index) },
-                labelled = labelled && !destination.iconOnly,
-                focused = index == focusedNav,
+                labelled = labelled,
                 modifier =
                     (
                         if (index == selected) {
@@ -144,7 +178,7 @@ fun ScreenShell(
     val rail: @Composable () -> Unit = {
         NavRail(
             focused =
-                focusedNav?.takeUnless { destinations[it].iconOnly }?.let { index ->
+                focusedNav?.let { index ->
                     navPlaces[index]?.let { destinations[index].label to it }
                 },
             modifier = navModifier,
@@ -295,18 +329,14 @@ fun PlayerShell(
             }
         }
         if (sheet != null) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(horizontal = profile.safeHorizontal, vertical = profile.safeVertical),
-            ) { sheet() }
+            Popover(Modifier.align(Alignment.CenterEnd).offset(x = -profile.safeHorizontal), sheet)
         }
         Box(
             Modifier
                 .align(Alignment.BottomEnd)
                 .padding(horizontal = profile.safeHorizontal, vertical = profile.safeVertical),
         ) { corner() }
-        if (notice != null) Box(Modifier.align(Alignment.Center)) { notice() }
+        if (notice != null) Popover(Modifier.align(Alignment.Center), notice)
     }
 }
 
@@ -393,7 +423,7 @@ private fun BackdropShell(
     Column(Modifier.fillMaxSize().padding(profile.safeHorizontal, profile.safeVertical)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val scale = LocalDensity.current.fontScale
-            val labelled = scale < 1.4f && maxWidth >= (66.dp + 60.dp * scale) * (count - 1) + 58.dp
+            val labelled = maxWidth >= (66.dp + 60.dp * scale) * count
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BoxWithConstraints(Modifier.weight(1f)) {
                     if (labelled && maxWidth >= 54.dp + 82.dp * scale) ShelfskipMark()

@@ -1,6 +1,9 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,28 +35,123 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
+
+/** Measure against the available window, including when it shrinks for the keyboard. */
+@Composable
+fun Modifier.popoverSize(): Modifier {
+    if (touch()) return catalogInsets().widthIn(max = 640.dp)
+    return layout { measurable, constraints ->
+        val width = constraints.constrainWidth((constraints.maxWidth * 0.7f).roundToInt())
+        val height = (constraints.maxHeight * 0.88f).roundToInt().coerceAtLeast(constraints.minHeight)
+        val child = measurable.measure(constraints.copy(maxWidth = width, maxHeight = height))
+        layout(child.width, child.height) { child.place(0, 0) }
+    }
+}
+
+@Composable
+fun Popover(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier.popoverSize()) {
+        // Scale controls, spacing and type together, independently of the user's text size.
+        val scale = if (touch()) 1f else (maxWidth / 672.dp).coerceIn(0.9f, 1.25f)
+        val base = LocalDensity.current
+        val density = remember(base, scale) { Density(base.density * scale, base.fontScale) }
+        CompositionLocalProvider(LocalPopover provides true, LocalDensity provides density, content = content)
+    }
+}
+
+/** Reserve room for the label before the user starts typing. Never resize with each keystroke. */
+@Composable
+fun Modifier.popoverFieldWidth(): Modifier {
+    val size = PlayerTheme.type.label.fontSize
+    val label = with(LocalDensity.current) { size.toDp() }
+    return width((label * 26 + 48.dp).coerceAtLeast(360.dp))
+}
+
+/** Include off-screen labels so scrolling never changes the list width. */
+@Composable
+fun Modifier.popoverListWidth(labels: List<String>): Modifier {
+    val measurer = rememberTextMeasurer()
+    val style = PlayerTheme.type.title
+    val longest =
+        remember(measurer, style, labels) {
+            labels.maxOfOrNull { measurer.measure(it, style, softWrap = false).size.width } ?: 0
+        }
+    // Outer gutters, row padding and an icon with a gap at each end of a server row.
+    val preferred = with(LocalDensity.current) { longest.toDp() } + 144.dp
+    return width(preferred.coerceAtLeast(if (touch()) 272.dp else 352.dp))
+}
+
+/** Keep actions together when they fit, otherwise give each its own full-width row. */
+@Composable
+fun PopoverActions(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { actions, constraints ->
+        val gap = 12.dp.roundToPx()
+        val gaps = gap * (actions.size - 1).coerceAtLeast(0)
+        val width = actions.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + gaps
+        val stack = width > constraints.maxWidth
+        val bounds = if (stack) constraints.copy(minWidth = constraints.maxWidth) else constraints.copy(minWidth = 0)
+        val buttons = actions.map { it.measure(bounds) }
+        val height = if (stack) buttons.sumOf { it.height } + gaps else buttons.maxOfOrNull { it.height } ?: 0
+        layout(constraints.constrainWidth(width), height) {
+            var offset = 0
+            buttons.forEach { button ->
+                if (stack) {
+                    button.placeRelative(0, offset)
+                    offset += button.height + gap
+                } else {
+                    button.placeRelative(offset, (height - button.height) / 2)
+                    offset += button.width + gap
+                }
+            }
+        }
+    }
+}
 
 /** Dialogs have a separate Android view and focus manager, but share the activity's voice. */
 @Composable
 fun PlayerDialog(
     onDismissRequest: (() -> Unit)?,
-    properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit,
 ) {
     val feedback = PlayerTheme.feedback
+    val dismiss = {
+        if (onDismissRequest != null) {
+            feedback.play(Cue.Back)
+            onDismissRequest()
+        }
+    }
     Dialog(
-        onDismissRequest = {
-            if (onDismissRequest != null) {
-                feedback.play(Cue.Back)
-                onDismissRequest()
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        FeedbackWindow {
+            Box(contentAlignment = Alignment.Center) {
+                // The safe margins are inside the dialog window, outside the panel.
+                if (touch() && onDismissRequest != null) {
+                    Box(Modifier.matchParentSize().pointerInput(dismiss) { detectTapGestures { dismiss() } })
+                }
+                Popover(content = content)
             }
-        },
-        properties = properties,
-    ) { FeedbackWindow(content) }
+        }
+    }
 }
 
 /** A short question or set of actions. Even the title can scroll away to leave room for large text. */
@@ -62,10 +161,10 @@ fun DialogPanel(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Panel(modifier.widthIn(max = 488.dp)) {
+    Panel(modifier) {
         Column(
-            Modifier.panelScroll().padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.panelScroll().padding(horizontal = 24.dp, vertical = if (touch()) 16.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             PlayerText(title, style = PlayerTheme.type.headline)
             content()
@@ -80,12 +179,12 @@ fun MenuPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Panel(modifier.width(380.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Panel(modifier) {
+        Column(Modifier.padding(if (touch()) 16.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayerText(
                 title,
                 Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                PlayerTheme.type.title,
+                if (touch()) PlayerTheme.type.title else PlayerTheme.type.shelf,
                 maxLines = 2,
             )
             content()
@@ -108,16 +207,17 @@ fun <T> ChoiceMenu(
     val peek = with(LocalDensity.current) { 32.dp.roundToPx() }
     val list = rememberLazyListState(initial, if (initial > 0) -peek else 0)
     val focus = remember { FocusRequester() }
-    MenuPanel(title, modifier) {
+    val labels = choices.map(name)
+    MenuPanel(title, modifier.popoverListWidth(labels + title)) {
         LazyColumn(
-            Modifier.heightIn(max = 360.dp).frostedEdges(list, vertical = true),
+            Modifier.frostedEdges(list, vertical = true),
             state = list,
             contentPadding = PaddingValues(vertical = focusRoom),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             itemsIndexed(choices) { index, option ->
                 ChoiceRow(
-                    name(option),
+                    labels[index],
                     null,
                     option == selected,
                     { choose(option) },
@@ -179,7 +279,7 @@ fun ChoiceRow(
     SelectSurface(
         selected,
         onClick,
-        modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier.fillMaxWidth().heightIn(min = if (touch()) 48.dp else 64.dp),
         shape = selectShape(shape),
         colors =
             selectColors(
@@ -202,12 +302,16 @@ fun ChoiceRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (selected) Icon(PlayerIcons.Check, null, Modifier.size(20.dp)) else Spacer(Modifier.size(20.dp))
-                val stack = touch() || LocalDensity.current.fontScale > 1.3f
-                Column(Modifier.weight(1f)) {
-                    PlayerText(label, style = PlayerTheme.type.label)
-                    if (stack && detail != null) PlayerText(detail, style = PlayerTheme.type.caption)
+                FlowRow(
+                    Modifier.weight(1f),
+                    maxItemsInEachRow = if (touch()) 1 else 2,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val gap = if (detail == null || touch()) 0.dp else 12.dp
+                    PlayerText(label, Modifier.padding(end = gap), PlayerTheme.type.label)
+                    if (detail != null) PlayerText(detail, style = PlayerTheme.type.caption)
                 }
-                if (!stack && detail != null) PlayerText(detail, style = PlayerTheme.type.caption)
             }
         }
     }

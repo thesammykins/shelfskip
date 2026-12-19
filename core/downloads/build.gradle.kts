@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(projects.core.model)
+    implementation(projects.core.diagnostics)
     implementation(libs.androidx.room.runtime)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

@@ -66,6 +66,7 @@ internal fun <T> List<T>.mergedTitle(read: (T) -> Title): Title {
     return title.copy(
         offsetMs = latest.offsetMs.coerceAtMost(title.durationMs),
         watched = latest.watched,
+        playCount = latest.playCount,
         lastViewedAtMs = latest.lastViewedAtMs,
     )
 }

@@ -78,7 +78,7 @@ internal fun PlaybackSection(
         "Audio language",
         languages.audio,
         ::languageOptions,
-        ::languageName,
+        { if (it == null) "Original language" else languageName(it) },
     ) { onLanguages(languages.copy(audio = it)) }
     ToggleRow("Match frame rate", playback.matchFrameRate, {
         onPlayback(playback.copy(matchFrameRate = !playback.matchFrameRate))
@@ -120,10 +120,7 @@ internal fun SubtitleSection(
 
 private fun languageName(code: String?) = code?.let { Locale.forLanguageTag(it).displayLanguage } ?: "Automatic"
 
-private fun languageOptions(): List<String?> {
-    val first = listOf(null, Locale.getDefault().language, "en").distinct()
-    return first + (LanguagePreferences.languages - first.toSet()).sortedBy(::languageName)
-}
+private fun languageOptions(): List<String?> = listOf(null) + LanguagePreferences.orderedLanguages()
 
 @Composable
 internal fun PlaybackCueRows(

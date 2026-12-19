@@ -26,9 +26,14 @@ import com.sammykins.player.core.downloads.openDownloads
 import com.sammykins.player.core.downloads.originalPart
 import com.sammykins.player.core.downloads.sourceStamp
 import com.sammykins.player.core.downloads.titleAndPart
+import com.sammykins.player.diagnostics.Area
+import com.sammykins.player.diagnostics.DiagnosticLog
+import com.sammykins.player.diagnostics.Diagnostics
 import com.sammykins.player.feature.onboarding.PlexSession
+import com.sammykins.player.feature.onboarding.savedJellyfin
 import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.JellyfinError
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.playback.ShowTrackPreferences
@@ -45,6 +50,7 @@ import okhttp3.Call
 import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 
 abstract class MediaApplication :
@@ -95,14 +101,34 @@ abstract class MediaApplication :
 
     override fun onCreate() {
         super.onCreate()
+        recordDiagnostics()
         ShowTrackPreferences.preload(this)
         plexServer = { id -> withContext(Dispatchers.IO) { session.server(id) } }
+    }
+
+    /**
+     * Keeps the local record behind the report a person can choose to share. A crash is written
+     * before the system's own handler ends the process.
+     */
+    private fun recordDiagnostics() {
+        val log = DiagnosticLog(File(filesDir, "diagnostics/events"))
+        Diagnostics.log = log
+        val next = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                log.recordNow(Area.App, "crash") { thrown(error) }
+            } catch (_: Throwable) {
+                // The crash being reported matters more than the note about it.
+            }
+            next?.uncaughtException(thread, error)
+        }
+        log.record(Area.App, "started")
     }
 
     /** Theme, layout and display profile. MainActivity themes from it; the Settings screen edits it. */
     val settings: PlayerSettings by lazy { PlayerSettings(this) }
 
-    override val downloadEngine: DownloadEngine by lazy { openDownloads(this, plexOriginals()) }
+    override val downloadEngine: DownloadEngine by lazy { openDownloads(this, originals()) }
     private val libraries = mutableMapOf<String, Downloads>()
 
     fun downloads(storageId: String): Downloads =
@@ -110,17 +136,33 @@ abstract class MediaApplication :
             Downloads(this, downloadEngine, storageId) { settings.values.first().unmeteredDownloads }
         }
 
-    override fun downloadSource(network: Network): OriginalSource = plexOriginals(network)
+    override fun downloadSource(network: Network): OriginalSource = originals(network)
 
-    private fun plexOriginals(network: Network? = null) =
+    private fun originals(network: Network? = null) =
         OriginalSource { original, offset, snapshot ->
             try {
+                if (original.serverId.startsWith("jellyfin_")) {
+                    val saved =
+                        savedJellyfin(original.serverId) ?: throw DownloadSourceFailure(DownloadFailure.SignInRequired)
+                    val server =
+                        network?.let { saved.onNetwork(it.socketFactory) { host -> it.getAllByName(host).toList() } }
+                            ?: saved
+                    return@OriginalSource server.openOriginal(original, offset, snapshot)
+                }
                 val connected = plexServer?.invoke(original.serverId) ?: throw PlexSignInRequired()
                 val server =
                     network?.let { connected.onNetwork(it.socketFactory) { host -> it.getAllByName(host).toList() } }
                         ?: connected
                 if (server.storageId != original.serverId) throw PlexSignInRequired()
                 openDownload(server, original, offset, snapshot)
+            } catch (error: JellyfinError) {
+                if (error.status == 401) throw DownloadSourceFailure(DownloadFailure.SignInRequired)
+                if (error.status in 400..499 &&
+                    error.status != 429
+                ) {
+                    throw DownloadSourceFailure(DownloadFailure.ServerRejected)
+                }
+                throw error
             } catch (_: ConversionRefused) {
                 throw DownloadSourceFailure(DownloadFailure.ConversionRefused)
             } catch (_: PlexSignInRequired) {
@@ -132,6 +174,35 @@ abstract class MediaApplication :
                 throw error
             }
         }
+
+    private fun Jellyfin.openOriginal(
+        original: OriginalPart,
+        offset: Long,
+        snapshot: OfflineSnapshot,
+    ): OriginalResponse {
+        val (id, partId) = original.titleAndPart
+        checkViewer()
+        val part = downloadPart(id) ?: throw DownloadSourceFailure(DownloadFailure.ServerRejected)
+        val source =
+            try {
+                JSONObject(snapshot.metadataJson).optString("source")
+            } catch (_: JSONException) {
+                throw DownloadSourceFailure(DownloadFailure.InvalidResponse)
+            }
+        if (original.quality != DownloadQuality.Original || part.id != partId || part.size != original.size ||
+            source != part.sourceStamp()
+        ) {
+            throw DownloadSourceFailure(DownloadFailure.ServerRejected)
+        }
+        val response = download(id, if (part.key == part.id) 0 else offset)
+        return OriginalResponse(
+            response.code,
+            response.header("Content-Range"),
+            response.header("Content-Length")?.toLongOrNull(),
+            response.header("Content-Encoding"),
+            response.body.byteStream(),
+        )
+    }
 
     private suspend fun openDownload(
         server: PlexServer,

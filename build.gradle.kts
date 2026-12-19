@@ -38,8 +38,8 @@ tasks.register("verify") {
 }
 
 tasks.register<Exec>("checkBoxPerformance") {
-    group = "verification"
-    description = "Compares the installed Pocket TV Pro release with its performance budgets."
+    group = "benchmarking"
+    description = "Optional hardware benchmark for an installed Pocket TV Pro release."
     dependsOn(":app:assembleRelease")
     commandLine("python3", "tools/performance/box.py")
 }

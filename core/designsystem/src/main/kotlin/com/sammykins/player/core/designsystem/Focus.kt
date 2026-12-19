@@ -214,7 +214,7 @@ private fun PlayerButton(
                     ButtonHeight,
                 ).semantics { contentDescription = action.label }
         } else {
-            modifier.heightIn(min = ButtonHeight)
+            modifier.heightIn(min = if (LocalPopover.current && !touch()) 56.dp else ButtonHeight)
         }
     ClickSurface(
         onClick = action.onClick,
@@ -267,8 +267,11 @@ private fun PlayerButton(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     action.icon?.let { Icon(it, contentDescription = null, Modifier.size(20.dp)) }
-                    // A finger has no focus to scroll a long label into view, so one that doesn't fit scrolls by itself.
-                    PlayerText(action.label, style = PlayerTheme.type.label, maxLines = 1, marquee = touch())
+                    if (LocalPopover.current) {
+                        PlayerText(action.label, Modifier.padding(vertical = 8.dp), style = PlayerTheme.type.label)
+                    } else {
+                        PlayerText(action.label, style = PlayerTheme.type.label, maxLines = 1, marquee = touch())
+                    }
                 }
             }
         }
@@ -515,11 +518,12 @@ fun DeleteButton(
     val colors = MaterialTheme.colorScheme
     val armed = armedLabel != null
     val shape = if (armed) MaterialTheme.shapes.large else Pill
+    val height = if (armed && !touch()) 56.dp else ButtonHeight
     ClickSurface(
         onClick = onClick,
         cue = if (armed) Cue.Tap else Cue.Open,
         modifier =
-            modifier.heightIn(min = ButtonHeight).widthIn(min = ButtonHeight).semantics {
+            modifier.heightIn(min = height).widthIn(min = ButtonHeight).semantics {
                 contentDescription = if (armed) "Confirm delete $title, $armedLabel" else "Delete $title"
             },
         shape = ClickableSurfaceDefaults.shape(shape = shape, focusedShape = shape),
@@ -572,10 +576,7 @@ private fun RevealingLabel(
 class NavDestination(
     val label: String,
     val icon: ImageVector,
-    val revealLabelOnFocus: Boolean = false,
-) {
-    internal val iconOnly get() = icon == PlayerIcons.Settings
-}
+)
 
 /** A navigation item: icon beside its label when [labelled], otherwise a round icon button. */
 @Composable
@@ -585,15 +586,13 @@ fun NavItem(
     onClick: () -> Unit,
     labelled: Boolean,
     modifier: Modifier = Modifier,
-    focused: Boolean = false,
 ) {
-    val reveal = destination.revealLabelOnFocus && LocalLayout.current == Layout.Backdrop
     val colors = MaterialTheme.colorScheme
     SelectSurface(
         selected = selected,
         onClick = onClick,
         cue = Cue.Open,
-        modifier = if (labelled || reveal) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
+        modifier = if (labelled) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
         shape = SelectableSurfaceDefaults.shape(shape = Pill),
         colors =
             selectColors(
@@ -610,9 +609,7 @@ fun NavItem(
         glow = selectGlow(focusedGlow = focusGlow()),
     ) {
         Bridged {
-            if (reveal) {
-                RevealingLabel(destination.icon, destination.label, focused, Modifier.align(Alignment.Center))
-            } else if (labelled) {
+            if (labelled) {
                 Row(
                     Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

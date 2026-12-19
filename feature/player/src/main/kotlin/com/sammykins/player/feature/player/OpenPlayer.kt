@@ -27,6 +27,7 @@ import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.matchesSource
 import com.sammykins.player.core.downloads.nextEpisode
 import com.sammykins.player.core.downloads.offlineTitle
+import com.sammykins.player.core.downloads.originalLanguage
 import com.sammykins.player.core.downloads.stereoHint
 import com.sammykins.player.core.downloads.subtitles
 import com.sammykins.player.core.downloads.titleAndPart
@@ -61,7 +62,7 @@ import kotlin.coroutines.cancellation.CancellationException
 private val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
 
 internal fun PlexServer.stream(part: MediaPart) =
-    Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo)
+    Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo, part.originalLanguage)
 
 private val Resolution?.label get() =
     when (this) {
@@ -252,6 +253,7 @@ private fun OpenSaved(
                             row.trackRoles(),
                             ready.subtitles(),
                             stereoHint = row.stereoHint(),
+                            originalLanguage = row.originalLanguage(),
                         ),
                     title = title,
                     startMs = if (homeOffset == null || position in 1 until title.durationMs) position else 0L,
@@ -447,6 +449,7 @@ fun OpenPlayer(
                                 ready.subtitles(),
                                 known?.fileVideo,
                                 saved.stereoHint(),
+                                saved.originalLanguage(),
                             )
                         Source(saved.localTitle(), original, selection, downloadBytes = saved.size)
                     } else {

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +53,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -73,7 +73,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -84,6 +83,8 @@ import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.ChoiceRow
+import com.sammykins.player.core.designsystem.DialogPanel
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -95,6 +96,7 @@ import com.sammykins.player.core.designsystem.PanelOver
 import com.sammykins.player.core.designsystem.PanelShape
 import com.sammykins.player.core.designsystem.PlayToggle
 import com.sammykins.player.core.designsystem.PlayerButton
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerGestures
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerShell
@@ -110,6 +112,7 @@ import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.popoverListWidth
 import com.sammykins.player.core.designsystem.rememberHeadset
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
@@ -125,6 +128,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.Original
+import com.sammykins.player.playback.OriginalPlayback
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
@@ -276,6 +280,7 @@ fun PlayerRoute(
     val exit by rememberUpdatedState(onExit)
     var leaving by remember(engine) { mutableStateOf(false) }
     val videoOnly = pip?.videoOnly == true
+    if (local && !videoOnly) SeriesAudioPrompt(engine)
 
     val exitScope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -913,7 +918,7 @@ private fun PlayerScreen(
         val notice: (@Composable () -> Unit)? =
             if (terminal) {
                 {
-                    Panel(Modifier.widthIn(max = 520.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
+                    Panel(over = PanelOver.Video, shape = PanelShape.Floating) {
                         Column(
                             Modifier.panelScroll().padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1434,13 +1439,11 @@ internal fun PlayerPanel(
     content: @Composable () -> Unit,
 ) {
     val inspecting = LocalInspectionMode.current
-    val entrance = remember { Animatable(if (inspecting) 0f else 440f) }
+    val entrance = remember { Animatable(if (inspecting) 0f else 1f) }
     val spring = PlayerTheme.defaultSpatial<Float>()
     LaunchedEffect(Unit) { entrance.animateTo(0f, spring) }
     Panel(
-        modifier
-            .offset { IntOffset(entrance.value.dp.roundToPx(), 0) }
-            .width(400.dp),
+        modifier.graphicsLayer { translationX = entrance.value * (size.width + 64.dp.toPx()) },
         over = PanelOver.Video,
         shape = PanelShape.Floating,
     ) {
@@ -1486,6 +1489,35 @@ internal fun PlayerPanel(
     }
 }
 
+@Composable
+internal fun SeriesAudioPrompt(engine: OriginalPlayback) {
+    val offer = engine.seriesAudioOffer ?: return
+    PlayerDialog(onDismissRequest = { engine.answerSeriesAudio(false) }) {
+        SeriesAudioQuestion(
+            Locale.forLanguageTag(offer.code).displayLanguage,
+            engine.seriesName,
+            engine::answerSeriesAudio,
+        )
+    }
+}
+
+@Composable
+private fun SeriesAudioQuestion(
+    language: String,
+    show: String?,
+    answer: (Boolean) -> Unit,
+) {
+    val question = if (show == null) "Use $language for the whole series?" else "Use $language for all of $show?"
+    DialogPanel(question, Modifier.widthIn(max = 400.dp)) {
+        Actions(
+            listOf(
+                ButtonAction("Just this once", { answer(false) }, primary = true),
+                ButtonAction("Whole series", { answer(true) }),
+            ),
+        )
+    }
+}
+
 /** Audio and subtitles in one sheet from the right. It opens on the track in use of the kind asked for. */
 @Composable
 internal fun TrackSheet(
@@ -1503,10 +1535,11 @@ internal fun TrackSheet(
         return
     }
     val start = remember { FocusRequester() }
+    val labels = tracks.map { listOfNotNull(it.name(), it.format()).joinToString("  ") }
     PlayerPanel(
         title,
         close,
-        Modifier.onPreviewKeyEvent {
+        Modifier.popoverListWidth(labels + title).onPreviewKeyEvent {
             if (it.key != Key.DirectionLeft) return@onPreviewKeyEvent false
             if (it.type == KeyEventType.KeyDown) close()
             true
@@ -1851,6 +1884,23 @@ private fun PhoneLocked() = Example(PlaybackState.Playing, Controls.Hidden, inpu
 @Composable
 private fun PhoneTracks() = Example(PlaybackState.Playing, Controls.Audio, input = Input.Touch)
 
+@Preview(widthDp = 960, heightDp = 540)
+@Preview(widthDp = 1280, heightDp = 720, fontScale = 1.6f)
+@Composable
+private fun CommentaryTracks() =
+    DialogPreview {
+        val commentary = "Director’s commentary with the cinematographer and production designer"
+        TrackSheet(
+            listOf(
+                PlaybackTrack(0, 0, "audio/ac3", "en", commentary, true, channels = 6),
+                PlaybackTrack(1, 0, "application/x-subrip", "pt-BR", "Portuguese (Brazil) · SDH", false),
+            ),
+            audioFirst = true,
+            select = {},
+            close = {},
+        )
+    }
+
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable
 private fun PhoneOptions() = Example(PlaybackState.Playing, Controls.Options, input = Input.Touch)
@@ -1886,6 +1936,24 @@ private fun PhonePictureInPicture() =
 private fun Scrubbing(
     @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
 ) = Example(PlaybackState.Playing, profile = scene.profile, layout = scene.layout, preview = 2_590_000)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun SeriesPromptPreview(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = PlayerTheme(scene.profile, scene.layout) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Example(PlaybackState.Playing, Controls.Audio, scene.profile, scene.layout)
+        SeriesAudioQuestion("English", "Harbour Lights") {}
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 480, fontScale = 1.6f)
+@Composable
+private fun SeriesPromptPhone() =
+    DialogPreview(input = Input.Touch) {
+        SeriesAudioQuestion("Japanese", "Harbour Lights") {}
+    }
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

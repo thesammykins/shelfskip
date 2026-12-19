@@ -19,6 +19,8 @@ import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.audioLanguage
+import com.sammykins.player.model.isCommentary
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -96,6 +98,7 @@ internal fun JsonObject.title(): Title {
         backdrop = if (episode) artwork("grandparentArt", "art") else artwork("art"),
         still = if (episode) artwork("thumb") else null,
         watched = if (leaves > 0) number("viewedLeafCount") == leaves else (number("viewCount") ?: 0) > 0,
+        playCount = number("viewCount") ?: 0,
         lastViewedAtMs = text("lastViewedAt")?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000),
     )
 }
@@ -158,7 +161,14 @@ private fun JsonObject.versions(): List<MediaVersion> {
     val chapters = chapters()
     val markers = markers()
     return media.map {
-        it.version(required("ratingKey"), text("librarySectionTitle"), chapters, markers, text("editionTitle"))
+        it.version(
+            required("ratingKey"),
+            text("librarySectionTitle"),
+            chapters,
+            markers,
+            text("editionTitle"),
+            audioLanguage(text("originalLanguage")),
+        )
     }
 }
 
@@ -223,6 +233,7 @@ private fun JsonObject.version(
     chapters: List<Chapter>,
     markers: List<Marker>,
     edition: String?,
+    originalLanguage: String?,
 ): MediaVersion {
     val parts =
         rows("Part").map { part ->
@@ -238,6 +249,19 @@ private fun JsonObject.version(
                 // A file has preview frames only once the server has generated its index.
                 previews = part.text("indexes")?.split(',')?.contains("sd") == true,
                 roles = streams.trackRoles(),
+                originalLanguage =
+                    originalLanguage ?: streams
+                        .mapNotNull { stream ->
+                            if (stream.number("streamType") == 2 && stream.flag("original") && !stream.flag("dub") &&
+                                !stream.flag("comment") && !stream.text("title").isCommentary() &&
+                                stream.text("key") == null
+                            ) {
+                                audioLanguage(stream.text("languageTag") ?: stream.text("languageCode"))
+                            } else {
+                                null
+                            }
+                        }.distinct()
+                        .singleOrNull(),
                 edition = edition,
                 durationMs = part.text("duration")?.toLongOrNull() ?: text("duration")?.toLongOrNull(),
                 bitrateKbps = number("bitrate")?.takeIf { it > 0 },
@@ -281,7 +305,12 @@ internal fun JsonObject.sidecar(): Sidecar? {
 // Plex's stream index isn't a Matroska TrackNumber. Include unflagged siblings in the
 // uniqueness check so a second English track never inherits the first one's flags.
 private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
-    if (none { it.flag("comment") || it.flag("hearingImpaired") }) return emptyMap()
+    if (none {
+            it.flag("comment") || it.flag("hearingImpaired") || it.flag("original") || it.flag("dub")
+        }
+    ) {
+        return emptyMap()
+    }
     val roles = mutableMapOf<TrackSignature, TrackRoles?>()
     for (stream in this) {
         if (stream.number("index") == null || stream.text("key") != null) continue
@@ -291,12 +320,26 @@ private fun List<JsonObject>.trackRoles(): Map<TrackSignature, TrackRoles> {
                 3 -> null
                 else -> continue
             }
-        val language = stream.text("languageTag")?.substringBefore('-') ?: continue
+        val language =
+            if (channels == null) {
+                stream.text("languageTag")?.substringBefore('-') ?: continue
+            } else {
+                audioLanguage(stream.text("languageTag") ?: stream.text("languageCode")) ?: continue
+            }
         if (language.isBlank() || language == "und") continue
         val key = TrackSignature(language, stream.text("title")?.takeIf(String::isNotBlank), channels)
         val comment = stream.flag("comment")
         val sdh = channels == null && stream.flag("hearingImpaired")
-        roles[key] = if (key in roles || (!comment && !sdh)) null else TrackRoles(comment, sdh)
+        val original = channels != null && stream.flag("original")
+        val dubbed = channels != null && stream.flag("dub")
+        roles[key] =
+            if (key in roles ||
+                (!comment && !sdh && !original && !dubbed)
+            ) {
+                null
+            } else {
+                TrackRoles(comment, sdh, original, dubbed)
+            }
     }
     return roles.mapNotNull { (key, flags) -> flags?.let { key to it } }.toMap()
 }

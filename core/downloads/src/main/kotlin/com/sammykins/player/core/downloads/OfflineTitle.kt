@@ -9,6 +9,7 @@ import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
+import com.sammykins.player.model.audioLanguage
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -60,6 +61,7 @@ fun offlineMetadata(
     return JSONObject()
         .put("titleId", titleId)
         .put("guid", title.guid)
+        .put("originalLanguage", part.originalLanguage)
         .put("rendition", part.rendition)
         .put(
             "stereo",
@@ -86,6 +88,8 @@ fun offlineMetadata(
                         .put("title", key.title)
                         .put("channels", key.channels ?: 0)
                         .put("commentary", flags.commentary)
+                        .put("original", flags.original)
+                        .put("dubbed", flags.dubbed)
                         .put("sdh", flags.sdh)
                 },
             ),
@@ -155,6 +159,8 @@ fun Download.resumableBytes(
     return bytes
 }
 
+fun Download.originalLanguage() = audioLanguage(snapshot.metadata().opt("originalLanguage") as? String)
+
 fun Download.stereoHint(): StereoLayout? {
     if (part.quality != DownloadQuality.Original) return null
     val name = snapshot.metadata().opt("stereo") as? String ?: return null
@@ -172,7 +178,15 @@ fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {
             val channels = role.optInt("channels", -1)
             if (channels < 0 || language.isBlank()) continue
             val key = TrackSignature(language, role.opt("title") as? String, channels.takeIf { it > 0 })
-            put(key, TrackRoles(role.optBoolean("commentary"), channels == 0 && role.optBoolean("sdh")))
+            put(
+                key,
+                TrackRoles(
+                    role.optBoolean("commentary"),
+                    channels == 0 && role.optBoolean("sdh"),
+                    role.optBoolean("original"),
+                    role.optBoolean("dubbed"),
+                ),
+            )
         }
     }
 }

@@ -46,6 +46,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /*
@@ -64,6 +66,11 @@ internal fun compactWidth(): Boolean =
     } < MEDIUM_WIDTH_DP.dp
 
 private val RailItemSpace = 96.dp
+
+internal fun useBottomBar(
+    width: Dp,
+    height: Dp,
+) = width < MEDIUM_WIDTH_DP.dp || height < 480.dp
 
 private val TouchGutter = 16.dp
 
@@ -106,7 +113,7 @@ internal fun TouchScreenShell(
         }
         BoxWithConstraints(frame) {
             // A taskbar or Quest's Now Playing strip can leave less room than the window reports.
-            val compact = maxWidth < MEDIUM_WIDTH_DP.dp || maxHeight < maxOf(480.dp, RailItemSpace * destinations.size)
+            val compact = useBottomBar(maxWidth, maxHeight)
             val requesters = remember(destinations.size) { List(destinations.size) { FocusRequester() } }
             var focused by remember { mutableStateOf<Int?>(null) }
             // Capture focus before the old bar or rail leaves composition. The page keeps its own focus.
@@ -121,14 +128,20 @@ internal fun TouchScreenShell(
                         focused = null
                     }
                 }
-            val fontScale = LocalDensity.current.fontScale
+            val style = MaterialTheme.typography.labelMedium
+            val measurer = rememberTextMeasurer()
+            val slot = if (compact) maxWidth / destinations.size else RailItemSpace
+            val textWidth = with(LocalDensity.current) { (slot - 16.dp).roundToPx() }
+            val iconsOnly = destinations.any { measurer.measure(it.label, style).size.width > textWidth }
+
+            fun label(text: String): (@Composable () -> Unit)? =
+                if (iconsOnly) null else ({ PlayerText(text, style = style, maxLines = 1) })
+
             if (compact) {
-                val iconsOnly = maxWidth < 76.dp * destinations.size * fontScale
                 Column(Modifier.fillMaxSize()) {
                     page(Modifier.weight(1f).fillMaxWidth())
                     ShortNavigationBar(containerColor = Color.Transparent) {
                         destinations.forEachIndexed { index, destination ->
-                            val hideLabel = iconsOnly || destination.iconOnly || destination.revealLabelOnFocus
                             ShortNavigationBarItem(
                                 modifier = navigationFocus(index),
                                 selected = index == selected,
@@ -136,10 +149,10 @@ internal fun TouchScreenShell(
                                 icon = {
                                     Icon(
                                         destination.icon,
-                                        contentDescription = if (hideLabel) destination.label else null,
+                                        contentDescription = if (iconsOnly) destination.label else null,
                                     )
                                 },
-                                label = if (hideLabel) null else ({ PlayerText(destination.label, maxLines = 1) }),
+                                label = label(destination.label),
                             )
                         }
                     }
@@ -148,13 +161,12 @@ internal fun TouchScreenShell(
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(colors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent)) {
                         destinations.forEachIndexed { index, destination ->
-                            val hideLabel = destination.iconOnly || destination.revealLabelOnFocus || fontScale > 1.1f
                             WideNavigationRailItem(
                                 modifier = navigationFocus(index),
                                 selected = index == selected,
                                 onClick = { select(index) },
-                                icon = { Icon(destination.icon, if (hideLabel) destination.label else null) },
-                                label = if (hideLabel) null else ({ PlayerText(destination.label, maxLines = 1) }),
+                                icon = { Icon(destination.icon, if (iconsOnly) destination.label else null) },
+                                label = label(destination.label),
                                 railExpanded = false,
                             )
                         }

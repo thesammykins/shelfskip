@@ -2,6 +2,7 @@ package com.sammykins.player.feature.player
 
 import android.content.Context
 import android.util.Log
+import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.RemoteProgress
@@ -9,11 +10,54 @@ import com.sammykins.player.playback.Unsent
 import com.sammykins.player.plex.PlayState
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "Bookmarks"
+
+val bookmarkRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+private fun Title.remote() = RemoteProgress(offsetMs, lastViewedAtMs, guid, watched, playCount)
+
+suspend fun syncBookmarks(
+    context: Context,
+    server: Jellyfin,
+) = withContext(Dispatchers.IO) {
+    val journal = PlaybackProgress(context, server.storageId)
+    val ids = journal.unsent()
+    if (ids.isEmpty()) return@withContext
+    server.checkViewer()
+    for (id in ids) {
+        try {
+            lateinit var title: Title
+            journal.sync(id, {
+                title = server.details(id).title
+                title.remote()
+            }) {
+                when (it) {
+                    is Unsent.Watched -> {
+                        server.saveProgress(title, 0, true, it.atMs)
+                    }
+
+                    is Unsent.Position -> {
+                        server.saveProgress(
+                            title,
+                            it.ms.coerceAtMost(title.durationMs),
+                            false,
+                            it.atMs,
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Log.w(TAG, "Jellyfin progress not sent")
+        }
+    }
+}
 
 /**
  * Sends every title's progress this box holds for [server], such as a pause or a finish while offline or
@@ -40,7 +84,7 @@ internal fun PlexServer.sync(
         val sent =
             journal.sync(titleId, {
                 title = details(titleId).title
-                RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
+                title.remote()
             }, throughMs) {
                 when (it) {
                     is Unsent.Watched -> setWatched(title, true)

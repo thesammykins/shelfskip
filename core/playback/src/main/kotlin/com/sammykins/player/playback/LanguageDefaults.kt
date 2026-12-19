@@ -4,16 +4,26 @@ import java.util.Locale
 
 enum class SubtitleMode { Automatic, Off, Foreign, Always }
 
+sealed interface SeriesAudio {
+    data object FollowPlayback : SeriesAudio
+
+    data object Original : SeriesAudio
+
+    data class Language(
+        val code: String,
+    ) : SeriesAudio
+}
+
 data class LanguageDefaults(
     val audio: String? = null,
     val subtitles: String? = null,
     val mode: SubtitleMode = SubtitleMode.Automatic,
 ) {
     internal fun forShow(
-        showAudio: String?,
+        preferredAudio: String?,
         showSubtitle: String?,
     ) = copy(
-        audio = showAudio ?: audio,
+        audio = preferredAudio,
         subtitles = showSubtitle ?: subtitles,
         mode =
             when (showSubtitle) {

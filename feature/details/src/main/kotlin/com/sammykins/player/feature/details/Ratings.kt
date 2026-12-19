@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.Panel
@@ -37,6 +38,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.RatingButton
+import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.model.ReviewPage
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.plex.reviewUrl
@@ -140,7 +142,7 @@ private fun ReviewCode(
     val focus = remember { FocusRequester() }
     Panel {
         Column(
-            Modifier.padding(24.dp),
+            Modifier.panelScroll().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -155,6 +157,6 @@ private fun ReviewCode(
 @Preview(widthDp = 360, heightDp = 380)
 @Composable
 private fun NoBrowser() =
-    PlayerTheme(DisplayProfile.Tv) {
+    DialogPreview(profile = DisplayProfile.Tv) {
         ReviewCode("https://www.imdb.com/title/tt0133093/reviews/") {}
     }

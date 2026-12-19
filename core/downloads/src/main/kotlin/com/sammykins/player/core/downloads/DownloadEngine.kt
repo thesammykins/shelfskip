@@ -1,6 +1,10 @@
 package com.sammykins.player.core.downloads
 
+import com.sammykins.player.diagnostics.Area
+import com.sammykins.player.diagnostics.Diagnostics
+import com.sammykins.player.diagnostics.Field
 import com.sammykins.player.model.DownloadQuality
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -23,6 +27,10 @@ class DownloadEngine internal constructor(
     private val directory: (DownloadVolume) -> Path?,
 ) {
     private val transferLock = Mutex()
+
+    // Serialize deletion with the start of a write, not with the entire transfer of another file.
+    private val fileGate = Mutex()
+    private var writer: Pair<Int, CompletableDeferred<Unit>>? = null
 
     @Volatile
     private var active: Pair<Int, DownloadState>? = null
@@ -102,7 +110,8 @@ class DownloadEngine internal constructor(
 
     /** Removes only app-owned files. If the card is out, leave the record so deletion can be retried. */
     suspend fun delete(id: Int): Boolean =
-        transferLock.withLock {
+        fileGate.withLock {
+            writer?.takeIf { it.first == id }?.second?.await()
             withContext(Dispatchers.IO) {
                 val row = store.get(id) ?: return@withContext true
                 val root = directory(row.volume) ?: return@withContext false
@@ -139,8 +148,14 @@ class DownloadEngine internal constructor(
     ): DownloadState? =
         transferLock.withLock {
             withContext(Dispatchers.IO) {
-                val row = store.get(id) ?: return@withContext null
-                val root = directory(row.volume) ?: return@withContext DownloadState.Unavailable
+                val finished = CompletableDeferred<Unit>()
+                val (row, root) =
+                    fileGate.withLock {
+                        val row = store.get(id) ?: return@withContext null
+                        val root = directory(row.volume) ?: return@withContext DownloadState.Unavailable
+                        writer = id to finished
+                        row to root
+                    }
                 try {
                     val final = root.resolve("$id.original")
                     if (!row.complete(final)) {
@@ -159,10 +174,12 @@ class DownloadEngine internal constructor(
                     } else {
                         val reason = (error as? TransferError)?.reason ?: DownloadFailure.Storage
                         recordFailure(id, reason)
+                        Diagnostics.record(Area.Downloads, "failed") { name(Field.Reason, reason) }
                         DownloadState.Failed(reason)
                     }
                 } finally {
                     active = null
+                    finished.complete(Unit)
                 }
             }
         }

@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Shelfskip doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Leave out server addresses, account names, Plex or Jellyfin tokens and anything else you wouldn't post on a forum.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from opening the app. Say whether it happens every time.
+      placeholder: |
+        1. Open a 4K film from Home
+        2. Choose Play
+        3. After about a minute the picture freezes and the sound carries on
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Shelfskip version
+      description: Shown under Settings → App updates, or in Android's app info.
+      placeholder: 0.1.268
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: Chromecast with Google TV 4K, Android 14
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Media server
+      options:
+        - Plex
+        - Jellyfin
+        - Both
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic report (optional)
+      description: |
+        If your build has it, open Settings → Report a problem in Shelfskip and read the report. On a phone or tablet, share or copy it. On a TV, choose Send to phone or Save report. Paste it here. It lists your device model, Android and app versions and recent errors with the video and audio formats involved. It doesn't contain titles, server addresses, accounts or file names. A screenshot or short video of the problem helps too: drag it into What happened.
+      render: text

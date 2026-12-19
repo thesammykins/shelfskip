@@ -31,11 +31,13 @@ In landscape on a tablet, the shelves stretch across the screen and navigation s
 
 ## Getting started
 
-On Android, choose **Plex** or **Jellyfin** when you first sign in. Already signed in? Open [Profiles](docs/android.md#profiles) beside Settings to switch viewers or add a Jellyfin account. On TV, focus the icon to see its label. On touch screens, tap it once.
+Choose **Plex** or **Jellyfin** when you first sign in. To switch viewers or add another account, open **[More](docs/android.md#more) → [Profiles](docs/android.md#profiles)**. You’ll also find Downloads and Settings in More.
 
-For [Jellyfin](docs/android.md#jellyfin), enter the server’s HTTPS address, including any base path, then choose **Quick Connect** or **Use password**. Android 0.1.268 requires HTTPS even on your home network. You can browse, search and play original files on your device. Casting, downloads and watch parties require Plex.
+For [Jellyfin](docs/android.md#jellyfin), pick a nearby server or enter its private IP address. Use **Custom address** for a domain, port or base path. [Check the connection options](docs/android.md#local-jellyfin-setup) before allowing unencrypted HTTP on a trusted network. Approve the Quick Connect code or choose **Use password**.
 
 To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settings → App updates → Check for update**. On 202, 208 or 242, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update**. **Uninstalling removes your downloads.** For Meta Quest 3, use the [separate experimental release](#meta-quest-3).
+
+[Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin on Android 14 or later. When Shelfskip can’t reach your server, **More → Downloads** shows only the files you can play. Jellyfin must allow downloads for your account.
 
 ### Plex
 
@@ -44,6 +46,10 @@ To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settin
 3. Open a movie or episode and press **Play**. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
 
 In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
+
+## Audio language
+
+For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the server identifies it. Choose a language in **Settings → Playback → Audio language** or open **More actions → Audio language** on a series page. A track you pick in **Audio & subtitles** takes priority for that movie or episode. [How audio choices work](docs/android.md#audio-language)
 
 ## Plex playback and downloads
 
@@ -54,6 +60,8 @@ When Plex has several copies of a title, Shelfskip considers your display, hardw
 To [cast a Plex stream](docs/android.md#plex-cast), tap **Cast** in the player on a phone, tablet or foldable with Google Play services. Keep the sending device on the same Wi-Fi as the TV. It relays the video so your Plex credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
 
 Before or during casting, open **Quality**. The default, **Original**, sends the current file unchanged. Direct casting needs a single MP4, M4V or WebM file with codecs the receiver can play. Choose another compatible copy or ask Plex to convert the stream. The limits are **1080p at 8 Mbps** and **720p at 4 Mbps**. Conversion depends on your server. Testing so far covers a live Plex server and a simulated receiver. **We haven’t tested a physical Cast receiver.**
+
+To try [AirPlay](docs/android.md#plex-airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. AirPlay receivers appear in the same Cast list once you turn it on.
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
@@ -99,6 +107,12 @@ These views are rendered from the room models and baked lighting in the released
 | ![Theatre with floor speakers, acoustic panels and a recliner](docs/screenshots/quest-theatre.webp) | ![Living room overlooking the city at dusk](docs/screenshots/quest-living-room.webp) |
 
 We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208) on a headset. Stay on 208 if you prefer separate windows. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
+
+## Report a bug
+
+[Open an issue](https://github.com/thesammykins/shelfskip/issues/new?template=bug_report.yml) with the steps that lead to the problem, your Shelfskip version and your device. Issues are public, so leave out server addresses, account names and tokens.
+
+Open **Settings → Report a problem** to read the [diagnostic report](docs/android.md#report-a-problem) before attaching it. It stays on your device until you share it.
 
 ## Build from source
 

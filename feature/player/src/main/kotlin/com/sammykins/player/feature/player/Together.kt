@@ -282,6 +282,7 @@ private fun TogetherVideo(
         }
     }
     val engine = player?.engine ?: return
+    SeriesAudioPrompt(engine)
     val state by session.state.collectAsState()
     val playback = state as? TogetherState.Playback ?: return
     val ready by session.readiness.collectAsState()

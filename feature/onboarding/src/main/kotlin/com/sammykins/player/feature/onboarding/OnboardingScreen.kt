@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,12 +44,14 @@ import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.ShelfskipMark
 import com.sammykins.player.core.designsystem.ViewerButton
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.popoverListWidth
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.plex.HomeUser
 
@@ -134,68 +135,73 @@ internal fun OnboardingScreen(
         return
     }
     PlayerBackground(modifier) {
-        Box(Modifier.fillMaxSize().catalogInsets(), contentAlignment = Alignment.Center) {
-            when (state) {
-                is OnboardingState.Users -> {
-                    Users(state, onUser, onRetry)
-                }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Popover {
+                when (state) {
+                    is OnboardingState.Users -> {
+                        Users(state, onUser, onRetry)
+                    }
 
-                is OnboardingState.Pin -> {
-                    PinPad(state, onKey, onUsers)
-                }
+                    is OnboardingState.Pin -> {
+                        PinPad(state, onKey, onUsers)
+                    }
 
-                OnboardingState.NoAccess -> {
-                    Problem("No access to this server", listOf(ButtonAction("Switch user", onUsers, primary = true)))
-                }
+                    OnboardingState.NoAccess -> {
+                        Problem(
+                            "No access to this server",
+                            listOf(ButtonAction("Switch user", onUsers, primary = true)),
+                        )
+                    }
 
-                OnboardingState.Starting, is OnboardingState.Connecting -> {
-                    Unit
-                }
+                    OnboardingState.Starting, is OnboardingState.Connecting -> {
+                        Unit
+                    }
 
-                is OnboardingState.Linking -> {
-                    Linking(state)
-                }
+                    is OnboardingState.Linking -> {
+                        Linking(state)
+                    }
 
-                is OnboardingState.ChoosingServer -> {
-                    Servers(state.servers, onPick)
-                }
+                    is OnboardingState.ChoosingServer -> {
+                        Servers(state.servers, onPick)
+                    }
 
-                OnboardingState.NoServers -> {
-                    Problem(
-                        "This Plex account has no servers",
-                        listOf(
-                            ButtonAction("Try again", onRetry, primary = true),
-                            ButtonAction("Use another account", onSignInAgain),
-                        ),
-                    )
-                }
+                    OnboardingState.NoServers -> {
+                        Problem(
+                            "This Plex account has no servers",
+                            listOf(
+                                ButtonAction("Try again", onRetry, primary = true),
+                                ButtonAction("Use another account", onSignInAgain),
+                            ),
+                        )
+                    }
 
-                is OnboardingState.Unreachable -> {
-                    Problem(
-                        state.server?.let { "Can't reach $it" } ?: "Can't reach Plex",
-                        listOfNotNull(
-                            ButtonAction("Try again", onRetry, primary = true),
-                            state.server?.let { ButtonAction("Downloads", onDownloads, PlayerIcons.Download) },
-                        ),
-                    )
-                }
+                    is OnboardingState.Unreachable -> {
+                        Problem(
+                            state.server?.let { "Can't reach $it" } ?: "Can't reach Plex",
+                            listOfNotNull(
+                                ButtonAction("Try again", onRetry, primary = true),
+                                state.server?.let { ButtonAction("Downloads", onDownloads, PlayerIcons.Download) },
+                            ),
+                        )
+                    }
 
-                is OnboardingState.SignInRequired -> {
-                    Problem(
-                        "Plex sign-in ended",
-                        listOfNotNull(
-                            ButtonAction("Link Plex again", onSignInAgain, primary = true),
-                            if (state.canOpenDownloads) {
-                                ButtonAction(
-                                    "Downloads",
-                                    onDownloads,
-                                    PlayerIcons.Download,
-                                )
-                            } else {
-                                null
-                            },
-                        ),
-                    )
+                    is OnboardingState.SignInRequired -> {
+                        Problem(
+                            "Plex sign-in ended",
+                            listOfNotNull(
+                                ButtonAction("Link Plex again", onSignInAgain, primary = true),
+                                if (state.canOpenDownloads) {
+                                    ButtonAction(
+                                        "Downloads",
+                                        onDownloads,
+                                        PlayerIcons.Download,
+                                    )
+                                } else {
+                                    null
+                                },
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -331,8 +337,6 @@ private fun LinkInBrowser(state: OnboardingState.Linking) {
     val uri = LocalUriHandler.current
     Column(
         Modifier
-            .widthIn(max = 460.dp)
-            .fillMaxWidth()
             .panelScroll()
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -352,11 +356,11 @@ private fun LinkInBrowser(state: OnboardingState.Linking) {
 private fun LinkByCode(state: OnboardingState.Linking) {
     val large = LocalDensity.current.fontScale >= 1.4f
     Row(
-        Modifier.widthIn(max = 736.dp),
+        Modifier.panelScroll(),
         horizontalArrangement = Arrangement.spacedBy(40.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ShelfskipMark()
             PlayerText("Sign in with Plex", style = if (large) PlayerTheme.type.headline else PlayerTheme.type.hero)
             PlayerText("plex.tv/link", style = PlayerTheme.type.title)
@@ -378,13 +382,14 @@ private fun Servers(
     onPick: (String) -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    val title = "Choose a server"
     LaunchedEffect(Unit) { first.requestFocus() }
     Column(
-        Modifier.width(488.dp).panelScroll().padding(12.dp),
+        Modifier.popoverListWidth(listOf(title) + servers.map { it.name }).panelScroll().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PlayerText(
-            "Choose a server",
+            title,
             style = if (touch()) PlayerTheme.type.headline else PlayerTheme.type.hero,
             modifier = Modifier.padding(bottom = 12.dp),
         )
@@ -392,7 +397,7 @@ private fun Servers(
             WideRow(
                 onClick = { onPick(server.identifier) },
                 modifier = (if (index == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth(),
-                verticalPadding = 18.dp,
+                verticalPadding = if (touch()) 18.dp else 20.dp,
                 cue = Cue.Open,
             ) {
                 Row(

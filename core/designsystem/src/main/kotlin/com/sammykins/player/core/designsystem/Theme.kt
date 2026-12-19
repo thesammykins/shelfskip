@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import com.materialkolor.PaletteStyle
 import com.materialkolor.material3.dynamicColorScheme
@@ -251,6 +252,24 @@ private val PlayerTypeScale =
         )
     }
 
+internal val LocalPopover = staticCompositionLocalOf { false }
+
+private val RemotePopoverType =
+    with(MaterialTypography) {
+        PlayerType(
+            feature = displayMediumEmphasized,
+            hero = displaySmallEmphasized,
+            headline = headlineLargeEmphasized,
+            shelf = headlineMediumEmphasized,
+            title = titleLargeEmphasized,
+            bodyLarge = titleLarge,
+            body = bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+            label = labelLargeEmphasized.copy(fontSize = 20.sp, lineHeight = 28.sp),
+            readout = titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+            caption = bodyLarge,
+        )
+    }
+
 /** Read-only access to the theme for features, which never import Material. */
 object PlayerTheme {
     val colors: PlayerColors
@@ -269,7 +288,9 @@ object PlayerTheme {
         @Composable @ReadOnlyComposable
         get() = LocalBackground.current != null
 
-    val type: PlayerType get() = PlayerTypeScale
+    val type: PlayerType
+        @Composable @ReadOnlyComposable
+        get() = if (LocalPopover.current && !touch()) RemotePopoverType else PlayerTypeScale
 
     /** Fast spatial spring: focus and shape changes. */
     @Composable

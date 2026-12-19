@@ -51,6 +51,7 @@ import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PopoverActions
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.time
@@ -95,7 +96,11 @@ fun DownloadsScreen(
             if (page == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
             } else if (start == null) {
-                PlayerText("Nothing downloaded", Modifier.padding(top = 24.dp), style = PlayerTheme.type.bodyLarge)
+                PlayerText(
+                    if (page.offline) "No downloads ready to play" else "Nothing downloaded",
+                    Modifier.padding(top = 24.dp),
+                    style = PlayerTheme.type.bodyLarge,
+                )
             } else {
                 val item: @Composable (DownloadRow) -> Unit = { row ->
                     DownloadItem(
@@ -225,10 +230,7 @@ internal fun DeleteConfirmation(
 ) {
     val focus = remember { FocusRequester() }
     DialogPanel("Delete ${row.name}?") {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        PopoverActions {
             PlayerButton(ButtonAction("Cancel", cancel, cue = Cue.Back), Modifier.focusRequester(focus))
             val label = if (row.status == RowStatus.Ready) "Delete ${formatBytes(row.sizeBytes)}" else "Delete"
             DeleteButton(row.name, label, delete)

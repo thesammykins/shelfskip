@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(projects.core.designsystem)
+    implementation(projects.core.diagnostics)
     implementation(projects.core.playback)
     implementation(projects.core.model)
     implementation(libs.androidx.activity.compose)

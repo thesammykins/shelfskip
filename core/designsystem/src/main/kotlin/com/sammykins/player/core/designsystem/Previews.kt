@@ -81,35 +81,61 @@ fun DialogPreview(
 ) {
     PlayerTheme(profile, input = input) {
         PlayerBackground(modifier) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Popover(content = content) }
         }
     }
 }
 
-@Preview(widthDp = 848, heightDp = 404)
+@Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun MenuFocus(
     @PreviewParameter(LookProvider::class) look: PreviewLook,
 ) {
     PlayerTheme(look.profile, panelTheme = look.theme) {
         PlayerBackground {
-            Row(Modifier.padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                ChoiceMenu(
-                    "Sort by",
-                    listOf("Title", "Date added ↓", "Release date", "Rating", "Last watched"),
-                    "Date added ↓",
-                    { it },
-                    choose = {},
-                )
-                MenuPanel("Playback") {
-                    PreferenceRow("Speed", "1.25×", {})
-                    PreferenceRow("Sleep timer", "End of episode", {})
-                    ChoiceRow("English", "5.1", true, {})
-                    ChoiceRow("English commentary", "Stereo", false, {})
-                }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Popover { LanguagesPreview() }
             }
         }
     }
+}
+
+@Preview(widthDp = 320, heightDp = 400, fontScale = 1.6f)
+@Preview(widthDp = 1024, heightDp = 700)
+@Composable
+private fun TouchMenu() = DialogPreview(input = Input.Touch) { LanguagesPreview() }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Preview(widthDp = 640, heightDp = 360, fontScale = 1.6f)
+@Composable
+private fun LongLanguage() =
+    DialogPreview {
+        val language = "Chinese (Traditional, Hong Kong)"
+        ChoiceMenu("Subtitle language", listOf(language, "English", "Portuguese (Brazil)"), language, { it }) {}
+    }
+
+@Composable
+private fun LanguagesPreview() {
+    ChoiceMenu(
+        "Subtitle language",
+        listOf(
+            "Arabic",
+            "Chinese",
+            "Dutch",
+            "English",
+            "French",
+            "German",
+            "Hindi",
+            "Italian",
+            "Japanese",
+            "Korean",
+            "Portuguese (Brazil)",
+            "Spanish",
+        ),
+        "English",
+        { it },
+        choose = {},
+    )
 }
 
 @Preview(widthDp = 360, heightDp = 88)
@@ -204,6 +230,48 @@ private val Destinations =
         NavDestination("Downloads", PlayerIcons.Download),
         NavDestination("Settings", PlayerIcons.Settings),
     )
+
+@Preview(widthDp = 360, heightDp = 400, fontScale = 1.6f)
+@Composable
+private fun MoreTouchPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme, input = Input.Touch) {
+        Panel(level = PanelLevel.High) {
+            MoreRows(
+                listOf(
+                    NavDestination("Downloads", PlayerIcons.Download),
+                    NavDestination("Watchlist", PlayerIcons.Bookmark),
+                    NavDestination("Profiles", PlayerIcons.Account),
+                    NavDestination("Party · 4", PlayerIcons.Party),
+                    NavDestination("Settings", PlayerIcons.Settings),
+                ),
+                selected = 0,
+                onSelect = {},
+            )
+        }
+    }
+}
+
+@Preview(widthDp = 380, heightDp = 480)
+@Composable
+private fun MoreRemotePreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        Panel(Modifier.fillMaxSize(), level = PanelLevel.High) {
+            MoreRows(
+                listOf(
+                    NavDestination("Downloads", PlayerIcons.Download),
+                    NavDestination("Profiles", PlayerIcons.Account),
+                    NavDestination("Settings", PlayerIcons.Settings),
+                ),
+                selected = 2,
+                onSelect = {},
+            )
+        }
+    }
+}
 
 @Composable
 private fun DetailActions(focus: FocusRequester) {

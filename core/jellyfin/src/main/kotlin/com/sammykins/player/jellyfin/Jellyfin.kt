@@ -2,6 +2,7 @@ package com.sammykins.player.jellyfin
 
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
@@ -11,20 +12,23 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.time.Instant
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.net.SocketFactory
 
 class JellyfinError(
     val status: Int,
+    val authentication: Boolean,
 ) : IOException("Jellyfin returned HTTP $status")
 
 data class TitlePage(
@@ -32,13 +36,15 @@ data class TitlePage(
     val nextIndex: Int?,
 )
 
-private val client = OkHttpClient.Builder().followRedirects(false).build()
+private val httpsClient = OkHttpClient()
 
 private class Connection(
-    val base: HttpUrl,
+    address: ServerAddress,
     device: String,
     token: String? = null,
+    network: OkHttpClient.Builder? = null,
 ) {
+    val base = address.base
     private val header =
         buildString {
             append("MediaBrowser Client=\"Shelfskip\", Device=\"Android\", DeviceId=\"$device\", Version=\"1\"")
@@ -50,12 +56,24 @@ private class Connection(
             url.encodedPath.startsWith(base.encodedPath)
 
     val calls: Call.Factory =
-        client
-            .newBuilder()
+        (network ?: if (address.unencrypted) OkHttpClient.Builder() else httpsClient.newBuilder())
+            .followRedirects(false)
             .addInterceptor { chain ->
                 val request = chain.request()
                 if (!owns(request.url)) throw IOException("Unexpected Jellyfin origin")
-                chain.proceed(request.newBuilder().header("Authorization", header).build())
+                val signed =
+                    request
+                        .newBuilder()
+                        .removeHeader("Host")
+                        .header("Authorization", header)
+                        .build()
+                chain
+                    .proceed(signed)
+                    .newBuilder()
+                    .request(request)
+                    .build()
+            }.apply {
+                if (address.unencrypted) routeToLan(address)
             }.build()
 
     fun url(
@@ -76,7 +94,7 @@ private class Connection(
         val request = Request.Builder().url(url)
         if (body != null) request.post(body.toString().toRequestBody("application/json".toMediaType()))
         return calls.newCall(request.build()).execute().use {
-            if (!it.isSuccessful) throw JellyfinError(it.code)
+            if (!it.isSuccessful) throw JellyfinError(it.code, url.encodedPath.endsWith("/Users/AuthenticateByName"))
             if (it.code == 204) JsonObject(emptyMap()) else Json.parseToJsonElement(it.body.string()).jsonObject
         }
     }
@@ -85,9 +103,10 @@ private class Connection(
 /** A saved login is an authenticated, encrypted blob. No token goes into a route, cache key or stream URL. */
 class Jellyfin private constructor(
     private val login: JsonObject,
+    network: OkHttpClient.Builder? = null,
 ) {
     private val connection =
-        Connection(login.required("address").toHttpUrl(), login.required("device"), login.required("token"))
+        Connection(ServerAddress(login.required("address")), login.required("device"), login.required("token"), network)
     private val user = login.required("user")
     val storageId = "jellyfin_${login.required("server")}_$user"
     val serverName = login.required("serverName")
@@ -96,6 +115,7 @@ class Jellyfin private constructor(
 
     class SignIn(
         address: String,
+        approvedHttp: ServerAddress? = null,
     ) {
         private val device = UUID.randomUUID().toString()
         private val initial: Connection
@@ -103,10 +123,9 @@ class Jellyfin private constructor(
         private val identifier = Regex("[0-9a-fA-F-]{32,36}")
 
         init {
-            val url = address.trim().toHttpUrl()
-            require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
-            val base = if (url.encodedPath.endsWith('/')) url else url.newBuilder().addPathSegment("").build()
-            initial = Connection(base, device)
+            val target = ServerAddress(address)
+            require(!target.unencrypted || target.base == approvedHttp?.base)
+            initial = Connection(target, device)
             info = initial.request(initial.url("System/Info/Public"))
             require(info.required("Id").matches(identifier))
         }
@@ -257,6 +276,84 @@ class Jellyfin private constructor(
             .map { it.title() }
 
     fun details(id: String): TitleDetails = get("Items/$id").details()
+
+    fun onNetwork(
+        socketFactory: SocketFactory,
+        dns: Dns,
+    ) = Jellyfin(
+        login,
+        OkHttpClient
+            .Builder()
+            .socketFactory(socketFactory)
+            .dns(dns),
+    )
+
+    fun checkViewer() {
+        if (connection.request(url("System/Info/Public")).required("Id") != login.required("server") ||
+            connection.request(url("Users/Me")).required("Id") != user
+        ) {
+            throw JellyfinError(401, authentication = true)
+        }
+    }
+
+    // The download endpoint takes an item, not a media source. Never substitute the stream URL.
+    fun detailsWithDownload(id: String): Pair<TitleDetails, MediaPart?> {
+        val item = get("Items/$id")
+        val details = item.details()
+        if (item.text("CanDownload") != "true" || item.text("Id") != id ||
+            item.text("Type") !in setOf("Movie", "Episode") || (item.text("PartCount")?.toIntOrNull() ?: 1) > 1
+        ) {
+            return details to null
+        }
+        return details to
+            details
+                .versions
+                .flatMap { it.parts }
+                .singleOrNull { it.id == id && (it.size ?: 0) > 0 }
+    }
+
+    fun downloadPart(id: String): MediaPart? = detailsWithDownload(id).second
+
+    fun poster(title: Title): ByteArray? {
+        val art = title.poster ?: return null
+        val request = Request.Builder().url(artworkUrl(art, 360, 540)).build()
+        return calls.newCall(request).execute().use {
+            if (!it.isSuccessful || it.body.contentType()?.type != "image") {
+                null
+            } else {
+                it.peekBody(1_048_577).bytes().takeIf { bytes -> bytes.size in 1..1_048_576 }
+            }
+        }
+    }
+
+    fun download(
+        id: String,
+        offset: Long,
+    ): okhttp3.Response {
+        val request = Request.Builder().url(url("Items/$id/Download")).header("Accept-Encoding", "identity")
+        if (offset > 0) request.header("Range", "bytes=$offset-")
+        return calls.newCall(request.build()).execute()
+    }
+
+    /** Write absolute user data, without creating a second live playback session on retry. */
+    fun saveProgress(
+        title: Title,
+        offsetMs: Long,
+        finished: Boolean,
+        atMs: Long,
+    ) {
+        connection.request(
+            url("UserItems/${title.id}/UserData", "userId" to user),
+            buildJsonObject {
+                put("PlaybackPositionTicks", offsetMs * TICKS_PER_MS)
+                put("LastPlayedDate", Instant.ofEpochMilli(atMs).toString())
+                if (finished) {
+                    put("Played", true)
+                    put("PlayCount", title.playCount + 1)
+                }
+            },
+        )
+    }
 
     fun ownsArtwork(url: HttpUrl) = connection.owns(url) && url.fragment == storageId
 

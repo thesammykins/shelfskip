@@ -42,6 +42,7 @@ import com.sammykins.player.core.designsystem.rememberInput
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.tvhome.WatchLink
+import com.sammykins.player.diagnostics.Provider
 import com.sammykins.player.feature.collection.CollectionRoute
 import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.details.JellyfinDetails
@@ -57,9 +58,11 @@ import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.onboarding.rememberProfiles
 import com.sammykins.player.feature.person.PersonRoute
 import com.sammykins.player.feature.player.JellyfinPlayer
+import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.TitleStatus
+import com.sammykins.player.feature.player.bookmarkRetries
 import com.sammykins.player.feature.player.rememberParty
 import com.sammykins.player.feature.player.syncBookmarks
 import com.sammykins.player.feature.search.SearchRoute
@@ -132,7 +135,7 @@ private val allTabs =
         Search to NavDestination("Search", PlayerIcons.Search),
         DownloadsPage to NavDestination("Downloads", PlayerIcons.Download),
         WatchlistPage to NavDestination("Watchlist", PlayerIcons.Bookmark),
-        ProfilesPage to NavDestination("Profiles", PlayerIcons.Account, revealLabelOnFocus = true),
+        ProfilesPage to NavDestination("Profiles", PlayerIcons.Account),
         SettingsPage to NavDestination("Settings", PlayerIcons.Settings),
     )
 
@@ -146,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        retryBookmarksWhileVisible()
         if (Log.isLoggable("PlayerMonitor", Log.DEBUG)) {
             val original = window.callback
             window.callback =
@@ -189,7 +193,7 @@ class MainActivity : ComponentActivity() {
             var storageId by remember { mutableStateOf("") }
             var userName by remember { mutableStateOf("") }
             var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
-            val downloads = app.downloads(storageId)
+            val downloads = app.downloads(jellyfin?.storageId ?: storageId)
             val settings by app.settings.values.collectAsState(Settings())
             val screen = window.decorView.display
             val quality =
@@ -205,7 +209,11 @@ class MainActivity : ComponentActivity() {
                     input == Input.Touch &&
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
                 }
-            if (input == Input.Touch && storageId.isNotEmpty()) AskForDownloadNotifications(downloads)
+            if (input == Input.Touch &&
+                (jellyfin != null || storageId.isNotEmpty())
+            ) {
+                AskForDownloadNotifications(downloads)
+            }
             val back = remember(jellyfin) { mutableStateListOf<Any>(HomeSession(applied, jellyfin?.storageId)) }
             val openParty = {
                 if (back.last() != PartyPage) back.add(PartyPage)
@@ -238,11 +246,12 @@ class MainActivity : ComponentActivity() {
                 if (jellyfin != null) {
                     androidx.compose.runtime.DisposableEffect(jellyfin) {
                         app.jellyfinArtwork = jellyfin
+                        bookmarkRetries.tryEmit(Unit)
                         onDispose { app.jellyfinArtwork = null }
                     }
                     val tabs =
                         remember {
-                            allTabs.filterNot { it.first == DownloadsPage || it.first == WatchlistPage }
+                            allTabs.filterNot { it.first == WatchlistPage }
                         }
                     val destinations = remember { tabs.map { it.second } }
                     val select: (Int) -> Unit = { index ->
@@ -288,9 +297,35 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 entry<Details> {
-                                    JellyfinDetails(jellyfin, it.titleId, quality, details, play)
+                                    JellyfinDetails(
+                                        jellyfin,
+                                        it.titleId,
+                                        quality,
+                                        details,
+                                        play,
+                                        downloads,
+                                        { select(3) },
+                                    )
+                                }
+                                entry<DownloadsPage> {
+                                    DownloadsRoute(downloads, destinations, 3, select, jellyfin::checkViewer) {
+                                        back.add(LocalPlayer(it))
+                                    }
+                                }
+                                entry<LocalPlayer> { route ->
+                                    NotePlayerOpened(route, Provider.Jellyfin)
+                                    OpenDownload(
+                                        downloads,
+                                        route.downloadId,
+                                        null,
+                                        { if (back.last() === route) back.removeAt(back.lastIndex) },
+                                        output = settings.playback,
+                                        cues = settings.cues,
+                                        onNext = { back[back.lastIndex] = LocalPlayer(it) },
+                                    )
                                 }
                                 entry<JellyfinVideo> { route ->
+                                    NotePlayerOpened(route, Provider.Jellyfin)
                                     JellyfinPlayer(
                                         jellyfin,
                                         route.id,
@@ -568,6 +603,7 @@ class MainActivity : ComponentActivity() {
                                     catalogDestinations,
                                     3,
                                     selectCatalogTab,
+                                    checkServer = { session.server(storageId).sections() },
                                     onPlay = { play(LocalPlayer(it)) },
                                 )
                             }
@@ -713,6 +749,8 @@ class MainActivity : ComponentActivity() {
                                     onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                     homeSettings = { HomeSettings(homePreferences) },
                                     onParty = { if (back.last() == SettingsPage) back.add(PartyPage) },
+                                    // Jellyfin has no Cast path, so only a Plex sign-in is offered the switch.
+                                    airPlay = true,
                                 )
                             }
                         },

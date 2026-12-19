@@ -11,6 +11,11 @@ class PlayerApplication : MediaApplication() {
 
     internal var playback by mutableStateOf<TouchPlayback?>(null)
 
+    override fun onCreate() {
+        super.onCreate()
+        watchBookmarks()
+    }
+
     override fun onSignOut() {
         playback = null
         tvHome.connect(null)

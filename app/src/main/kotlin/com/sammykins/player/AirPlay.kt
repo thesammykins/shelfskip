@@ -1,0 +1,510 @@
+package com.sammykins.player
+
+import android.content.Context
+import android.os.SystemClock
+import com.sammykins.player.feature.player.CastMedia
+import com.sammykins.player.feature.player.CastPlayback
+import com.sammykins.player.feature.player.CastQuality
+import com.sammykins.player.feature.player.CastState
+import com.sammykins.player.feature.player.CastState.Failure
+import com.sammykins.player.playback.CastRelay
+import com.sammykins.player.playback.PlaybackState
+import io.github.aivanyuk.airkast.Airkast
+import io.github.aivanyuk.airkast.AirkastException
+import io.github.aivanyuk.airkast.AirkastSession
+import io.github.aivanyuk.airkast.Compatibility
+import io.github.aivanyuk.airkast.DisconnectReason
+import io.github.aivanyuk.airkast.Media
+import io.github.aivanyuk.airkast.MediaFormat
+import io.github.aivanyuk.airkast.PlaybackInfo
+import io.github.aivanyuk.airkast.Receiver
+import io.github.aivanyuk.airkast.ReceiverEvent
+import io.github.aivanyuk.airkast.Secret
+import io.github.aivanyuk.airkast.android.Airkast
+import io.github.aivanyuk.airkast.android.ReceiverDiscovery
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import io.github.aivanyuk.airkast.PlaybackState as ReceiverState
+
+/**
+ * Experimental, and built only while Settings has AirPlay on. airkast asks an Apple TV or a Mac to
+ * play a URL from the same [CastRelay] Google Cast uses. It mirrors no screen and speaks no FairPlay.
+ */
+internal fun airPlay(
+    context: Context,
+    media: CastMedia,
+): CastPlayback = AirPlay(media, client(context), ReceiverDiscovery(context).receivers).controls
+
+private var shared: Airkast? = null
+
+/** One per process, made on the main thread. It names this sender Shelfskip and seals its pairings with the Keystore. */
+private fun client(context: Context): Airkast =
+    shared ?: Airkast(context) {
+        // A Mac holds its first answer for the 15 seconds its "AirPlay Request" prompt stays up.
+        requestTimeout = 20.seconds
+        // It can take longer than airkast's ten seconds to start fetching an original.
+        loadTimeout = 30.seconds
+        logger = Request
+    }.also { shared = it }
+
+/**
+ * Whether the receiver's viewer accepted this sender's request. A Mac answers the request to show
+ * its code with an error when nobody accepts, and airkast 0.6.0 reads past that answer and asks for
+ * a code the Mac never shows. The answer is in no result or exception, only in the client's own
+ * request log, so it is read from there and nothing else is kept or printed. A line this does not
+ * recognise leaves the answer unknown, and the sender carries on as airkast does.
+ */
+private object Request : Airkast.Logger {
+    private val answer = Regex("""^POST /pair-pin-start -> \S+ (\d{3})\b""")
+
+    @Volatile var accepted: Boolean? = null
+
+    override val minLevel get() = Airkast.Logger.Level.Verbose
+
+    override fun log(
+        level: Airkast.Logger.Level,
+        tag: String,
+        message: String,
+        error: Throwable?,
+    ) {
+        val status =
+            answer
+                .find(message)
+                ?.groupValues
+                ?.get(1)
+                ?.toInt() ?: return
+        accepted = status in 200..299
+    }
+}
+
+/** Why a receiver that answered did not let this sender pair. */
+private class Unpaired(
+    val failure: Failure,
+) : Exception()
+
+/** Outlives a player entry just long enough to tell the receiver to stop. */
+private val endings = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private var ending: Job? = null
+
+/**
+ * When a session last closed. A Mac asked to connect while it is still leaving its player plays
+ * the next item with no picture, so the next connection waits this long after the last one closed.
+ */
+@Volatile private var closedAt = 0L
+private const val SETTLE_MS = 2_500L
+
+/** The least time between a receiver showing its code and this sender answering with one. */
+private const val CODE_FLOOR_MS = 3_000L
+
+private class AirPlay(
+    private val media: CastMedia,
+    private val client: Airkast,
+    private val receivers: Flow<List<Receiver>>,
+) {
+    private var attempt: Attempt? = null
+    private var closed = false
+    val controls: CastPlayback =
+        CastPlayback(
+            qualities = media.qualities,
+            choose = { quality -> attempt?.choose(quality) },
+            discover = {
+                if (!closed && attempt == null) {
+                    val next = Attempt()
+                    attempt = next
+                    next.discover()
+                }
+            },
+            play = { playing -> attempt?.play(playing) },
+            seek = { position -> attempt?.seek(position.coerceIn(0, media.durationMs)) },
+            leave = { resume ->
+                attempt?.finish(resume)
+                controls.state = CastState.Local
+            },
+            close = {
+                closed = true
+                attempt?.finish(false)
+            },
+        )
+
+    /** A cancelled picker cannot receive a late connection or load result from a later attempt. */
+    private inner class Attempt {
+        private val scope = MainScope()
+        private var scan: Job? = null
+        private var polling: Job? = null
+        private var receiver: Receiver? = null
+        private var session: AirkastSession? = null
+        private var relay: CastRelay? = null
+        private var autoplay = false
+        private var checkpoint = 0L
+        private val active get() = attempt === this
+
+        fun discover() {
+            controls.quality = media.qualities.first()
+            controls.state = CastState.Choosing(emptyList(), true)
+            scan =
+                scope.launch {
+                    var found = emptyList<Receiver>()
+                    var searching = true
+
+                    fun show() {
+                        val devices = found.map { CastState.Device(it.name, "AirPlay") { select(it) } }
+                        controls.state = CastState.Choosing(devices, searching)
+                    }
+                    launch {
+                        delay(10_000)
+                        searching = false
+                        show()
+                    }
+                    try {
+                        receivers.collect { all ->
+                            // A receiver that wants its owner's Apple Account or a password is left out.
+                            found =
+                                all.filter {
+                                    it.compatibility == Compatibility.Supported ||
+                                        it.compatibility == Compatibility.NeedsPin
+                                }
+                            show()
+                        }
+                    } catch (_: AirkastException.NotPermitted) {
+                        finish(false, Failure.Permission)
+                    } catch (_: AirkastException) {
+                        finish(false, Failure.Network)
+                    }
+                }
+        }
+
+        private fun select(chosen: Receiver) {
+            if (!active || receiver != null) return
+            val quality = controls.quality
+            if (quality.open == null) return finish(false, Failure.Unsupported)
+            val state = media.local.state.value
+            if (state != PlaybackState.Playing && state != PlaybackState.Paused) return finish(false)
+            receiver = chosen
+            autoplay = state == PlaybackState.Playing
+            media.local.pause()
+            scan?.cancel()
+            controls.state = CastState.Connecting(chosen.name)
+            val position = media.local.positionMs.coerceIn(0, media.durationMs)
+            scope.launch { start(chosen, quality, position, autoplay) }
+        }
+
+        fun choose(quality: CastQuality) {
+            if (!active || controls.switching || quality == controls.quality || quality.open == null) return
+            val state = controls.state
+            if (state is CastState.Choosing) {
+                controls.quality = quality
+            } else if (state is CastState.Remote && session != null) {
+                controls.switching = true
+                scope.launch { start(checkNotNull(receiver), quality, state.positionMs, state.playing) }
+            }
+        }
+
+        /**
+         * Plays [quality] from [positionMs]. A Mac only pauses on a stop and queues a second item
+         * behind the first, so a quality switch closes the session and opens another. The new stream
+         * opens first: if it cannot, the stream that was playing still is.
+         */
+        private suspend fun start(
+            to: Receiver,
+            quality: CastQuality,
+            positionMs: Long,
+            playing: Boolean,
+        ) {
+            val old = session
+            var connected: AirkastSession? = null
+            var opened: CastRelay? = null
+
+            fun fail(failure: Failure) {
+                if (old != null && session === old) {
+                    controls.switching = false
+                    controls.qualityFailed = true
+                } else {
+                    failed(failure)
+                }
+            }
+            try {
+                val address =
+                    withContext(Dispatchers.IO) { InetAddress.getByName(to.host) } as? Inet4Address
+                        ?: throw IOException("No IPv4 address")
+                var from = positionMs
+                if (old != null) {
+                    withContext(Dispatchers.IO) { opened = checkNotNull(quality.open)(address) }
+                    checkNotNull(opened).format()
+                    polling?.cancel()
+                    from =
+                        try {
+                            old.playbackInfo().position?.inWholeMilliseconds
+                        } catch (_: AirkastException) {
+                            null
+                        }?.takeIf { it in 0..media.durationMs } ?: positionMs
+                    (controls.state as? CastState.Remote)?.let { controls.state = it.copy(positionMs = from) }
+                    session = null
+                    old.end()
+                    relay?.close()
+                    relay = null
+                }
+                ending?.join()
+                delay((closedAt + SETTLE_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                // A quality switch never asks for the code again: it falls back to this device.
+                val remote = if (old != null) client.connect(to) else connect(to)
+                connected = remote
+                // The first stream opens once the receiver has let this sender in, which can take a minute.
+                if (opened == null) withContext(Dispatchers.IO) { opened = checkNotNull(quality.open)(address) }
+                val stream = checkNotNull(opened)
+                remote.load(Media(stream.url, from.milliseconds, stream.format()))
+                session = remote
+                relay = stream
+                controls.quality = quality
+                polling = scope.launch { watch(remote, stream, playing) }
+            } catch (e: Unpaired) {
+                fail(e.failure)
+            } catch (_: UnsupportedOperationException) {
+                fail(Failure.Unsupported)
+            } catch (_: SecurityException) {
+                fail(Failure.Permission)
+            } catch (_: AirkastException.NotPermitted) {
+                fail(Failure.Permission)
+            } catch (_: AirkastException.Unreachable) {
+                fail(Failure.Network)
+            } catch (_: IOException) {
+                fail(Failure.Network)
+            } catch (_: AirkastException) {
+                // Silence before the session opens is a request nobody accepted at the receiver.
+                fail(
+                    when {
+                        connected == null -> Failure.Refused
+                        opened?.served == true -> Failure.Unsupported
+                        else -> Failure.Network
+                    },
+                )
+            } finally {
+                if (connected !== session) connected?.close()
+                if (opened !== relay) opened?.close()
+            }
+        }
+
+        /** A stream that never started ends the cast; one lost in a switch has no stream to go back to. */
+        private fun failed(failure: Failure) {
+            if (controls.switching) finish(false, Failure.Lost) else finish(true, failure)
+        }
+
+        /**
+         * A Mac says it pairs without a code and then refuses to, so a refusal is answered with the
+         * code on its screen. The pairing is kept, so it asks once. A request nobody accepted ends
+         * here: pairing again would only put the request back on the receiver's screen.
+         */
+        private suspend fun connect(to: Receiver): AirkastSession {
+            try {
+                Request.accepted = null
+                return client.connect(to)
+            } catch (_: AirkastException.PairingFailed) {
+                if (Request.accepted == false) throw Unpaired(Failure.Refused)
+            }
+            var rejected = false
+            while (true) {
+                try {
+                    Request.accepted = null
+                    client.pair(to, Secret.Pin) {
+                        if (Request.accepted == false) throw Unpaired(Failure.Refused)
+                        code(to.name, rejected)
+                    }
+                    break
+                } catch (_: AirkastException.SecretRejected) {
+                    // The receiver asks its viewer again and shows a code again, unless wrong ones have
+                    // put it off pairing for a while.
+                    rejected = true
+                } catch (_: AirkastException.PairingFailed) {
+                    throw Unpaired(if (Request.accepted == false) Failure.Refused else Failure.Busy)
+                }
+            }
+            return client.connect(to)
+        }
+
+        private suspend fun code(
+            name: String,
+            rejected: Boolean,
+        ): String {
+            val typed = CompletableDeferred<String>()
+            val asked = SystemClock.elapsedRealtime()
+            controls.state = CastState.Code(name, rejected) { typed.complete(it) }
+            val code = typed.await()
+            controls.state = CastState.Connecting(name)
+            // A Mac that has just shown its code refuses one sent in the same instant.
+            delay((asked + CODE_FLOOR_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            return code
+        }
+
+        private suspend fun watch(
+            playing: AirkastSession,
+            stream: CastRelay,
+            autoplay: Boolean,
+        ) = coroutineScope {
+            launch {
+                playing.events.collect { event ->
+                    when (event) {
+                        is ReceiverEvent.ItemEnded -> {
+                            finish(false, finished = true)
+                        }
+
+                        // Back on the receiver's remote leaves its player to the sender.
+                        ReceiverEvent.Back -> {
+                            finish(false)
+                        }
+
+                        is ReceiverEvent.Disconnected -> {
+                            if (event.reason != DisconnectReason.ClosedByApp) finish(false, Failure.Lost)
+                        }
+
+                        else -> {
+                            Unit
+                        }
+                    }
+                }
+            }
+            val deadline = SystemClock.elapsedRealtime() + 30_000
+            var hold = !autoplay
+            var started = false
+            while (true) {
+                val info =
+                    try {
+                        playing.playbackInfo()
+                    } catch (_: AirkastException) {
+                        return@coroutineScope finish(false, Failure.Lost)
+                    }
+                when (info.state) {
+                    ReceiverState.Playing, ReceiverState.Paused -> {
+                        if (hold && info.state == ReceiverState.Playing) {
+                            hold = false
+                            play(false)
+                        } else {
+                            // Only this stream's first picture ends a switch: the stream being
+                            // replaced is still polled while the new one opens.
+                            if (!started) controls.switching = false
+                            started = true
+                            update(info)
+                        }
+                    }
+
+                    ReceiverState.Stopped -> {
+                        // The poll can see the end of the title before the receiver's event says so.
+                        val left = media.durationMs - ((controls.state as? CastState.Remote)?.positionMs ?: 0)
+                        if (started) {
+                            return@coroutineScope finish(
+                                false,
+                                Failure.Lost.takeIf { left > 5_000 },
+                                left <= 5_000,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Unit
+                    }
+                }
+                if (!started && SystemClock.elapsedRealtime() > deadline) {
+                    return@coroutineScope failed(if (stream.served) Failure.Unsupported else Failure.Network)
+                }
+                delay(1_000)
+            }
+        }
+
+        private fun update(info: PlaybackInfo) {
+            if (!active) return
+            val previous = controls.state as? CastState.Remote
+            val playing = info.state == ReceiverState.Playing
+            val position =
+                info.position?.inWholeMilliseconds?.coerceIn(0, media.durationMs)
+                    ?: previous?.positionMs ?: media.local.positionMs
+            controls.state = CastState.Remote(checkNotNull(receiver).name, position, playing)
+            val now = SystemClock.elapsedRealtime()
+            if (previous == null || playing != previous.playing || (!playing && position != previous.positionMs) ||
+                (playing && now - checkpoint >= 10_000)
+            ) {
+                checkpoint = now
+                media.bookmark(position)
+            }
+        }
+
+        fun play(playing: Boolean) {
+            val remote = session ?: return
+            scope.launch {
+                try {
+                    if (playing) remote.play() else remote.pause()
+                } catch (_: AirkastException) {
+                    finish(false, Failure.Lost)
+                }
+            }
+        }
+
+        fun seek(position: Long) {
+            val remote = session ?: return
+            scope.launch {
+                try {
+                    remote.seek(position.milliseconds)
+                } catch (_: AirkastException) {
+                    finish(false, Failure.Lost)
+                }
+            }
+        }
+
+        fun finish(
+            resume: Boolean,
+            failure: Failure? = null,
+            finished: Boolean = false,
+        ) {
+            if (!active) return
+            attempt = null
+            scope.cancel()
+            session?.let { ending = endings.launch { it.end() } }
+            relay?.close()
+            val last = controls.state as? CastState.Remote
+            controls.switching = false
+            controls.qualityFailed = false
+            if (!closed && receiver != null) {
+                val position = if (finished) media.durationMs else last?.positionMs
+                if (position != null) {
+                    media.local.seekTo(position)
+                    media.bookmark(position)
+                }
+                if (resume && (last?.playing ?: autoplay)) media.local.play()
+            }
+            controls.state = failure ?: CastState.Local
+        }
+    }
+}
+
+/** Apple's players take MP4 and HLS, and sit in Loading on a WebM original. */
+private fun CastRelay.format() =
+    when (contentType) {
+        "video/mp4" -> MediaFormat.File
+        "application/x-mpegURL" -> MediaFormat.Hls
+        else -> throw UnsupportedOperationException("Not an AirPlay format")
+    }
+
+/** Closing alone leaves some receivers on their player, so say stop first. */
+private suspend fun AirkastSession.end() {
+    try {
+        withTimeoutOrNull(3.seconds) { stop() }
+    } catch (_: AirkastException) {
+        // Already gone.
+    } finally {
+        close()
+        closedAt = SystemClock.elapsedRealtime()
+    }
+}

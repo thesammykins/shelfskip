@@ -6,17 +6,45 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.then
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CastPlayer
 import com.sammykins.player.core.designsystem.ChoiceRow
@@ -27,7 +55,9 @@ import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.feature.player.CastState.Failure
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun castPicker(sender: CastPlayback): () -> Unit {
@@ -48,16 +78,27 @@ internal fun castPicker(sender: CastPlayback): () -> Unit {
     val state = sender.state
     if (state != CastState.Local) {
         var picking by remember(sender) { mutableStateOf(false) }
+        // A failure names no receiver, so its message names the one that was being connected.
+        var name by remember(sender) { mutableStateOf<String?>(null) }
+        when (state) {
+            is CastState.Connecting -> name = state.name
+            is CastState.Code -> name = state.name
+            else -> Unit
+        }
         val cancel = { sender.leave(true) }
         if (picking && state is CastState.Choosing) {
             QualityDialog(sender) { picking = false }
         } else {
             PlayerDialog(cancel) {
-                CastChoices(state, cancel, {
-                    cancel()
-                    open()
-                    picking = state == Failure.Unsupported
-                }, sender.quality) { picking = true }
+                if (state is CastState.Code) {
+                    CastCode(state, cancel)
+                } else {
+                    CastChoices(state, cancel, {
+                        cancel()
+                        open()
+                        picking = state == Failure.Unsupported
+                    }, sender.quality, name) { picking = true }
+                }
             }
         }
     }
@@ -84,7 +125,7 @@ private fun QualityChoices(
     cancel: () -> Unit,
     choose: (CastQuality) -> Unit,
 ) {
-    DialogPanel("Cast quality") {
+    DialogPanel("Cast quality", Modifier.width(IntrinsicSize.Max)) {
         qualities.forEach { option ->
             if (option.open == null) {
                 PlayerText("${option.label} · ${option.detail}")
@@ -102,8 +143,10 @@ private fun CastChoices(
     cancel: () -> Unit,
     retry: () -> Unit,
     quality: CastQuality,
+    name: String?,
     changeQuality: () -> Unit,
 ) {
+    val receiver = name ?: "The receiver"
     val empty = state is CastState.Choosing && state.devices.isEmpty() && !state.searching
     val title =
         when (state) {
@@ -114,9 +157,11 @@ private fun CastChoices(
             Failure.Permission -> "Local network access needed"
             Failure.Lost -> "Casting stopped"
             Failure.Unavailable -> "Cast is unavailable"
+            Failure.Refused -> "$receiver didn’t connect"
+            Failure.Busy -> "$receiver isn’t taking codes"
             else -> return
         }
-    DialogPanel(title) {
+    DialogPanel(title, Modifier.width(IntrinsicSize.Max)) {
         when {
             empty || state == Failure.Network -> {
                 PlayerText("Check that both devices are on the same Wi-Fi.")
@@ -128,7 +173,7 @@ private fun CastChoices(
                 ChoiceRow("Quality", label, false, changeQuality)
                 if (state.devices.isEmpty()) Loading()
                 state.devices.forEach {
-                    ChoiceRow(it.name, null, false, if (supported) it.select else changeQuality)
+                    ChoiceRow(it.name, it.detail, false, if (supported) it.select else changeQuality)
                 }
             }
 
@@ -151,8 +196,17 @@ private fun CastChoices(
             state == Failure.Lost -> {
                 PlayerText("Playback is paused here at your last TV position.")
             }
+
+            state == Failure.Refused -> {
+                PlayerText("Accept the AirPlay request on its screen.")
+            }
+
+            state == Failure.Busy -> {
+                PlayerText("Try again in a few minutes.")
+            }
         }
-        if (empty || state is Failure) {
+        // A receiver taking no codes refuses the next try too, so that one offers only the way back.
+        if (empty || (state is Failure && state != Failure.Busy)) {
             val retryLabel =
                 when {
                     empty -> "Search again"
@@ -162,9 +216,78 @@ private fun CastChoices(
             PlayerButton(ButtonAction(retryLabel, retry, primary = true), Modifier.fillMaxWidth())
         }
         val label = if (state is Failure || empty) "Back to player" else "Cancel"
-        PlayerButton(ButtonAction(label, cancel), Modifier.fillMaxWidth())
+        PlayerButton(ButtonAction(label, cancel, primary = state == Failure.Busy), Modifier.fillMaxWidth())
     }
 }
+
+/** The fourth digit sends the code: there is nothing else to press. */
+@Composable
+private fun CastCode(
+    state: CastState.Code,
+    cancel: () -> Unit,
+) {
+    DialogPanel("Enter the code on ${state.name}") {
+        // A rejected code is asked for again as a new state, which starts an empty field.
+        key(state) {
+            val typed = rememberTextFieldState()
+            val focus = remember { FocusRequester() }
+            val colors = PlayerTheme.colors
+            BasicTextField(
+                state = typed,
+                modifier = Modifier.focusRequester(focus).semantics { contentDescription = "Code" },
+                inputTransformation =
+                    InputTransformation.maxLength(CODE_DIGITS).then {
+                        if (!asCharSequence().all(Char::isDigit)) revertAllChanges()
+                    },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                decorator = {
+                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repeat(CODE_DIGITS) { index ->
+                            val shape = RoundedCornerShape(14.dp)
+                            Box(
+                                Modifier
+                                    .size(56.dp)
+                                    .background(colors.surfaceContainerHigh, shape)
+                                    .then(
+                                        if (index == typed.text.length) {
+                                            Modifier.border(2.dp, colors.primary, shape)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PlayerText(
+                                    typed.text
+                                        .getOrNull(index)
+                                        ?.toString()
+                                        .orEmpty(),
+                                    style = PlayerTheme.type.headline,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+            // A preview has no keyboard to open.
+            val live = !LocalInspectionMode.current
+            LaunchedEffect(Unit) {
+                if (live) focus.requestFocus()
+                state.submit(snapshotFlow { typed.text.toString() }.first { it.length == CODE_DIGITS })
+            }
+        }
+        if (state.rejected) {
+            PlayerText(
+                "That code didn’t match. Enter the code on ${state.name} again.",
+                color = PlayerTheme.colors.error,
+            )
+        }
+        PlayerButton(ButtonAction("Cancel", cancel), Modifier.fillMaxWidth())
+    }
+}
+
+private const val CODE_DIGITS = 4
 
 @Composable
 internal fun CastRemote(
@@ -198,7 +321,7 @@ internal fun CastRemote(
         val dismiss = { sender.qualityFailed = false }
         PlayerDialog(dismiss) {
             DialogPanel("Can’t switch quality") {
-                PlayerButton(ButtonAction("Keep watching", dismiss, primary = true), Modifier.fillMaxWidth())
+                PlayerButton(ButtonAction("Keep watching", dismiss, primary = true))
             }
         }
     } else if (menu) {
@@ -215,7 +338,7 @@ private fun CastMenu(
     stop: () -> Unit,
     cancel: () -> Unit,
 ) {
-    DialogPanel(device) {
+    DialogPanel(device, Modifier.width(IntrinsicSize.Max)) {
         PlayerButton(ButtonAction("Play here", here, primary = true), Modifier.fillMaxWidth())
         PlayerButton(ButtonAction("Stop casting", stop), Modifier.fillMaxWidth())
         PlayerButton(ButtonAction("Cancel", cancel), Modifier.fillMaxWidth())
@@ -241,6 +364,14 @@ private class CastExamples : PreviewParameterProvider<CastState> {
     override val values =
         sequenceOf(
             CastState.Choosing(listOf(CastState.Device("Living room") {}, CastState.Device("Den TV") {}), true),
+            CastState.Choosing(
+                listOf(
+                    CastState.Device("Living room") {},
+                    CastState.Device("Living room", "AirPlay") {},
+                    CastState.Device("Office Mac", "AirPlay") {},
+                ),
+                false,
+            ),
             CastState.Choosing(emptyList(), true),
             CastState.Choosing(emptyList(), false),
             CastState.Connecting("Living room"),
@@ -253,7 +384,42 @@ private class CastExamples : PreviewParameterProvider<CastState> {
 private fun CastPickerPreview(
     @PreviewParameter(CastExamples::class) state: CastState,
 ) {
-    DialogPreview(input = Input.Touch) { CastChoices(state, {}, {}, examples.first(), {}) }
+    DialogPreview(input = Input.Touch) { CastChoices(state, {}, {}, examples.first(), "Office Mac", {}) }
+}
+
+/** The same picker under a remote, where the kind sits beside the name. */
+@Preview(widthDp = 560, heightDp = 380)
+@Composable
+private fun CastKindsRemotePreview() {
+    DialogPreview {
+        CastChoices(
+            CastState.Choosing(
+                listOf(
+                    CastState.Device("Living room") {},
+                    CastState.Device("Living room", "AirPlay") {},
+                    CastState.Device("Office Mac", "AirPlay") {},
+                ),
+                false,
+            ),
+            {},
+            {},
+            examples.first(),
+            null,
+            {},
+        )
+    }
+}
+
+private class CodeExamples : PreviewParameterProvider<Boolean> {
+    override val values = sequenceOf(false, true)
+}
+
+@Preview(widthDp = 360, heightDp = 380)
+@Composable
+private fun CastCodePreview(
+    @PreviewParameter(CodeExamples::class) rejected: Boolean,
+) {
+    DialogPreview(input = Input.Touch) { CastCode(CastState.Code("Office Mac", rejected) {}, {}) }
 }
 
 private val examples =

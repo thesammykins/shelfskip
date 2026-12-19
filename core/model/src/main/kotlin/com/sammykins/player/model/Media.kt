@@ -15,6 +15,7 @@ data class Title(
     val lastViewedAtMs: Long? = null,
     val guid: String? = null,
     val resumePart: ResumePart? = null,
+    val playCount: Int = 0,
 )
 
 /** The single original identified by Continue Watching, without its playable URL. */
@@ -278,6 +279,8 @@ data class TrackSignature(
 data class TrackRoles(
     val commentary: Boolean,
     val sdh: Boolean,
+    val original: Boolean = false,
+    val dubbed: Boolean = false,
 )
 
 data class MediaPart(
@@ -293,6 +296,7 @@ data class MediaPart(
     val durationMs: Long? = null,
     val bitrateKbps: Int? = null,
     val sidecars: List<Sidecar> = emptyList(),
+    val originalLanguage: String? = null,
 ) {
     internal val video get() = tracks.firstNotNullOfOrNull { it as? Track.Video }
 

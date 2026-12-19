@@ -1,4 +1,4 @@
-"""Measure the already-installed release on the Pocket TV Pro. See docs/device/performance.md."""
+"""Optional Pocket TV Pro benchmark. Use --apk-only to check size without a device."""
 
 import argparse
 import hashlib

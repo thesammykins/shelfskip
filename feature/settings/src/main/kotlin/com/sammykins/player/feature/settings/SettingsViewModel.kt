@@ -3,6 +3,7 @@ package com.sammykins.player.feature.settings
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +19,9 @@ import com.sammykins.player.core.designsystem.PanelTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
+import com.sammykins.player.diagnostics.Diagnostics
+import com.sammykins.player.diagnostics.ReportPage
+import com.sammykins.player.diagnostics.ReportSession
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
@@ -25,11 +29,15 @@ import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.PlaybackOutput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
+import com.sammykins.player.diagnostics.report as buildReport
 
 internal sealed class UpdateState(
     val label: String,
@@ -115,6 +123,83 @@ class SettingsViewModel(
         }
     }
 
+    private val session = ReportSession { text -> ReportPage.localAddress()?.let { ReportPage(text, it) } }
+
+    internal var problem by mutableStateOf<ReportState>(ReportState.Loading)
+        private set
+
+    /** Always reads the session, so work that finishes late can never put back what it started with. */
+    private fun showProblem() {
+        problem = session.state?.let { ReportState.Ready(it.text, it.hasEvents, it.note, it.phonePage) }
+            ?: ReportState.Loading
+    }
+
+    /** Builds the report from the local record. Nothing leaves the device here. */
+    internal fun loadReport(context: Context) {
+        val app = context.applicationContext
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val events = Diagnostics.log?.events().orEmpty()
+                session.loaded(buildReport(app.deviceDetails(), events), events.isNotEmpty())
+            }
+            showProblem()
+        }
+    }
+
+    internal fun onReport(
+        action: ReportAction,
+        context: Context,
+    ) {
+        val text = (problem as? ReportState.Ready)?.text ?: return
+        val app = context.applicationContext
+        when (action) {
+            ReportAction.Share -> {
+                // A device with nothing to share to still gets the text somewhere it can paste from.
+                if (!context.shareReport(text)) onReport(ReportAction.Copy, context)
+            }
+
+            ReportAction.Copy -> {
+                app.copyReport(text)
+                session.copied(text)
+            }
+
+            ReportAction.Save -> {
+                viewModelScope.launch {
+                    session.saved(text, withContext(Dispatchers.IO) { app.saveReport(text) })
+                    showProblem()
+                }
+            }
+
+            ReportAction.ShowCode -> {
+                // Asked here, before the work is queued, so a hide that lands first also withdraws it.
+                val asked = session.requestCode() ?: return
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) { session.open(asked) }
+                    showProblem()
+                    val url = session.state?.phonePage ?: return@launch
+                    delay(ReportPage.LIFETIME_MILLIS)
+                    session.expire(url)
+                    showProblem()
+                }
+            }
+
+            ReportAction.HideCode -> {
+                session.hideCode()
+            }
+
+            ReportAction.Clear -> {
+                session.hideCode()
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) { Diagnostics.log?.clear() }
+                    loadReport(app)
+                }
+            }
+        }
+        showProblem()
+    }
+
+    override fun onCleared() = session.close()
+
     fun setTheme(theme: PanelTheme) {
         viewModelScope.launch { settings.setTheme(theme) }
     }
@@ -159,6 +244,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setParties(enabled) }
     }
 
+    fun setAirPlay(enabled: Boolean) {
+        viewModelScope.launch { settings.setAirPlay(enabled) }
+    }
+
     fun setUnmeteredDownloads(enabled: Boolean) {
         viewModelScope.launch {
             settings.setUnmeteredDownloads(enabled)
@@ -183,6 +272,7 @@ fun SettingsRoute(
     showUpdates: Boolean = true,
     homeSettings: (@Composable () -> Unit)? = null,
     onParty: (() -> Unit)? = null,
+    airPlay: Boolean = false,
 ) {
     val context = LocalContext.current
     val model =
@@ -190,6 +280,7 @@ fun SettingsRoute(
             SettingsViewModel(settings, LanguagePreferences(context, serverId), onDownloadNetworkChange)
         }
     val values by model.values.collectAsStateWithLifecycle()
+    LaunchedEffect(model) { model.loadReport(context) }
     val detected: DisplayProfile = ProfileSetting.Automatic.resolve(rememberAttachedDisplay())
     SettingsScreen(
         state = values?.let { SettingsState.Ready(it, detected) } ?: SettingsState.Loading,
@@ -218,5 +309,8 @@ fun SettingsRoute(
         homeSettings = homeSettings,
         onParty = onParty,
         onParties = model::setParties,
+        report = model.problem,
+        onReport = { model.onReport(it, context) },
+        onAirPlay = if (airPlay) model::setAirPlay else null,
     )
 }

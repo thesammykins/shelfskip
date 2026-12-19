@@ -9,6 +9,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -187,13 +188,7 @@ private fun GuestPreview(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun StartWithoutGuestPreview() {
-    PlayerTheme {
-        PlayerBackground {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ConfirmPlayback("3 of 4 ready · Waiting", {}, {})
-            }
-        }
-    }
+    DialogPreview { ConfirmPlayback("3 of 4 ready · Waiting", {}, {}) }
 }
 
 @Preview(widthDp = 390, heightDp = 844)

@@ -38,6 +38,8 @@ data class Settings(
     val cues: PlaybackCues = PlaybackCues(),
     val unmeteredDownloads: Boolean = false,
     val parties: Boolean = true,
+    /** Off until asked for: with it off the app never looks for AirPlay receivers. */
+    val airPlay: Boolean = false,
 )
 
 /**
@@ -55,6 +57,7 @@ class PlayerSettings(
             .map { prefs ->
                 Settings(
                     parties = prefs[Parties] ?: true,
+                    airPlay = prefs[AirPlay] ?: false,
                     theme = prefs[Theme].parse(PanelTheme.Material),
                     background = prefs[CatalogBackground].parse(PosterBackground.Grain),
                     layout = prefs[Layout].parse(LayoutSetting.Automatic),
@@ -90,6 +93,8 @@ class PlayerSettings(
     suspend fun setBackground(background: PosterBackground) = store.edit { it[CatalogBackground] = background.name }
 
     suspend fun setParties(enabled: Boolean) = store.edit { it[Parties] = enabled }
+
+    suspend fun setAirPlay(enabled: Boolean) = store.edit { it[AirPlay] = enabled }
 
     suspend fun setDownloadQuality(quality: DownloadQuality) = store.edit { it[Download] = quality.name }
 
@@ -141,6 +146,7 @@ class PlayerSettings(
         val Theme = stringPreferencesKey("theme")
         val CatalogBackground = stringPreferencesKey("catalog_background")
         val Parties = booleanPreferencesKey("watch_parties")
+        val AirPlay = booleanPreferencesKey("airplay")
         val Layout = stringPreferencesKey("layout")
         val Profile = stringPreferencesKey("profile")
         val MatchFrameRate = booleanPreferencesKey("match_frame_rate")

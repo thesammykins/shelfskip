@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,10 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
 import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.diagnostics.Area
+import com.sammykins.player.diagnostics.Diagnostics
+import com.sammykins.player.diagnostics.Field
+import com.sammykins.player.diagnostics.Provider
 import com.sammykins.player.feature.player.CastMedia
 import com.sammykins.player.feature.player.CastPlayback
 import com.sammykins.player.feature.player.HomeResume
@@ -82,6 +87,15 @@ internal class PlayerHandoff {
     ): TitleDetails? = pending?.takeIf { it.first === server && it.second == player }?.third.also { pending = null }
 }
 
+/** Notes which service a player opened for, once per route rather than per recomposition. */
+@Composable
+internal fun NotePlayerOpened(
+    route: Any,
+    provider: Provider,
+) {
+    LaunchedEffect(route) { Diagnostics.record(Area.Playback, "opened") { name(Field.Provider, provider) } }
+}
+
 internal fun EntryProviderScope<Any>.players(
     server: PlexServer?,
     downloads: Downloads,
@@ -97,6 +111,7 @@ internal fun EntryProviderScope<Any>.players(
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
     entry<LocalPlayer> {
+        NotePlayerOpened(it, Provider.Plex)
         OpenDownload(
             downloads,
             it.downloadId,
@@ -109,9 +124,11 @@ internal fun EntryProviderScope<Any>.players(
         )
     }
     entry<ExtraPlayer> {
+        NotePlayerOpened(it, Provider.Plex)
         OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip)
     }
     entry<Player> { route ->
+        NotePlayerOpened(route, Provider.Plex)
         val resolved = remember(route) { handoff.take(server, route) }
         OpenPlayer(
             server,
@@ -169,7 +186,15 @@ class PlaybackActivity : ComponentActivity() {
                 null
             } else {
                 applicationContext.let { context ->
-                    { media: CastMedia -> googleCast(context, media) }
+                    { media: CastMedia ->
+                        // With AirPlay off, nothing of it is built and nothing looks for its receivers.
+                        senders(
+                            listOfNotNull(
+                                googleCast(context, media),
+                                if (settings.airPlay) airPlay(context, media) else null,
+                            ),
+                        )
+                    }
                 }
             }
         setContent {

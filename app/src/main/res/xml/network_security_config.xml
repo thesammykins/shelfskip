@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Only the Jellyfin LAN client resolves this reserved name, to the approved private IP. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">jellyfin-lan.invalid</domain>
+    </domain-config>
+</network-security-config>

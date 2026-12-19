@@ -1,7 +1,13 @@
 package com.sammykins.player.feature.onboarding
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -60,26 +65,45 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.Popover
+import com.sammykins.player.core.designsystem.PopoverActions
 import com.sammykins.player.core.designsystem.ShelfskipMark
 import com.sammykins.player.core.designsystem.WideRow
-import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.popoverFieldWidth
+import com.sammykins.player.core.designsystem.popoverListWidth
+import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.NearbyServer
+import com.sammykins.player.jellyfin.ServerAddress
+import com.sammykins.player.jellyfin.discoverJellyfin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.Base64
+import javax.net.ssl.SSLException
 
 private sealed interface Page {
     data object Choose : Page
 
     data object Accounts : Page
 
+    data object Nearby : Page
+
+    data object Ip : Page
+
     data object Address : Page
+
+    data class Warning(
+        val target: ServerAddress,
+    ) : Page
 
     data object Password : Page
 
@@ -88,6 +112,14 @@ private sealed interface Page {
     ) : Page
 
     data object Remove : Page
+}
+
+/** A transfer may restart without the activity or while another viewer is selected. */
+fun Context.savedJellyfin(id: String): Jellyfin? {
+    val value = getSharedPreferences("providers", Context.MODE_PRIVATE).getString(id, null) ?: return null
+    return runCatching { Jellyfin.restore(profileKey("jellyfin-logins"), Base64.getDecoder().decode(value)) }
+        .getOrNull()
+        ?.takeIf { it.storageId == id }
 }
 
 class Profiles internal constructor(
@@ -106,6 +138,10 @@ class Profiles internal constructor(
     private var error by mutableStateOf<String?>(null)
     private var busy by mutableStateOf(false)
     private var address by mutableStateOf("")
+    private var nearby by mutableStateOf<List<NearbyServer>?>(null)
+    private var localAccess = true
+    private var entry: Page = Page.Nearby
+    private var signIn: Jellyfin.SignIn? = null
     private var user by mutableStateOf("")
     private var hasPlex by mutableStateOf(false)
     var generation by mutableIntStateOf(0)
@@ -115,11 +151,10 @@ class Profiles internal constructor(
         viewModelScope.launch {
             val saved =
                 withContext(Dispatchers.IO) {
-                    store.all.filterKeys { it.startsWith("jellyfin_") }.mapNotNull { (id, value) ->
-                        runCatching { Jellyfin.restore(key, Base64.getDecoder().decode(value as String)) }
-                            .getOrNull()
-                            ?.takeIf { it.storageId == id }
-                    } to plex.hasAccount()
+                    store.all.keys
+                        .filter { it.startsWith("jellyfin_") }
+                        .mapNotNull(context::savedJellyfin) to
+                        plex.hasAccount()
                 }
             accounts = saved.first
             hasPlex = saved.second
@@ -154,30 +189,98 @@ class Profiles internal constructor(
         generation++
     }
 
-    private fun login(password: String?) {
-        if (busy) return
-        if (address.isBlank() || address.trim().startsWith("http://", ignoreCase = true)) {
-            error = "Enter an HTTPS server address."
-            page = Page.Address
+    private fun discover(granted: Boolean) {
+        if (page != Page.Nearby) return
+        localAccess = granted
+        job?.cancel()
+        nearby = null
+        error = null
+        if (!granted) {
+            error = "Allow local network access to find nearby servers."
+            nearby = emptyList()
             return
         }
+        job =
+            viewModelScope.launch {
+                nearby =
+                    try {
+                        withContext(Dispatchers.IO) { discoverJellyfin() }
+                    } catch (_: IOException) {
+                        emptyList()
+                    } catch (_: SecurityException) {
+                        emptyList()
+                    }
+            }
+    }
+
+    private fun connect(input: String) {
+        if (busy) return
+        entry = requireNotNull(page)
+        val target =
+            try {
+                ServerAddress(input)
+            } catch (_: IllegalArgumentException) {
+                error =
+                    if (input.trim().startsWith("http://", ignoreCase = true)) {
+                        "HTTP requires a private network IP address."
+                    } else {
+                        "Enter a valid server address."
+                    }
+                return
+            }
+        if (entry == Page.Ip && target.httpAlternative == null) {
+            error = "Enter a private IP address or choose Custom address."
+            return
+        }
+        if (target.local && !localAccess) {
+            error = "Allow local network access in Android settings, then choose Search again."
+            return
+        }
+        if (target.unencrypted) show(Page.Warning(target)) else login(target = target)
+    }
+
+    private fun login(
+        password: String? = null,
+        target: ServerAddress? = null,
+    ) {
+        if (busy) return
         if (password != null && user.isBlank()) {
             error = "Enter your username."
             return
         }
         busy = true
         error = null
-        val target = address.trim().let { if ("://" in it) it else "https://$it" }
+        val approval = (page as? Page.Warning)?.target
+        job?.cancel()
         val name = user
         job =
             viewModelScope.launch {
                 try {
-                    val signIn = withContext(Dispatchers.IO) { Jellyfin.SignIn(target) }
                     val server =
                         if (password != null) {
-                            withContext(Dispatchers.IO) { signIn.signIn(name, password) }
+                            val session = requireNotNull(signIn)
+                            withContext(Dispatchers.IO) { session.signIn(name, password) }
                         } else {
-                            val request = withContext(Dispatchers.IO) { signIn.quickConnect() }
+                            val endpoint = requireNotNull(target)
+                            val session =
+                                try {
+                                    withContext(Dispatchers.IO) { Jellyfin.SignIn(endpoint.display, approval) }
+                                } catch (e: IOException) {
+                                    val alternative = endpoint.httpAlternative
+                                    if (alternative == null) throw e
+                                    if (e !is ConnectException && e !is SocketTimeoutException) throw e
+                                    show(Page.Warning(alternative))
+                                    return@launch
+                                }
+                            signIn = session
+                            val request =
+                                try {
+                                    withContext(Dispatchers.IO) { session.quickConnect() }
+                                } catch (e: JellyfinError) {
+                                    if (e.status !in listOf(400, 401, 403, 404, 405)) throw e
+                                    show(Page.Password)
+                                    return@launch
+                                }
                             page = Page.Code(request.code)
                             var linked: Jellyfin? = null
                             while (linked == null) {
@@ -191,21 +294,72 @@ class Profiles internal constructor(
                     accounts = accounts.filterNot { it.storageId == server.storageId } + server
                     user = ""
                     address = ""
+                    signIn = null
                     select(server)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     busy = false
-                    if (page is Page.Code) page = Page.Address
+                    if (password == null) page = entry
                     error =
                         when {
-                            e is JellyfinError && password == null -> "Quick Connect unavailable. Try your password."
-                            e is JellyfinError && e.status == 401 -> "Check your username and password."
-                            else -> "Couldn’t connect. Check the Jellyfin server address."
+                            e is JellyfinError && e.authentication && e.status == 401 -> {
+                                "Check your username and password."
+                            }
+
+                            e is SSLException -> {
+                                "Couldn’t verify HTTPS. Check the server address and certificate."
+                            }
+
+                            else -> {
+                                "Couldn’t reach Jellyfin. Check the server address and network."
+                            }
                         }
                 }
             }
     }
+
+    private fun accountRows(
+        current: Page,
+        plexUser: String,
+    ): List<ButtonAction> =
+        buildList {
+            if (current != Page.Accounts && current != Page.Choose) return@buildList
+            val linked = hasPlex || plexUser.isNotBlank()
+            val label =
+                when {
+                    current == Page.Choose -> "Plex"
+                    plexUser.isNotBlank() -> "✓  $plexUser · Plex"
+                    linked -> "Plex"
+                    else -> "Sign in with Plex"
+                }
+            add(ButtonAction(label, { if (active == null && !choosing && linked) show(null) else select(null) }))
+            if (current == Page.Accounts) {
+                if (linked) {
+                    add(
+                        ButtonAction("Switch Plex user", {
+                            plex.switchUser()
+                            select(null)
+                        }),
+                    )
+                }
+                accounts.forEach { account ->
+                    val tick = if (account === active) "✓  " else ""
+                    val name = "$tick${account.userName} · Jellyfin · ${account.serverName}"
+                    add(ButtonAction(name, { if (account === active) show(null) else select(account) }))
+                }
+            }
+            val addLabel = if (current == Page.Choose) "Jellyfin" else "Add Jellyfin account"
+            add(
+                ButtonAction(addLabel, {
+                    nearby = null
+                    address = ""
+                    user = ""
+                    signIn = null
+                    show(Page.Nearby)
+                }),
+            )
+        }
 
     @Composable
     fun Overlay(
@@ -217,14 +371,29 @@ class Profiles internal constructor(
             return
         }
         val current = page ?: return
+        val context = LocalContext.current
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), ::discover)
+
+        fun search() {
+            if (Build.VERSION.SDK_INT >= 37 &&
+                context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            } else {
+                discover(true)
+            }
+        }
+        LaunchedEffect(current) { if (current == Page.Nearby && nearby == null && !busy) search() }
         val canClose = !choosing || (current != Page.Accounts && (current != Page.Choose || accounts.isNotEmpty()))
 
         fun back() =
             show(
                 when (current) {
-                    Page.Password, is Page.Code -> Page.Address
+                    Page.Password, is Page.Code, is Page.Warning -> entry
+                    Page.Ip, Page.Address -> Page.Nearby
                     Page.Remove -> Page.Accounts
-                    Page.Address -> if (choosing && accounts.isEmpty()) Page.Choose else Page.Accounts
+                    Page.Nearby -> if (choosing && accounts.isEmpty()) Page.Choose else Page.Accounts
                     Page.Choose -> if (accounts.isEmpty()) null else Page.Accounts
                     Page.Accounts -> null
                 },
@@ -236,12 +405,21 @@ class Profiles internal constructor(
                     error,
                     busy,
                     address,
-                    { address = it },
+                    {
+                        if (busy) show(current)
+                        error = null
+                        address = it
+                    },
                     user,
                     { user = it },
-                    ::login,
+                    { login(password = it) },
                     { show(it) },
                     if (canClose) ::back else null,
+                    nearby,
+                    ::search,
+                    ::connect,
+                    { login(target = it) },
+                    accountRows(current, plexUser),
                 ) {
                     if (current == Page.Remove) {
                         val removed = active
@@ -261,36 +439,8 @@ class Profiles internal constructor(
                                 }),
                             )
                         }
-                    } else {
-                        val linked = hasPlex || plexUser.isNotBlank()
-                        WideRow({ if (active == null && !choosing && linked) show(null) else select(null) }) {
-                            PlayerText(
-                                when {
-                                    current == Page.Choose -> "Plex"
-                                    plexUser.isNotBlank() -> "✓  $plexUser · Plex"
-                                    linked -> "Plex"
-                                    else -> "Sign in with Plex"
-                                },
-                            )
-                        }
-                        if (current == Page.Accounts) {
-                            if (linked) {
-                                WideRow({
-                                    plex.switchUser()
-                                    select(null)
-                                }) { PlayerText("Switch Plex user") }
-                            }
-                            accounts.forEach { account ->
-                                WideRow({ if (account === active) show(null) else select(account) }) {
-                                    val tick = if (account === active) "✓  " else ""
-                                    PlayerText("$tick${account.userName} · Jellyfin · ${account.serverName}")
-                                }
-                            }
-                        }
-                        WideRow({ show(Page.Address) }) {
-                            PlayerText(if (current == Page.Choose) "Jellyfin" else "Add Jellyfin account")
-                        }
-                        if (active != null) PlayerButton(ButtonAction("Sign out of Jellyfin", { show(Page.Remove) }))
+                    } else if (active != null) {
+                        PlayerButton(ButtonAction("Sign out of Jellyfin", { show(Page.Remove) }))
                     }
                 }
             }
@@ -298,7 +448,9 @@ class Profiles internal constructor(
         if (choosing) {
             BackHandler(canClose) { back() }
             PlayerBackground(modifier) {
-                Box(Modifier.fillMaxSize().catalogInsets(), contentAlignment = Alignment.Center) { body() }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Popover { Panel { body() } }
+                }
             }
         } else {
             PlayerDialog(::back) { Panel { body() } }
@@ -313,6 +465,16 @@ fun rememberProfiles(plex: PlexSession): Profiles {
 }
 
 @Composable
+private fun ProfileRow(
+    label: String,
+    onClick: () -> Unit,
+) {
+    WideRow(onClick, Modifier.fillMaxWidth(), verticalPadding = if (touch()) 14.dp else 20.dp) {
+        PlayerText(label, style = if (touch()) PlayerTheme.type.bodyLarge else PlayerTheme.type.title)
+    }
+}
+
+@Composable
 private fun ProfileScreen(
     page: Page,
     error: String?,
@@ -321,62 +483,148 @@ private fun ProfileScreen(
     setAddress: (String) -> Unit,
     user: String,
     setUser: (String) -> Unit,
-    login: (String?) -> Unit,
+    login: (String) -> Unit,
     show: (Page) -> Unit,
     back: (() -> Unit)?,
-    accounts: @Composable () -> Unit,
+    nearby: List<NearbyServer>? = null,
+    search: () -> Unit = {},
+    connect: (String) -> Unit = {},
+    approve: (ServerAddress) -> Unit = {},
+    rows: List<ButtonAction> = emptyList(),
+    signOut: @Composable () -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    var password by remember(page) { mutableStateOf("") }
     LaunchedEffect(page) { first.requestFocus() }
+    val title =
+        when (page) {
+            Page.Accounts -> "Profiles"
+            Page.Choose -> "Sign in"
+            Page.Remove -> "Sign out?"
+            is Page.Code -> "Quick Connect"
+            is Page.Warning -> "Use an unencrypted connection?"
+            Page.Nearby, Page.Address, Page.Ip -> "Connect to Jellyfin"
+            Page.Password -> "Sign in with Jellyfin"
+        }
+    val nearbyOnTv = page == Page.Nearby && !touch()
+    val width =
+        when (page) {
+            Page.Accounts, Page.Choose -> {
+                Modifier.popoverListWidth(listOf(title) + rows.map { it.label })
+            }
+
+            Page.Nearby -> {
+                if (nearbyOnTv) {
+                    Modifier.popoverFieldWidth()
+                } else {
+                    Modifier.popoverListWidth(listOf(title) + nearby.orEmpty().map { it.label })
+                }
+            }
+
+            Page.Ip, Page.Address, Page.Password -> {
+                Modifier.popoverFieldWidth()
+            }
+
+            else -> {
+                Modifier
+            }
+        }
     Column(
-        Modifier
-            .widthIn(max = 460.dp)
-            .fillMaxWidth()
+        width
             .imePadding()
             .panelScroll()
-            .padding(24.dp)
+            .padding(horizontal = 24.dp, vertical = if (nearbyOnTv) 16.dp else 24.dp)
             .focusRequester(first),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (nearbyOnTv) 8.dp else 12.dp),
     ) {
         ShelfskipMark()
-        val title =
-            when (page) {
-                Page.Accounts -> "Profiles"
-                Page.Choose -> "Sign in"
-                Page.Remove -> "Sign out?"
-                is Page.Code -> "Quick Connect"
-                else -> "Sign in with Jellyfin"
-            }
-        PlayerText(title, style = PlayerTheme.type.headline)
+        PlayerText(title, style = if (touch()) PlayerTheme.type.headline else PlayerTheme.type.hero)
         if (error != null) PlayerText(error)
         when (page) {
-            Page.Address -> {
-                Field("Server address", address, setAddress, KeyboardType.Uri)
-                PlayerButton(
-                    ButtonAction(if (busy) "Connecting…" else "Quick Connect", { login(null) }, primary = true),
+            Page.Nearby -> {
+                if (busy) {
+                    PlayerText("Connecting…")
+                } else if (nearby == null) {
+                    PlayerText("Looking for servers…")
+                }
+                if (nearby != null && nearby.isEmpty() && error == null) PlayerText("No nearby servers found.")
+                nearby?.forEach { server ->
+                    ProfileRow(server.label) {
+                        connect(server.address.display)
+                    }
+                }
+            }
+
+            Page.Ip, Page.Address -> {
+                val ip = page == Page.Ip
+                Field(
+                    if (ip) "IP address" else "Domain or full URL",
+                    address,
+                    setAddress,
+                    if (ip) KeyboardType.Decimal else KeyboardType.Uri,
                 )
-                PlayerButton(ButtonAction("Use password", { show(Page.Password) }))
+            }
+
+            is Page.Warning -> {
+                PlayerText(page.target.display)
+                PlayerText(
+                    "Anyone who can intercept this connection could use your sign-in token or password. " +
+                        "Only continue on a network you trust.",
+                )
             }
 
             Page.Password -> {
-                var password by remember { mutableStateOf("") }
                 Field("Username", user, setUser, KeyboardType.Text)
                 Field("Password", password, { password = it }, KeyboardType.Password)
-                PlayerButton(ButtonAction(if (busy) "Connecting…" else "Sign in", { login(password) }, primary = true))
             }
 
             is Page.Code -> {
                 PlayerText(page.code.chunked(1).joinToString(" "), style = PlayerTheme.type.hero)
-                PlayerButton(ButtonAction("Use password", { show(Page.Password) }))
             }
 
-            else -> {
-                accounts()
+            Page.Accounts, Page.Choose, Page.Remove -> {
+                rows.forEach { ProfileRow(it.label, it.onClick) }
             }
         }
-        if (back != null) PlayerButton(ButtonAction("Back", back, PlayerIcons.Back))
+        PopoverActions {
+            when (page) {
+                Page.Nearby -> {
+                    PlayerButton(ButtonAction("Enter IP address", { show(Page.Ip) }, primary = nearby.isNullOrEmpty()))
+                    PlayerButton(ButtonAction("Custom address", { show(Page.Address) }))
+                    if (nearby != null && !busy) PlayerButton(ButtonAction("Search again", search))
+                }
+
+                Page.Ip, Page.Address -> {
+                    val label = if (busy) "Connecting…" else "Connect"
+                    PlayerButton(ButtonAction(label, { connect(address) }, primary = true))
+                    if (page == Page.Ip) PlayerButton(ButtonAction("Custom address", { show(Page.Address) }))
+                }
+
+                is Page.Warning -> {
+                    PlayerButton(ButtonAction("Go back", requireNotNull(back), primary = true))
+                    val label = if (busy) "Connecting…" else "Use HTTP for this server"
+                    PlayerButton(ButtonAction(label, { approve(page.target) }))
+                }
+
+                Page.Password -> {
+                    val label = if (busy) "Connecting…" else "Sign in"
+                    PlayerButton(ButtonAction(label, { login(password) }, primary = true))
+                }
+
+                is Page.Code -> {
+                    PlayerButton(ButtonAction("Use password", { show(Page.Password) }))
+                }
+
+                Page.Accounts, Page.Choose, Page.Remove -> {
+                    signOut()
+                }
+            }
+            if (back != null && page !is Page.Warning) PlayerButton(ButtonAction("Back", back, PlayerIcons.Back))
+        }
     }
 }
+
+private val NearbyServer.label get() = "$name · ${address.display}"
 
 @Composable
 private fun Field(
@@ -388,48 +636,101 @@ private fun Field(
     val focus = LocalFocusManager.current
     val color = PlayerTheme.colors.onSurface
     var focused by remember { mutableStateOf(false) }
-    val ring = if (focused) Modifier.border(2.dp, PlayerTheme.colors.primary, RoundedCornerShape(14.dp)) else Modifier
+    val shape = RoundedCornerShape(14.dp)
+    val ring = if (focused) Modifier.border(2.dp, PlayerTheme.colors.primary, shape) else Modifier
     PlayerText(label, style = PlayerTheme.type.label)
-    Panel {
-        BasicTextField(
-            value,
-            change,
-            Modifier
-                .fillMaxWidth()
-                .onFocusChanged {
-                    focused = it.isFocused
-                }.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
-                        Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
-                        else -> false
-                    }
-                }.then(ring)
-                .padding(14.dp),
-            singleLine = true,
-            textStyle = PlayerTheme.type.bodyLarge.copy(color = color),
-            cursorBrush = SolidColor(color),
-            keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-            visualTransformation =
-                if (type ==
-                    KeyboardType.Password
-                ) {
-                    PasswordVisualTransformation()
-                } else {
-                    VisualTransformation.None
-                },
+    BasicTextField(
+        value,
+        change,
+        Modifier
+            .fillMaxWidth()
+            .background(PlayerTheme.colors.surfaceContainerHigh, shape)
+            .onFocusChanged {
+                focused = it.isFocused
+            }.onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    // Spatial search from a full-width field can land on Back instead of Connect.
+                    Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
+
+                    Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+
+                    else -> false
+                }
+            }.then(ring)
+            .padding(14.dp),
+        singleLine = true,
+        textStyle = PlayerTheme.type.bodyLarge.copy(color = color),
+        cursorBrush = SolidColor(color),
+        keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ImeAction.Next),
+        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }),
+        visualTransformation =
+            if (type ==
+                KeyboardType.Password
+            ) {
+                PasswordVisualTransformation()
+            } else {
+                VisualTransformation.None
+            },
+    )
+}
+
+private class JellyfinPages : PreviewParameterProvider<Page> {
+    override val values =
+        sequenceOf(
+            Page.Nearby,
+            Page.Ip,
+            Page.Address,
+            Page.Warning(ServerAddress("http://192.168.1.20:8096")),
+            Page.Code("482631"),
+            Page.Password,
+            Page.Remove,
         )
-    }
 }
 
 @Preview(widthDp = 390, heightDp = 820)
 @Composable
-private fun JellyfinPhone() {
-    PlayerTheme(input = Input.Touch) {
+private fun JellyfinPhone(
+    @PreviewParameter(JellyfinPages::class) page: Page,
+) = JellyfinPreview(page, Input.Touch)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun JellyfinTV(
+    @PreviewParameter(JellyfinPages::class) page: Page,
+) = JellyfinPreview(page, Input.Remote)
+
+@Preview(widthDp = 320, heightDp = 400, fontScale = 1.6f)
+@Composable
+private fun LongServerName() = JellyfinPreview(Page.Remove, Input.Touch, "Living room media server")
+
+@Composable
+private fun JellyfinPreview(
+    page: Page,
+    input: Input,
+    name: String = "Lounge",
+) {
+    PlayerTheme(input = input) {
         PlayerBackground {
-            ProfileScreen(Page.Address, null, false, "", {}, "", {}, {}, {}, {}) {}
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Popover {
+                    Panel {
+                        ProfileScreen(
+                            page,
+                            null,
+                            false,
+                            "",
+                            {},
+                            "",
+                            {},
+                            {},
+                            {},
+                            {},
+                            listOf(NearbyServer(name, ServerAddress("http://192.168.1.20:8096"))),
+                        ) { PlayerButton(ButtonAction("Sign out of $name", {})) }
+                    }
+                }
+            }
         }
     }
 }
@@ -446,13 +747,30 @@ private fun ProfilesTV(
     PlayerTheme(profile = profile) {
         PlayerBackground {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Panel {
-                    ProfileScreen(Page.Accounts, null, false, "", {}, "", {}, {}, {}, {}) {
-                        WideRow({}) { PlayerText("Alex · Plex") }
-                        WideRow({}) { PlayerText("Switch Plex user") }
-                        WideRow({}) { PlayerText("✓  Sam · Jellyfin · Lounge") }
-                        WideRow({}) { PlayerText("Add Jellyfin account") }
-                        PlayerButton(ButtonAction("Sign out of Jellyfin", {}))
+                Popover {
+                    Panel {
+                        val names =
+                            listOf(
+                                "Alex · Plex",
+                                "Switch Plex user",
+                                "✓  Sam · Jellyfin · Lounge",
+                                "Add Jellyfin account",
+                            )
+                        ProfileScreen(
+                            Page.Accounts,
+                            null,
+                            false,
+                            "",
+                            {},
+                            "",
+                            {},
+                            {},
+                            {},
+                            {},
+                            rows = names.map { ButtonAction(it, {}) },
+                        ) {
+                            PlayerButton(ButtonAction("Sign out of Jellyfin", {}))
+                        }
                     }
                 }
             }

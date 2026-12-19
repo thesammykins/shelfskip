@@ -44,6 +44,7 @@ dependencies {
     implementation(libs.spatial.audio)
     implementation(libs.spatial.compose)
     implementation(projects.core.designsystem)
+    implementation(projects.core.diagnostics)
     implementation(projects.core.downloads)
     implementation(projects.core.plex)
     implementation(projects.core.playback)

@@ -67,6 +67,7 @@ import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.WideRow
@@ -223,14 +224,16 @@ fun PartyRoute(
 @Composable
 internal fun PartyPanel(content: @Composable () -> Unit) {
     Box(
-        Modifier.fillMaxSize().catalogInsets(),
+        Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Panel(Modifier.widthIn(max = 760.dp).fillMaxWidth(), over = PanelOver.Video) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(if (touch()) 18.dp else 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) { content() }
+        Popover {
+            Panel(over = PanelOver.Video) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(if (touch()) 18.dp else 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) { content() }
+            }
         }
     }
 }
@@ -354,7 +357,7 @@ internal fun ConfirmPlayback(
     cancel: () -> Unit,
     proceed: () -> Unit,
 ) {
-    Panel(Modifier.widthIn(max = 472.dp), over = PanelOver.Video) {
+    Panel(over = PanelOver.Video) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -685,6 +688,7 @@ private fun PartyVideo(
         }
     }
     val engine = player?.engine
+    if (engine != null) SeriesAudioPrompt(engine)
     var tracks by remember { mutableStateOf(false) }
     var hidden by remember { mutableStateOf(false) }
     val state = joined?.state

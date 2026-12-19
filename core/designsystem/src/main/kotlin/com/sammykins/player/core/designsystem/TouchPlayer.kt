@@ -286,7 +286,7 @@ internal fun TouchPlayerShell(
                         corner()
                     }
                     if (notice != null) {
-                        Box(Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)) { notice() }
+                        Popover(Modifier.align(Alignment.Center), notice)
                     }
                 }
             }
@@ -339,9 +339,7 @@ internal fun TouchPlayerShell(
                 }
             }
             if (sheet != null) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
-                ) { sheet() }
+                Popover(Modifier.align(Alignment.CenterEnd), sheet)
             }
             if (onTouchLockChange != null && sheet == null && notice == null && (dockVisible || hinge != null)) {
                 Row(

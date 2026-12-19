@@ -29,11 +29,13 @@ import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.ChoiceRow
 import com.sammykins.player.core.designsystem.DialogPanel
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PreferenceRow
+import com.sammykins.player.core.designsystem.popoverFieldWidth
 import com.sammykins.player.model.SubtitleProvider
 
 @Composable
@@ -68,7 +70,7 @@ private fun ProviderEditor(
     val start = remember { FocusRequester() }
     val colors = PlayerTheme.colors
     var focused by remember { mutableStateOf(false) }
-    DialogPanel("Subtitle provider") {
+    DialogPanel("Subtitle provider", Modifier.popoverFieldWidth()) {
         PlayerText("Provider URL", style = PlayerTheme.type.caption)
         BasicTextField(
             state = field,
@@ -135,10 +137,13 @@ private fun ProviderEditor(
     LaunchedEffect(Unit) { if (SubtitleProvider.fromUrl(initial) != null) start.requestFocus() }
 }
 
-@Preview(widthDp = 488, heightDp = 540)
+@Preview(widthDp = 960, heightDp = 540)
 @Composable
-private fun ProviderPreview() = PlayerTheme { ProviderEditor(SubtitleProvider.SubtitleCat.address, {}) {} }
+private fun ProviderPreview() = DialogPreview { ProviderEditor(SubtitleProvider.SubtitleCat.address, {}) {} }
 
 @Preview(widthDp = 360, heightDp = 740)
 @Composable
-private fun InvalidProviderPreview() = PlayerTheme(input = Input.Touch) { ProviderEditor("https://example.org", {}) {} }
+private fun InvalidProviderPreview() =
+    DialogPreview(input = Input.Touch) {
+        ProviderEditor("https://example.org", {}) {}
+    }
