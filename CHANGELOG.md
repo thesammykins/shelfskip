@@ -1,5 +1,9 @@
 # Shelfskip changes
 
+## Unreleased (Android)
+
+- Decide separately whether Plex or Jellyfin can [convert a video that won’t play or lower quality for a slow stream](docs/android.md#automatic-conversion-unreleased). Shelfskip shows why it switched and checks when it can return to Original after a slowdown.
+
 ## [0.1.314](https://github.com/thesammykins/shelfskip/releases/tag/build-314) (Android)
 
 - [Remove a downloaded season or show](docs/android.md#watch-offline) at once on Plex and Jellyfin. Transfers and watch progress stay intact.

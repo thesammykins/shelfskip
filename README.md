@@ -51,7 +51,9 @@ In **Settings → Appearance → Home shelves**, you can reorder or hide rows, c
 
 ## Playback quality
 
-If a stream buffers, open **Playback → Quality** on your device. Choose another copy or ask Plex or Jellyfin to convert the video for this viewing. [Available qualities and limits](docs/android.md#playback-quality)
+On Android build 314, open **Playback → Quality** to choose another copy or ask Plex or Jellyfin to convert the video for this viewing. [Available qualities and limits](docs/android.md#playback-quality)
+
+**Unreleased:** Shelfskip starts with Original and asks before converting a file it can’t play. [Auto quality](docs/android.md#automatic-conversion-unreleased) asks separately before lowering quality for a slow stream. If you turn it on, Shelfskip checks when it can return to Original.
 
 ## Audio language
 
@@ -59,7 +61,7 @@ For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the 
 
 ## Versions and casting
 
-When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
+When Plex has several copies of a title, Shelfskip considers your display and hardware decoder. Build 314 also considers streaming speed. In the unreleased version, Shelfskip only uses streaming speed to choose a copy if you turn on **Auto quality**. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
 
 On Plex and Jellyfin, select the series name above an episode to open its season. If the [show spans HD and UHD libraries](docs/android.md#separate-hd-and-uhd-libraries), you can browse matched episodes together.
 

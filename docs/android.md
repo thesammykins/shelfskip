@@ -22,6 +22,17 @@ Plex and Jellyfin can offer other copies of the same edition or convert the stre
 
 The player keeps your place and stays paused if you paused it. If a switch fails, it tries the previous stream again. This choice applies only to the current viewing. Cast and AirPlay have their own quality controls.
 
+### Automatic conversion (unreleased)
+
+Build 314 only converts a local stream when you choose a quality. In the unreleased version, Shelfskip starts each viewing on Original and asks two separate questions the first time each applies. It remembers your answers on this device. Dismiss a question to leave it unanswered. To change your mind, open **Settings → Playback**, select either option and choose **On**, **Off** or **Ask first**.
+
+- **Convert if Original fails** lets Plex or Jellyfin convert a file the player can’t read, decode or display correctly. This can help even with a small video that has no lower quality to choose.
+- **Auto quality** lets the server lower quality when playback stalls and the stream consistently delivers less data than the video needs. For example, a 1080p video averaging 12 Mbps can switch to 720p at 4 Mbps if the stream delivers 5 Mbps. A pause or seek doesn’t count.
+
+The player shows why it switched for five seconds. You can read the reason again in **Playback → Quality**. Converted audio is stereo. Shelfskip keeps external subtitles and skips conversion for 3D video, selected embedded subtitles or an audio track it can’t match.
+
+After Auto quality lowers the bitrate, Shelfskip starts checking again after a minute. It returns to Original when recent downloads are fast enough and the server can supply the file. If Plex returns 503, the conversion keeps playing and Shelfskip waits longer before checking again. Choosing a quality yourself stops automatic changes for this viewing.
+
 ## More
 
 Home, Library and Search stay in the main navigation. Choose **More → Profiles** to switch viewers, or **More → Settings** for preferences and updates. On a phone, More opens from the bottom. On a larger screen with a navigation rail, it opens beside the rail. On TV, press OK on More, then use Up and Down to choose a row. Back closes the menu without changing pages.
