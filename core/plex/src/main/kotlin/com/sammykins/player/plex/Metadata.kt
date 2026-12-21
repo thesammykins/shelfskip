@@ -21,6 +21,7 @@ import com.sammykins.player.model.TrackSignature
 import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.model.isCommentary
+import com.sammykins.player.model.mergedTitle
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -63,13 +64,15 @@ internal fun JsonObject.title(): Title {
                 }
 
                 "episode" -> {
+                    val showTitleId = text("grandparentRatingKey")?.takeIf(String::isNotBlank)
                     TitleKind.Episode(
                         text("grandparentTitle").orEmpty(),
                         number("parentIndex"),
                         number("index"),
                         // Matched copies in different libraries share the show's Plex GUID.
                         text("grandparentGuid")?.takeIf { it.startsWith("plex://show/") && it.length > 12 }
-                            ?: text("grandparentRatingKey")?.takeIf(String::isNotBlank),
+                            ?: showTitleId,
+                        showTitleId = showTitleId,
                     )
                 }
 
@@ -122,9 +125,18 @@ internal fun JsonObject.extra() =
         thumb = artwork("thumb"),
     )
 
-internal fun JsonObject.details(copies: List<JsonObject>) =
-    TitleDetails(
-        title = copies.mergedTitle(),
+internal fun JsonObject.details(
+    copies: List<JsonObject>,
+    completion: VideoCompletion,
+): TitleDetails {
+    val titles =
+        copies.map { row ->
+            val title = row.title()
+            title.copy(completionMs = completion.position(title.durationMs, row.serverMarkers()))
+        }
+    return TitleDetails(
+        title = titles.mergedTitle { it },
+        copies = if (titles.size > 1) titles else emptyList(),
         watchlistId = watchlistId(),
         versions = copies.flatMap { it.versions() }.sortedWith(versionOrder),
         year = number("year"),
@@ -145,6 +157,7 @@ internal fun JsonObject.details(copies: List<JsonObject>) =
             },
         ratings = ratings(),
     )
+}
 
 private val versionOrder =
     compareByDescending<MediaVersion> { it.parts.size == 1 }.thenByDescending { version ->
@@ -185,23 +198,21 @@ private val creditsChapter =
 
 private val introChapter = Regex("""intro|opening( credits| titles)?|op|title sequence""", RegexOption.IGNORE_CASE)
 
-/**
- * Plex's intro and credits markers. Detection is off or incomplete on many servers, so a chapter
- * stands in for a missing marker: one named like an intro in the first third of the file, or one
- * named like credits in its second half.
- */
-private fun JsonObject.markers(): List<Marker> {
-    val marked =
-        rows("Marker").mapNotNull { marker ->
-            val start = marker.text("startTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
-            val end = marker.text("endTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
-            if (start !in 0..<end) return@mapNotNull null
-            when (marker.text("type")) {
-                "intro" -> Marker.Intro(start, end)
-                "credits" -> Marker.Credits(start, end, marker.flag("final"))
-                else -> null
-            }
+private fun JsonObject.serverMarkers(): List<Marker> =
+    rows("Marker").mapNotNull { marker ->
+        val start = marker.text("startTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
+        val end = marker.text("endTimeOffset")?.toLongOrNull() ?: return@mapNotNull null
+        if (start !in 0..<end) return@mapNotNull null
+        when (marker.text("type")) {
+            "intro" -> Marker.Intro(start, end)
+            "credits" -> Marker.Credits(start, end, marker.flag("final"))
+            else -> null
         }
+    }
+
+/** Only the player's skip controls may use chapters in place of missing server markers. */
+private fun JsonObject.markers(): List<Marker> {
+    val marked = serverMarkers()
     val duration = text("duration")?.toLongOrNull() ?: return marked
     val chapters = rows("Chapter")
     val span = { chapter: JsonObject ->

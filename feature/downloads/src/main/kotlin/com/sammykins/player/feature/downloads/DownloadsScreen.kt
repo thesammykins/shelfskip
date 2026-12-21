@@ -1,5 +1,6 @@
 package com.sammykins.player.feature.downloads
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -60,17 +61,19 @@ import java.util.Locale
 
 /** Only ready files can play offline. Keep each show's episode order within both groups. */
 @Composable
-fun DownloadsScreen(
+internal fun DownloadsScreen(
     state: DownloadsState,
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
     onRowClick: (DownloadRow) -> Unit,
-    onDeleteClick: (Int, Boolean) -> Unit,
+    onDeleteClick: (Removal, Boolean) -> Unit,
     onCancelDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onUseMeteredData: (Int) -> Unit = {},
+    actions: DeleteActions = remember(onDeleteClick) { DeleteActions { onDeleteClick(it, false) } },
 ) {
+    BackHandler(enabled = actions.revealed != null) { actions.close() }
     var focused by remember { mutableStateOf<Int?>(null) }
     val rows = (state as? DownloadsState.Ready)?.rows.orEmpty()
     val (ready, transfers) = rows.partition { it.status == RowStatus.Ready }
@@ -93,6 +96,13 @@ fun DownloadsScreen(
                 if (status.isNotEmpty()) PlayerText(status, style = PlayerTheme.type.title)
             }
             storage?.let { StorageBar(it) }
+            val failed = page?.removalFailures ?: 0
+            if (failed > 0) {
+                PlayerText(
+                    if (failed == 1) "Couldn't delete one download" else "Couldn't delete $failed downloads",
+                    color = PlayerTheme.colors.error,
+                )
+            }
             if (page == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
             } else if (start == null) {
@@ -106,8 +116,8 @@ fun DownloadsScreen(
                     DownloadItem(
                         row = row,
                         offline = page.offline,
-                        onClick = { onRowClick(row) },
-                        onDeleteClick = { onDeleteClick(row.id, false) },
+                        onClick = { if (!actions.close()) onRowClick(row) },
+                        actions = actions,
                         onUseMeteredData = { onUseMeteredData(row.id) },
                         focus = initial.takeIf { row.id == start.id },
                         modifier = Modifier.onFocusChanged { if (it.hasFocus) focused = row.id },
@@ -117,16 +127,16 @@ fun DownloadsScreen(
                     val wide = maxWidth >= 840.dp * LocalDensity.current.fontScale
                     if (wide && ready.isNotEmpty() && transfers.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            DownloadList(listOf(ready), Modifier.weight(1f), item)
-                            DownloadList(listOf(transfers), Modifier.weight(1f), item)
+                            DownloadList(listOf(ready), actions, Modifier.weight(1f), item)
+                            DownloadList(listOf(transfers), actions, Modifier.weight(1f), item)
                         }
                     } else {
-                        DownloadList(listOf(ready, transfers), Modifier.fillMaxWidth(), item)
+                        DownloadList(listOf(ready, transfers), actions, Modifier.fillMaxWidth(), item)
                     }
                 }
-                rows.firstOrNull { it.id == page.armed }?.let { row ->
+                page.armed?.let { request ->
                     PlayerDialog(onDismissRequest = onCancelDelete) {
-                        DeleteConfirmation(row, onCancelDelete) { onDeleteClick(row.id, true) }
+                        DeleteConfirmation(request, onCancelDelete) { onDeleteClick(request, true) }
                     }
                 }
             }
@@ -137,10 +147,12 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadList(
     groups: List<List<DownloadRow>>,
+    actions: DeleteActions,
     modifier: Modifier = Modifier,
     content: @Composable (DownloadRow) -> Unit,
 ) {
     val list = rememberLazyListState()
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) actions.close() }
     LazyColumn(
         modifier.frostedEdges(list, vertical = true),
         state = list,
@@ -152,7 +164,7 @@ private fun DownloadList(
             val section = if (rows.first().status == RowStatus.Ready) "Ready offline" else "Transfers"
             item(key = section) { PlayerText("$section · ${rows.size}", style = PlayerTheme.type.title) }
             rows.forEachIndexed { index, row ->
-                groupHeaders(section, row.episode, rows.getOrNull(index - 1)?.episode)
+                groupHeaders(section, rows, index, actions)
                 item(key = row.id) { content(row) }
             }
         }
@@ -162,31 +174,49 @@ private fun DownloadList(
 /** A show's name above its first episode, and a season's above the first episode of each season. */
 private fun LazyListScope.groupHeaders(
     section: String,
-    episode: EpisodeOf?,
-    previous: EpisodeOf?,
+    rows: List<DownloadRow>,
+    index: Int,
+    actions: DeleteActions,
 ) {
-    if (episode == null) return
+    val episode = rows[index].episode ?: return
+    val previous = rows.getOrNull(index - 1)?.episode
     val newShow = episode.showId != previous?.showId
-    if (newShow) {
-        item(key = "$section:show:${episode.showId}") {
-            PlayerText(
-                episode.show,
-                Modifier.padding(top = 12.dp, start = 4.dp),
-                style = PlayerTheme.type.title,
-                maxLines = 1,
-            )
+
+    fun header(season: Int?) {
+        val key = "$section:$season:${episode.showId}"
+        item(key = key) {
+            val label: @Composable () -> Unit = {
+                if (season == null) {
+                    PlayerText(
+                        episode.show.ifBlank {
+                            "Unknown show"
+                        },
+                        Modifier.padding(start = 4.dp),
+                        style = PlayerTheme.type.title,
+                        maxLines = 1,
+                    )
+                } else {
+                    PlayerText(
+                        season.seasonName(),
+                        Modifier.padding(start = 4.dp),
+                        style = PlayerTheme.type.label,
+                        color = PlayerTheme.colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (rows[index].status == RowStatus.Ready && episode.show.isNotBlank()) {
+                actions.Row(key, episode.groupName(season), { episode.removal(rows, season) }, content = label)
+            } else {
+                label()
+            }
         }
     }
-    val season = episode.season ?: return
-    if (newShow || season != previous.season) {
-        item(key = "$section:season:${episode.showId}:$season") {
-            PlayerText(
-                if (season == 0) "Specials" else "Season $season",
-                Modifier.padding(start = 4.dp),
-                style = PlayerTheme.type.label,
-                color = PlayerTheme.colors.onSurfaceVariant,
-                maxLines = 1,
-            )
+    if (newShow) header(null)
+    if (episode.season != null && (newShow || previous.season != episode.season)) header(episode.season)
+    if (!newShow && episode.season == null && previous.season != null) {
+        item(key = "$section:unknown:${episode.showId}") {
+            PlayerText("Other episodes", Modifier.padding(start = 4.dp), style = PlayerTheme.type.label)
         }
     }
 }
@@ -224,26 +254,35 @@ private fun StorageBar(
 
 @Composable
 internal fun DeleteConfirmation(
-    row: DownloadRow,
+    request: Removal,
     cancel: () -> Unit,
     delete: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    DialogPanel("Delete ${row.name}?") {
+    DialogPanel("Delete ${request.name}?") {
+        if (request is Removal.Group) {
+            val count = request.ids.size
+            val copies = if (count == 1) "1 ready copy" else "$count ready copies"
+            val specials = if (request.includesSpecials) " Includes Specials." else ""
+            PlayerText("$copies · ${formatBytes(request.bytes)} on this device.$specials")
+            PlayerText("Transfers, watch progress and server originals stay.")
+        }
         PopoverActions {
             PlayerButton(ButtonAction("Cancel", cancel, cue = Cue.Back), Modifier.focusRequester(focus))
-            val label = if (row.status == RowStatus.Ready) "Delete ${formatBytes(row.sizeBytes)}" else "Delete"
-            DeleteButton(row.name, label, delete)
+            val bytes = (request as? Removal.Single)?.bytes
+            DeleteButton(request.name, if (bytes != null) "Delete ${formatBytes(bytes)}" else "Delete", delete)
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }
 
+internal fun DownloadRow.removal() = Removal.Single(id, name, sizeBytes.takeIf { status == RowStatus.Ready })
+
 private val DownloadRow.name: String
     get() =
         listOfNotNull(
             episode?.show,
-            episode?.season?.let { "Season $it" },
+            episode?.season?.seasonName(),
             episode?.number,
             title,
         ).joinToString(" · ")
@@ -253,7 +292,7 @@ private fun DownloadItem(
     row: DownloadRow,
     offline: Boolean,
     onClick: () -> Unit,
-    onDeleteClick: () -> Unit,
+    actions: DeleteActions,
     onUseMeteredData: () -> Unit,
     focus: FocusRequester?,
     modifier: Modifier = Modifier,
@@ -263,8 +302,8 @@ private fun DownloadItem(
         val narrow = maxWidth < 580.dp * LocalDensity.current.fontScale
         val showThumb = maxWidth >= 350.dp * LocalDensity.current.fontScale
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WideRow(onClick = onClick, modifier = focusRow.weight(1f)) {
+            actions.Row("copy:${row.id}", row.name, { row.removal() }) {
+                WideRow(onClick = onClick, modifier = focusRow.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -300,7 +339,6 @@ private fun DownloadItem(
                         }
                     }
                 }
-                DeleteButton(row.name, null, onDeleteClick)
             }
             if (!offline && row.status == RowStatus.WaitingForUnmetered) {
                 PlayerButton(

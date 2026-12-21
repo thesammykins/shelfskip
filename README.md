@@ -2,7 +2,7 @@
 
 **An open-source Plex and Jellyfin client for Android TV, Google TV, phones, foldables, tablets and Android XR, with an experimental [Meta Quest 3 app](#meta-quest-3).**
 
-Watch movies and TV shows from your Plex or Jellyfin server. With Plex you can also save a season for a trip, cast to a TV or watch with friends.
+Watch movies and TV shows from your Plex or Jellyfin server on your device or cast them to a TV. With Plex you can also save a season for a trip or watch with friends.
 
 **[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-237) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
@@ -57,15 +57,19 @@ If a stream buffers, open **Playback → Quality** on your device. Choose anothe
 
 For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the server identifies it. Choose a language in **Settings → Playback → Audio language** or open **More actions → Audio language** on a series page. A track you pick in **Audio & subtitles** takes priority for that movie or episode. [How audio choices work](docs/android.md#audio-language)
 
-## Plex playback and downloads
+## Versions and casting
 
 When Plex has several copies of a title, Shelfskip considers your display, hardware decoder and streaming speed when choosing a file. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
 
-To [cast a Plex stream](docs/android.md#plex-cast) from a phone, tablet or foldable with Google Play services, tap **Cast**, choose the TV, then confirm the quality with **Cast**. Keep your device on the same Wi-Fi as the TV. It relays the video so your Plex credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
+On Plex and Jellyfin, select the series name above an episode to open its season. If the [show spans HD and UHD libraries](docs/android.md#separate-hd-and-uhd-libraries), you can browse matched episodes together.
 
-**Original** sends the file unchanged, including 4K if the receiver can play it. If it can’t, choose another copy or ask Plex to convert the stream to 1080p or 720p. While casting, open **Quality**, pick a version and tap **Change quality**. Testing so far covers a live Plex server and a simulated receiver. **We haven’t tested a physical Cast receiver.**
+To [cast a Plex or Jellyfin stream](docs/android.md#google-cast) from a phone, tablet or foldable with Google Play services, tap **Cast**, choose the TV, then confirm the quality with **Cast**. Keep your device on the same Wi-Fi as the TV. It relays the video so your server credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
 
-To try [AirPlay](docs/android.md#plex-airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. The Cast list now includes receivers that require an AirPlay password. We haven’t tested password pairing with a real receiver or playback on Apple TV.
+**Original** sends the file unchanged, including 4K if the receiver can play it. If it can’t, choose another copy or ask your server to convert the stream to 1080p or 720p. While casting, open **Quality**, pick a version and tap **Change quality**. **We haven’t tested a physical Cast receiver.**
+
+To try [AirPlay](docs/android.md#airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. The Cast list includes receivers that require an AirPlay password. We haven’t tested password pairing with a real receiver or playback on Apple TV.
+
+## Plex playback and downloads
 
 To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 

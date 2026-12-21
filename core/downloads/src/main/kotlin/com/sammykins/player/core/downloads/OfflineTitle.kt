@@ -26,6 +26,7 @@ data class OfflineTitle(
     val episode: OfflineEpisode?,
     /** The saved version's intro and credits. Empty when it has none or was saved before markers were kept. */
     val markers: List<Marker>,
+    val completionMs: Long? = null,
 )
 
 data class OfflineEpisode(
@@ -73,6 +74,7 @@ fun offlineMetadata(
                 ?.name,
         ).put("source", part.sourceStamp())
         .put("durationMs", title.durationMs)
+        .put("completionMs", title.completionMs)
         .put("offsetMs", title.offsetMs)
         .put("watched", title.watched)
         .put("showId", episode?.showId)
@@ -195,7 +197,8 @@ fun Download.trackRoles(): Map<TrackSignature, TrackRoles> {
 fun Download.offlineTitle(): OfflineTitle {
     val json = snapshot.metadata()
 
-    fun JSONObject.int(key: String) = if (has(key) && !isNull(key)) optInt(key) else null
+    // optInt turns malformed season numbers into Specials, which is a deletion scope.
+    fun JSONObject.int(key: String) = (opt(key) as? Int)?.takeIf { it >= 0 }
 
     fun JSONObject.text(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
     val episode =
@@ -215,6 +218,7 @@ fun Download.offlineTitle(): OfflineTitle {
         titleId = part.titleAndPart.first,
         guid = json.text("guid"),
         durationMs = json.optLong("durationMs"),
+        completionMs = json.optLong("completionMs").takeIf { it in 1..json.optLong("durationMs") },
         offsetMs = json.optLong("offsetMs"),
         watched = json.optBoolean("watched"),
         episode = episode,

@@ -1,6 +1,8 @@
 package com.sammykins.player.plex
 
 import com.sammykins.player.model.Title
+import com.sammykins.player.model.copyGroups
+import com.sammykins.player.model.mergedTitle
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 

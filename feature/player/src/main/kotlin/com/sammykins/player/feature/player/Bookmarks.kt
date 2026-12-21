@@ -19,7 +19,7 @@ private const val TAG = "Bookmarks"
 
 val bookmarkRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-private fun Title.remote() = RemoteProgress(offsetMs, lastViewedAtMs, guid, watched, playCount)
+private fun Title.remote() = RemoteProgress(offsetMs, lastViewedAtMs, guid, watched, playCount, completionMs)
 
 suspend fun syncBookmarks(
     context: Context,

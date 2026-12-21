@@ -1,5 +1,17 @@
 # Shelfskip changes
 
+## [0.1.314](https://github.com/thesammykins/shelfskip/releases/tag/build-314) (Android)
+
+- [Remove a downloaded season or show](docs/android.md#watch-offline) at once on Plex and Jellyfin. Transfers and watch progress stay intact.
+- Open a matched show from [either HD or UHD library](docs/android.md#separate-hd-and-uhd-libraries) on Plex or Jellyfin. Choose either file for shared episodes and continue to episodes that only one library has.
+- Keep separate bookmarks for Plex files that cover different episodes, even when they share an episode ID.
+- Resume a partially rewatched Plex episode even after finishing the series. Shelfskip now uses your Plex server’s played percentage and credits settings to mark titles watched.
+- [Library](docs/android.md#plex-library-order) follows your Plex favourites and remembers the last selection for each viewer and server on this device.
+- Select the series name on an episode to open its season. Title pages now have a back arrow.
+- Cast Jellyfin streams with [Google Cast](docs/android.md#google-cast) or [experimental AirPlay](docs/android.md#airplay-experimental). Downloads still play locally.
+- [Jellyfin Home](docs/android.md#jellyfin) keeps previously loaded shelves through brief outages and retries once. Wide cards use stills or backdrops instead of covers.
+- [Problem reports](docs/android.md#report-a-problem) now say where an AirPlay cast stopped without including the receiver’s name, code or password.
+
 ## [0.1.303](https://github.com/thesammykins/shelfskip/releases/tag/build-303) (Android)
 
 - Change [playback quality](docs/android.md#playback-quality) for the current video on Plex or Jellyfin. Playback starts with an original file.

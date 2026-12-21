@@ -109,11 +109,39 @@ class DownloadEngine internal constructor(
     }
 
     /** Removes only app-owned files. If the card is out, leave the record so deletion can be retried. */
-    suspend fun delete(id: Int): Boolean =
+    suspend fun delete(id: Int): Boolean = deleteIf(id) { true }
+
+    /** Count confirmed copies we couldn't remove. Never widen the set as new episodes finish. */
+    internal suspend fun deleteReadyEpisodes(
+        storageId: String,
+        showId: String,
+        season: Int?,
+        ids: Set<Int>,
+    ): Int {
+        var failures = 0
+        for (id in ids) {
+            val deleted =
+                deleteIf(id) { row ->
+                    if (row.part.serverId != storageId) return@deleteIf false
+                    val copy = snapshot(row)
+                    val episode = copy.offlineTitle().episode ?: return@deleteIf false
+                    copy.state is DownloadState.Ready && episode.showId == showId &&
+                        (season == null || episode.season == season)
+                }
+            if (!deleted) failures++
+        }
+        return failures
+    }
+
+    private suspend fun deleteIf(
+        id: Int,
+        matches: (StoredDownload) -> Boolean,
+    ): Boolean =
         fileGate.withLock {
             writer?.takeIf { it.first == id }?.second?.await()
             withContext(Dispatchers.IO) {
                 val row = store.get(id) ?: return@withContext true
+                if (!matches(row)) return@withContext false
                 val root = directory(row.volume) ?: return@withContext false
                 try {
                     remove(row, root)

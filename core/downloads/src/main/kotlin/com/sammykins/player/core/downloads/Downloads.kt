@@ -180,6 +180,16 @@ class Downloads(
             engine.delete(id).also { if (batch) scheduleBatch() }
         }
 
+    /** Returns the number of copies left behind. A null season includes Specials and unnumbered copies. */
+    suspend fun deleteReadyEpisodes(
+        showId: String,
+        season: Int?,
+        ids: Set<Int>,
+    ): Int =
+        queueLock.withLock {
+            engine.deleteReadyEpisodes(storageId, showId, season, ids)
+        }
+
     /** The space on [volume], or null when it is not mounted. */
     suspend fun space(volume: DownloadVolume): VolumeSpace? =
         withContext(Dispatchers.IO) { downloadSpace(context, volume) }

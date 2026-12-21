@@ -129,12 +129,16 @@ internal class PlayerModel(
                 reporting = opened.session
                 convertedAudio = audio.takeIf { next.limit != null }
                 if (quality?.part?.id != next.part.id) {
-                    val title = files.details.title.copy(id = next.part.titleId ?: playingTitle.id)
+                    val title = files.details.owner(next.part)
                     replacement = Located.Found(files.details.copy(title = title), next.part)
                     skippedMarkers.clear()
-                    if (server != null && sender != null) {
+                    if (sender != null) {
                         cast?.close?.invoke()
-                        cast = castFor(server.castQualities(files.details, next.part))
+                        cast =
+                            castFor(
+                                server?.castQualities(files.details, next.part)
+                                    ?: requireNotNull(jellyfin).server.castQualities(files.details, next.part),
+                            )
                     }
                 }
                 quality = next
@@ -257,28 +261,42 @@ internal class PlayerModel(
     private val writer =
         CoroutineScope(Dispatchers.IO).launch {
             val journal = PlaybackProgress(context.applicationContext, serverId)
-            val sessionPlayCount = if (jellyfin != null) title.playCount else null
             val points =
                 bookmarks.consumeAsFlow().onEach { (position, _, item, at) ->
-                    journal.checkpoint(item.id, position, item.durationMs, at, item.guid, sessionPlayCount)
+                    journal.checkpoint(
+                        item.id,
+                        position,
+                        item.durationMs,
+                        at,
+                        item.guid,
+                        if (jellyfin != null) item.playCount else null,
+                        item.completionMs,
+                    )
                 }
             if (jellyfin != null) {
                 var active: JellyfinPlayback? = null
+                val delivered = mutableMapOf<String, Boolean>()
                 var last = startMs
+
+                fun stopActive() {
+                    val current = active ?: return
+                    delivered[requireNotNull(current.part.titleId)] = runCatching { current.stop(last) }.isSuccess
+                    active = null
+                }
                 points.buffer(Channel.UNLIMITED).collect { point ->
                     last = point.position
                     val target = requireNotNull(point.session)
                     if (active !== target) {
-                        runCatching { active?.stop(last) }
-                        active = null
+                        stopActive()
+                        delivered[point.title.id] = false
                         runCatching { target.start(last, point.send) }.onSuccess { active = target }
                     } else {
                         runCatching { target.progress(last, point.send) }
                     }
                 }
-                val delivered = active?.let { runCatching { it.stop(last) }.isSuccess } == true
-                journal.endSession(title.id, delivered)
-                if (title.id in journal.unsent()) bookmarkRetries.tryEmit(Unit)
+                stopActive()
+                delivered.forEach { (id, sent) -> journal.endSession(id, sent) }
+                if (journal.unsent().any { it in delivered }) bookmarkRetries.tryEmit(Unit)
                 return@launch
             }
             val session = UUID.randomUUID().toString()
@@ -309,7 +327,11 @@ internal class PlayerModel(
     }
 
     /** Journals [position] and sends it to Plex. Call on a pause, a stop or the end. */
-    fun bookmark(position: Long) = record(position, send = true)
+    fun bookmark(position: Long) {
+        val remote = cast?.state as? CastState.Remote
+        if (remote?.stream?.session != null) played = true
+        record(position, send = jellyfin == null || remote?.playing != true)
+    }
 
     fun seek(position: Long) {
         val paused = state.value == PlaybackState.Paused
@@ -334,11 +356,12 @@ internal class PlayerModel(
         position: Long,
         send: Boolean,
     ) {
-        val title = playingTitle
+        val session = (cast?.state as? CastState.Remote)?.stream?.session ?: reporting
+        val title = session?.let { sources?.details?.owner(it.part) } ?: playingTitle
         if ((keepsPlace || played) &&
             title.durationMs > 0
         ) {
-            bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title, session = reporting))
+            bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title, session = session))
         }
     }
 

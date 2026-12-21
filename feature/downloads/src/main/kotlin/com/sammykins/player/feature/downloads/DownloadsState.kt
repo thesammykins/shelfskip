@@ -11,14 +11,58 @@ sealed interface DownloadsState {
 
     /**
      * The downloads, oldest first, with each show's episodes together by season and number.
-     * [storage] is null when the volume can't be read. [armed] identifies the copy in the delete dialog.
+     * [storage] is null when the volume can't be read. [armed] freezes the scope shown in the dialog.
      */
     data class Ready(
         val rows: List<DownloadRow>,
         val storage: Storage?,
         val offline: Boolean,
-        val armed: Int? = null,
+        val armed: Removal? = null,
+        val removalFailures: Int = 0,
     ) : DownloadsState
+}
+
+@Immutable
+sealed interface Removal {
+    val name: String
+
+    data class Single(
+        val id: Int,
+        override val name: String,
+        val bytes: Long?,
+    ) : Removal
+
+    data class Group(
+        override val name: String,
+        val showId: String,
+        val season: Int?,
+        val ids: Set<Int>,
+        val bytes: Long,
+        val includesSpecials: Boolean,
+    ) : Removal
+}
+
+internal fun Int.seasonName() = if (this == 0) "Specials" else "Season $this"
+
+internal fun EpisodeOf.groupName(season: Int?) = "$show · ${season?.seasonName() ?: "Whole show"}"
+
+internal fun EpisodeOf.removal(
+    rows: List<DownloadRow>,
+    season: Int?,
+): Removal.Group {
+    val copies =
+        rows.filter { row ->
+            row.status == RowStatus.Ready && row.episode?.showId == showId &&
+                (season == null || row.episode.season == season)
+        }
+    return Removal.Group(
+        groupName(season),
+        showId,
+        season,
+        copies.mapTo(mutableSetOf()) { it.id },
+        copies.sumOf { it.sizeBytes },
+        season == null && copies.any { it.episode?.season == 0 },
+    )
 }
 
 @Immutable

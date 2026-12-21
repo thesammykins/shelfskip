@@ -16,6 +16,8 @@ data class Title(
     val guid: String? = null,
     val resumePart: ResumePart? = null,
     val playCount: Int = 0,
+    /** First position that counts as a finish for this particular copy. */
+    val completionMs: Long? = null,
 )
 
 /** The single original identified by Continue Watching, without its playable URL. */
@@ -40,6 +42,8 @@ sealed interface TitleKind {
         val season: Int?,
         val episode: Int?,
         val showId: String? = null,
+        /** Server item to open. The shared [showId] used for preferences can span libraries. */
+        val showTitleId: String? = null,
     ) : TitleKind
 
     /** A season, which opens as its show: [showTitleId] is the show's title id. */
@@ -378,7 +382,11 @@ data class TitleDetails(
     val credits: List<Credit> = emptyList(),
     val ratings: List<TitleRating> = emptyList(),
     val watchlistId: WatchlistId? = null,
-)
+    /** Original server identities for playback and progress, before combining bookmarks. */
+    val copies: List<Title> = emptyList(),
+) {
+    fun owner(part: MediaPart): Title = copies.firstOrNull { it.id == part.titleId } ?: title
+}
 
 @JvmInline
 value class WatchlistId(

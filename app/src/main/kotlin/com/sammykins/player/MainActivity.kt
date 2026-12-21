@@ -343,16 +343,19 @@ class MainActivity : ComponentActivity() {
                                         details,
                                     )
                                 }
-                                entry<Details> {
+                                entry<Details> { route ->
                                     JellyfinDetails(
                                         jellyfin,
-                                        it.titleId,
+                                        route.titleId,
                                         quality,
                                         details,
                                         play,
                                         downloads,
                                         { select(3) },
                                         playbackRevision,
+                                        season = route.season,
+                                        onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                        onBack = { back.remove(route) },
                                     )
                                 }
                                 entry<DownloadsPage> {
@@ -388,6 +391,7 @@ class MainActivity : ComponentActivity() {
                                         onDownloadNetworkChange = downloads::updateNetworkPolicy,
                                         homeSettings = { HomeSettings(homePreferences, includeWatchlist = false) },
                                         plex = false,
+                                        airPlay = true,
                                     )
                                 }
                             },
@@ -653,6 +657,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onOpenTitle = { back.add(Details(it)) },
+                                    onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                    onBack = { back.remove(route) },
                                     onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
                                     onWatchChange = ::setWatched,
                                     quality = quality,
@@ -778,7 +784,6 @@ class MainActivity : ComponentActivity() {
                                     onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                     homeSettings = { HomeSettings(homePreferences) },
                                     onParty = { if (back.last() == SettingsPage) back.add(PartyPage) },
-                                    // Jellyfin has no Cast path, so only a Plex sign-in is offered the switch.
                                     airPlay = true,
                                 )
                             }

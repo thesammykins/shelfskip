@@ -20,6 +20,22 @@ enum class Field(
     Source("source", NAME, From.Name),
     Reason("reason", NAME, From.Name),
     Recovery("recovery", NAME, From.Name),
+
+    /** How far a cast got before it failed. */
+    Stage("stage", NAME, From.Name),
+
+    /** The kind of stream a cast sent: an original's format or a conversion. Never which stream. */
+    Quality("quality", NAME, From.Name),
+
+    /** What a receiver says it needs before it plays, such as a code or a password. Never which receiver. */
+    Receiver("receiver", NAME, From.Name),
+
+    /** How many receivers a picker could offer, and how many it could only name. Too short to hold a code. */
+    Receivers("receivers", COUNT, From.Number),
+    Restricted("restricted", COUNT, From.Number),
+
+    /** Whether the receiver fetched any of the stream. */
+    Served("served", "yes|no", From.Flag),
     Error("error", "ERROR_CODE_[A-Z0-9_]+"),
     HttpStatus("http", "[1-5]\\d\\d", From.Number),
     Container("container", "(video|audio|application)/[a-z0-9.+-]+"),
@@ -52,6 +68,7 @@ enum class Field(
 private const val NAME = "[A-Z][A-Za-z0-9]{0,39}"
 private const val MAX_VALUE = 900
 private const val NUMBER = "\\d{1,6}"
+private const val COUNT = "\\d{1,3}"
 private const val CLASS = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z0-9_$]+){1,12}"
 internal const val FRAME = "[A-Za-z0-9_$]{1,60}\\.[A-Za-z0-9_$<>]{1,40}:\\d{1,6}"
 internal const val MAX_FRAMES = 8

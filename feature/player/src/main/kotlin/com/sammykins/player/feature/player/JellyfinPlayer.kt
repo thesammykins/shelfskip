@@ -80,6 +80,7 @@ fun JellyfinPlayer(
     onNext: (NextEpisode) -> Unit,
     modifier: Modifier = Modifier,
     pip: PlayerPictureInPicture? = null,
+    cast: ((CastMedia) -> CastPlayback?)? = null,
     onOtherVersion: (() -> Unit)? = null,
     exit: () -> Unit,
 ) {
@@ -96,14 +97,22 @@ fun JellyfinPlayer(
             JellyfinSource {
                 val (details, downloadable) = server.detailsWithDownload(id)
                 val title = details.title
-                val start = if (partId != null && offset == 0L) 0L else resumePosition(title)
                 val part =
                     if (partId == null) {
                         quality.preferred(details.versions)
                     } else {
                         details.versions.mapNotNull { it.parts.singleOrNull() }.find { it.id == partId }
                     }
-                val session = server.open(requireNotNull(part), start)
+                val owner = details.owner(requireNotNull(part))
+                val start =
+                    if (partId != null &&
+                        offset == 0L
+                    ) {
+                        0L
+                    } else {
+                        resumePosition(title.copy(id = owner.id, guid = owner.guid))
+                    }
+                val session = server.open(part, start)
                 val current = session.part
                 val video =
                     current.tracks
@@ -137,7 +146,7 @@ fun JellyfinPlayer(
                             current.originalLanguage,
                         )
                     }
-                SourceState.Ready(details, session, start, original)
+                SourceState.Ready(details.copy(title = owner), session, start, original)
             }
         }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -191,6 +200,15 @@ fun JellyfinPlayer(
                     streamDetails = state.details.takeIf { state.original is Original.Stream },
                     onOtherVersion = onOtherVersion.takeIf { state.details.versions.size > 1 },
                     jellyfin = source,
+                    cast = cast,
+                    qualities =
+                        if (cast != null &&
+                            state.original is Original.Stream
+                        ) {
+                            server.castQualities(state.details, part)
+                        } else {
+                            emptyList()
+                        },
                 )
             }
         }

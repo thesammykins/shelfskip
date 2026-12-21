@@ -90,7 +90,10 @@ private class JellyfinDetailsModel(
         return title.copy(offsetMs = position.takeIf { it in 1 until title.durationMs } ?: 0L)
     }
 
-    suspend fun load(id: String) {
+    suspend fun load(
+        id: String,
+        season: Int?,
+    ) {
         val result =
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -129,8 +132,10 @@ private class JellyfinDetailsModel(
         val next =
             episodes.filter { it.offsetMs > 0 && !it.watched }.maxByOrNull { it.lastViewedAtMs ?: 0L }
                 ?: regular.firstOrNull { !it.watched } ?: regular.firstOrNull()
-        val previous = (state as? DetailsState.Ready)?.season
-        val selected = previous?.takeIf { it in groups.indices } ?: groups.indexOfFirst { next in it }.coerceAtLeast(0)
+        val previous = (state as? DetailsState.Ready)?.let { it.seasons.getOrNull(it.season)?.id }
+        val selected =
+            seasons.selectedSeason(previous, season)
+                ?: groups.indexOfFirst { next in it }.coerceAtLeast(0)
         state = DetailsState.Ready(details, seasons, selected, groups.getOrNull(selected).orEmpty(), next)
     }
 }
@@ -145,6 +150,9 @@ fun JellyfinDetails(
     downloads: Downloads,
     openDownloads: () -> Unit,
     playbackRevision: Int,
+    season: Int?,
+    onOpenShow: (String, Int?) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -162,7 +170,7 @@ fun JellyfinDetails(
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val reload = { retry = !retry }
-    LaunchedEffect(retry, playbackRevision) { model.load(id) }
+    LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
     androidx.compose.foundation.layout.Box(modifier) {
         DetailsScreen(
             model.state,
@@ -198,8 +206,9 @@ fun JellyfinDetails(
                 returnTo = model.returnTo,
                 mark = null,
                 save = null,
-                openShow = open,
+                openShow = onOpenShow,
             ),
+            onBack = onBack,
             refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
             onMark = null,
             allowDownload = model.original != null,

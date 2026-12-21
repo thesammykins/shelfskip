@@ -27,7 +27,7 @@ import com.sammykins.player.feature.player.CastProtocol
 import com.sammykins.player.feature.player.CastQuality
 import com.sammykins.player.feature.player.CastState
 import com.sammykins.player.feature.player.CastState.Failure
-import com.sammykins.player.playback.CastRelay
+import com.sammykins.player.feature.player.CastStream
 import com.sammykins.player.playback.PlaybackState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,8 +103,8 @@ private class GoogleCast(
         private var route: MediaRouter.RouteInfo? = null
         private var session: CastSession? = null
         private var client: RemoteMediaClient? = null
-        private var relay: CastRelay? = null
-        private var previousRelay: CastRelay? = null
+        private var relay: CastStream? = null
+        private var previousRelay: CastStream? = null
         private var requested: CastQuality = media.qualities.first()
         private var timeout: Job? = null
         private var autoplay = false
@@ -219,7 +219,7 @@ private class GoogleCast(
             val address = connected.castDevice?.inetAddress as? Inet4Address ?: return finish(true, Failure.Network)
             val remote = connected.remoteMediaClient ?: return finish(true, Failure.Unavailable)
             scope.launch {
-                var opened: CastRelay? = null
+                var opened: CastStream? = null
                 try {
                     withContext(Dispatchers.IO) {
                         opened = checkNotNull(quality.open)(address)
@@ -359,9 +359,11 @@ private class GoogleCast(
             val position =
                 remote.approximateStreamPosition.takeIf { it >= 0 }?.coerceAtMost(media.durationMs)
                     ?: previous?.positionMs ?: media.local.positionMs
-            controls.state = CastState.Remote(checkNotNull(route).name, position, playing)
+            val stream = relay ?: return
+            controls.state = CastState.Remote(checkNotNull(route).name, position, playing, stream)
             val now = SystemClock.elapsedRealtime()
-            if (previous == null || playing != previous.playing || (!playing && position != previous.positionMs) ||
+            if (previous?.stream !== stream || playing != previous.playing ||
+                (!playing && position != previous.positionMs) ||
                 (playing && now - checkpoint >= 10_000)
             ) {
                 checkpoint = now
@@ -424,15 +426,11 @@ private class GoogleCast(
             previousRelay?.close()
             controls.switching = false
             controls.qualityFailed = false
+            controls.state = failure ?: CastState.Local
             if (!closed && route != null) {
                 val position = if (finished) media.durationMs else latest ?: last?.positionMs
-                if (position != null) {
-                    media.local.seekTo(position)
-                    media.bookmark(position)
-                }
-                if (resume && (last?.playing ?: autoplay)) media.local.play()
+                media.returnHere(position, resume && (last?.playing ?: autoplay))
             }
-            controls.state = failure ?: CastState.Local
         }
 
         override fun onSessionStarted(

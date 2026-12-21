@@ -47,6 +47,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -265,15 +266,26 @@ private class LibraryViewModel(
                         runCatching { server.browseSections() }
                     }.getOrNull()
                 when {
-                    sections == null -> mutableState.value = LibraryState.Error
-                    sections.isEmpty() -> mutableState.value = LibraryState.NoLibraries
-                    else -> open(sections, sections.first())
+                    sections == null -> {
+                        mutableState.value = LibraryState.Error
+                    }
+
+                    sections.isEmpty() -> {
+                        mutableState.value = LibraryState.NoLibraries
+                    }
+
+                    else -> {
+                        val last = preferences.all["lastSection"] as? String
+                        open(sections, sections.firstOrNull { it.id == last } ?: sections.first())
+                    }
                 }
             }
     }
 
     fun select(section: LibrarySection) {
         val current = mutableState.value as? LibraryState.Browse ?: return
+        if (section !in current.sections) return
+        preferences.edit { putString("lastSection", section.id) }
         if (section == current.section) return
         open(current.sections, section)
     }

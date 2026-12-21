@@ -56,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.Inet4Address
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -89,11 +90,31 @@ internal fun PlexServer.castQualities(
     details: TitleDetails,
     original: MediaPart,
 ): List<CastQuality> =
+    castQualities(details, original) { file, container, quality, receiver ->
+        if (quality == null) {
+            CastStream(CastRelay(receiver, partUrl(file), calls, container))
+        } else {
+            val conversion =
+                try {
+                    castConversion(file, quality)
+                } catch (e: ConversionRefused) {
+                    throw UnsupportedOperationException(e)
+                }
+            CastStream(CastRelay.hls(receiver, calls, conversion.playlist, conversion.segments, conversion))
+        }
+    }
+
+internal fun castQualities(
+    details: TitleDetails,
+    original: MediaPart,
+    open: (MediaPart, String?, DownloadQuality?, Inet4Address) -> CastStream,
+): List<CastQuality> =
     buildList {
-        val versions = details.versions.sortedByDescending { original in it.parts }
+        val versions = details.versions.sortedByDescending { it.parts.singleOrNull()?.id == original.id }
         for (version in versions) {
-            val file = version.parts.singleOrNull() ?: continue
-            val current = file == original
+            val part = version.parts.singleOrNull() ?: continue
+            val current = part.id == original.id
+            val file = if (current) original else part
             val format =
                 when (CastRelay.contentType(version.container)) {
                     "video/mp4" -> CastQuality.Format.Mp4
@@ -132,7 +153,7 @@ internal fun PlexServer.castQualities(
             } else {
                 add(
                     CastQuality(label, info, format) { receiver ->
-                        CastRelay(receiver, partUrl(file), calls, version.container)
+                        open(file, version.container, null, receiver)
                     },
                 )
             }
@@ -147,13 +168,7 @@ internal fun PlexServer.castQualities(
                     "Convert · ${quality.kbps / 1000} Mbps",
                     CastQuality.Format.Conversion,
                 ) { receiver ->
-                    val conversion =
-                        try {
-                            castConversion(original, quality)
-                        } catch (e: ConversionRefused) {
-                            throw UnsupportedOperationException(e)
-                        }
-                    CastRelay.hls(receiver, calls, conversion.playlist, conversion.segments, conversion)
+                    open(original, null, quality, receiver)
                 },
             )
         }
@@ -162,7 +177,15 @@ internal fun PlexServer.castQualities(
 private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
     val kind =
         saved.episode?.let { TitleKind.Episode(it.show, it.season, it.episode, it.showId) } ?: TitleKind.Other
-    return Title(saved.titleId, snapshot.title, saved.durationMs, saved.offsetMs, kind, guid = saved.guid)
+    return Title(
+        saved.titleId,
+        snapshot.title,
+        saved.durationMs,
+        saved.offsetMs,
+        kind,
+        guid = saved.guid,
+        completionMs = saved.completionMs,
+    )
 }
 
 /** The next saved episode as the player offers it, starting where this box or Plex last left it. */
@@ -430,7 +453,7 @@ fun OpenPlayer(
                     withContext(Dispatchers.IO) {
                         PlaybackProgress(context, server.storageId).pendingPosition(
                             owner,
-                            RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid),
+                            RemoteProgress(title.offsetMs, title.lastViewedAtMs, resume.owner(part).guid),
                         )
                     }
                 val offset =
@@ -461,7 +484,7 @@ fun OpenPlayer(
                                 server.storageId,
                                 owner,
                                 it,
-                                (resume ?: resolved)?.title?.guid,
+                                (resume ?: resolved)?.owner(it)?.guid,
                             )
                         }
                     val tag = "PlayerFocus"
@@ -479,11 +502,12 @@ fun OpenPlayer(
                                 ready.file.toFile(),
                                 saved.trackRoles(),
                                 ready.subtitles(),
-                                known?.fileVideo,
+                                known.fileVideo,
                                 saved.stereoHint(),
                                 saved.originalLanguage(),
                             )
-                        Source(saved.localTitle(), original, selection, downloadBytes = saved.size)
+                        val title = requireNotNull(resume ?: resolved).owner(known)
+                        Source(title, original, selection, downloadBytes = saved.size)
                     } else {
                         val reused =
                             resolved?.takeIf { known ->
@@ -512,7 +536,7 @@ fun OpenPlayer(
                         previews = part.previews
                         facts = details.facts(part)
                         Source(
-                            details.title.copy(id = part.titleId ?: owner),
+                            details.owner(part),
                             server.stream(part),
                             selection.copy(partId = part.id),
                             part,

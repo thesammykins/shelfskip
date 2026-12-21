@@ -14,7 +14,7 @@ sealed interface Unsent {
         override val atMs: Long,
     ) : Unsent
 
-    /** Past 90%, where Plex counts a title watched. */
+    /** Playback reached this copy's completion point. */
     data class Watched(
         override val atMs: Long,
         val playCount: Long,
@@ -28,6 +28,7 @@ data class RemoteProgress(
     val guid: String? = null,
     val watched: Boolean = false,
     val playCount: Int = 0,
+    val completionMs: Long? = null,
 )
 
 /**
@@ -40,6 +41,7 @@ class PlaybackProgress(
 ) {
     private val store = context.getSharedPreferences("playback-progress", Context.MODE_PRIVATE)
     private val prefix = "${serverId.length}:$serverId"
+    private val jellyfin = serverId.startsWith("jellyfin_")
     private val syncLock = syncLocks.computeIfAbsent(prefix) { Any() }
 
     init {
@@ -167,15 +169,25 @@ class PlaybackProgress(
         recordedAt: Long = System.currentTimeMillis(),
         guid: String? = null,
         sessionPlayCount: Int? = null,
+        completionMs: Long? = null,
     ) {
         require(positionMs in 0..durationMs)
-        val position = if (positionMs >= durationMs - durationMs / 10) WATCHED else positionMs
         synchronized(LOCK) {
             val key = "$prefix$titleId"
             if (recordedAt <= store.getLong("$key$MANUAL", -1)) return
             if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
             if (sessionPlayCount != null) reporting[key] = this else reporting.remove(key)
             val changed = store.getString("$key$GUID", null) != guid
+            // Older downloads have no rule. Reuse the one recovered on sync so a subsequent
+            // teardown at the same position doesn't start a second finish.
+            val finish =
+                when {
+                    jellyfin -> durationMs - durationMs / 10
+                    completionMs != null -> completionMs
+                    changed -> durationMs
+                    else -> store.getLong("$key$RECOVERED", durationMs).takeIf { it in 1..durationMs } ?: durationMs
+                }
+            val position = if (positionMs >= finish) WATCHED else positionMs
             val same = !changed && samePlace(store.getLong("$key$POSITION", -2), position)
             // Repeated end/stop events must not outrank a later rewatch on another device.
             if (same && (position == WATCHED || !store.contains("$key$AT"))) return
@@ -190,6 +202,7 @@ class PlaybackProgress(
             val outstanding = if (changed) 0L else finishes(key)
             edit.putLong("$key$FINISHES", outstanding + if (!same && position == WATCHED) 1 else 0)
             if (changed) edit.remove("$key$SEEN").remove("$key$ECHO").remove("$key$TARGET")
+            if (changed || completionMs != null) edit.remove("$key$RECOVERED")
             // A lost session reply may already have counted this finish on the server.
             if (sessionPlayCount != null && position == WATCHED && outstanding == 0L) {
                 edit.putLong("$key$TARGET", sessionPlayCount + 1L)
@@ -241,6 +254,7 @@ class PlaybackProgress(
                         .remove("$key$TARGET")
                         .remove("$key$AT")
                         .remove("$key$LATEST")
+                        .remove("$key$RECOVERED")
                         .remove("$key$SEEN")
                         .remove("$key$GUID")
                         .remove("$key$ECHO")
@@ -273,16 +287,33 @@ class PlaybackProgress(
     ): Boolean? =
         synchronized(syncLock) {
             val key = "$prefix$titleId"
-            val (since, at, position, guid) =
+            val checkpoint =
                 synchronized(LOCK) {
                     if (key in reporting) return null
                     pending(key)
                 } ?: return null
+            val (since, at, saved, guid) = checkpoint
             if (at > throughMs) return null
             var remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
             if (guid != remote.guid) return null
             var newer = newer(key, remote, at)
+            var position = saved
+            // Promote a recovered position through the same durable count/ack path as a live finish.
+            val finish = remote.completionMs
+            if (!newer && finish != null && saved >= finish) {
+                synchronized(LOCK) {
+                    if (pending(key) != checkpoint) return null
+                    val edit =
+                        store
+                            .edit()
+                            .putLong("$key$RECOVERED", finish)
+                            .putLong("$key$POSITION", WATCHED)
+                            .putLong("$key$FINISHES", finishes(key) + 1)
+                    if (!edit.commit()) return null
+                    position = WATCHED
+                }
+            }
             while (true) {
                 // Persist the expected count before a non-idempotent scrobble. If the server applied
                 // it but the reply was lost, the next read acknowledges that finish without another write.
@@ -395,6 +426,7 @@ class PlaybackProgress(
         private val reporting = mutableMapOf<String, PlaybackProgress>()
         private val syncLocks = ConcurrentHashMap<String, Any>()
         private const val LATEST = ":latest"
+        private const val RECOVERED = ":recoveredCompletion"
         private const val FINISHES = ":finishes"
         private const val TARGET = ":target"
         private const val POSITION = ":position"

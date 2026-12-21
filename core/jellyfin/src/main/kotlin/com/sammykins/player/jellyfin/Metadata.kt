@@ -41,7 +41,7 @@ internal fun JsonObject.title(): Title {
     val duration = ms("RunTimeTicks")
     val primary = (get("ImageTags") as? JsonObject)?.text("Primary")?.let { Artwork("$id/Primary/$it") }
     val episode = text("Type") == "Episode"
-    val series = text("SeriesId")
+    val series = text("SeriesId")?.takeIf(String::isNotBlank)
     val backdrop = (get("BackdropImageTags") as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull
     return Title(
         id = id,
@@ -60,6 +60,7 @@ internal fun JsonObject.title(): Title {
                         number("ParentIndexNumber"),
                         number("IndexNumber"),
                         series,
+                        showTitleId = series,
                     )
                 }
 

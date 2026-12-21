@@ -1,6 +1,18 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.303](https://github.com/thesammykins/shelfskip/releases/tag/build-303). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.314](https://github.com/thesammykins/shelfskip/releases/tag/build-314). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+
+## Find an episode’s season
+
+On Plex or Jellyfin, open an episode and select the series name above the title. The show opens at that season. Choose another season to browse its episodes. Use the back arrow or **Back** on the remote to return.
+
+## Separate HD and UHD libraries
+
+Open the show from either library on the same Plex or Jellyfin server. When the series IDs match, Shelfskip lists episodes from both libraries, including episodes available in only one. A shared name alone doesn’t count as a match.
+
+Open an episode and choose **Play version** to pick a file. Shelfskip uses the most recent viewing position and keeps the files in their original libraries.
+
+If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip keeps their progress separate, even when both files share an episode ID.
 
 ## Playback quality
 
@@ -16,6 +28,10 @@ Home, Library and Search stay in the main navigation. Choose **More → Profiles
 
 On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unreachable, you can still open Downloads directly from the connection screen. On Plex, **Party** appears in More when watch parties are enabled. To add **Watchlist**, turn on **More → Settings → Appearance → Home shelves → Watchlist in menu**.
 
+## Plex library order
+
+On phones and TV, Library follows your Plex favourite order for the connected server. Change favourites in Plex. Shelfskip remembers your last choice on this device for each viewer and server. If that library is unavailable, Shelfskip opens the first available favourite or falls back to server order. Home shelf preferences stay separate.
+
 ## Profiles
 
 On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change accounts, open **More → Profiles**.
@@ -26,9 +42,11 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 ## Jellyfin
 
-Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality) or [watch offline](#watch-offline) if your server allows it. Casting and watch parties require Plex.
+Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Watch parties require Plex.
 
-Use **More → Settings → Appearance → Home shelves** to reorder or hide libraries for this viewer. If a shelf fails to load, the others stay available. Open Home again to retry. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
+Use **More → Settings → Appearance → Home shelves** to reorder or hide libraries for this viewer. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
+
+If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
 
@@ -57,7 +75,11 @@ For Jellyfin, choose **Unmetered only** or **Any network** in **More → Setting
 
 Open **More → Downloads** with the same viewer and server. If Plex can’t connect at launch, choose **Downloads** on the connection screen. Wait for **Ready offline** before you leave. When the server is unreachable, the list hides transfers and missing files. A local server can still be reachable without internet access.
 
-Play the saved copy from Downloads. Shelfskip remembers where you paused and marks the title watched at 90%. If your server goes offline while you stay on Wi-Fi, keep Shelfskip open. It retries every 15 seconds while progress is waiting to sync. Android can delay retries in the background. If you watched more recently on another device, its position wins. If you signed out, sign back in as the same viewer first.
+To remove saved copies, swipe left on a show, season or individual row under **Ready offline** and tap the trash icon. On TV, select the visible trash icon. Check which files you’re removing and confirm **Delete**. A whole show includes Specials. Removing a group leaves transfers and watch progress alone.
+
+Play the saved copy from Downloads. Shelfskip remembers where you paused. It uses your Plex server’s played percentage and credits settings to decide when a title counts as watched. If it can’t read a setting, it uses Plex’s default. New downloads keep the completion point for that copy. Older downloads check it when you reconnect. Jellyfin still uses 90% locally.
+
+If your server goes offline while you stay on Wi-Fi, keep Shelfskip open. It retries every 15 seconds while progress is waiting to sync. Android can delay retries in the background. If you watched more recently on another device, its position wins. If you signed out, sign back in as the same viewer first.
 
 ## Picture-in-picture
 
@@ -79,28 +101,32 @@ For titles without a saved choice, **Settings → Playback → Audio language** 
 
 Shelfskip uses the server’s original audio flag or original language. If the preferred track is missing or unsupported, Shelfskip tries the original, then another playable track. Without reliable tags the dub may still play. Shelfskip avoids recognised commentary unless you select it or no other track can play.
 
-## Plex Cast
+<a id="plex-cast"></a>
 
-Start an online Plex movie or episode on an Android phone, foldable or tablet with Google Play services. Downloads can’t cast. Keep the sender and Cast receiver on the same Wi-Fi. The sender relays the stream so the receiver never needs your Plex credentials.
+## Google Cast
+
+Start a Plex or Jellyfin stream on an Android phone, foldable or tablet with Google Play services. Downloads can’t cast, even when Shelfskip picks a saved copy automatically. Keep the sender and Cast receiver on the same Wi-Fi. The sender relays the stream so the receiver never needs your server credentials.
 
 Tap **Cast** in the player. Allow local network access if Android asks. Choose the TV, check the quality and tap **Cast** to start. Until you confirm, playback stays on your device. To switch while casting, open **Quality**, pick a version and tap **Change quality**.
 
 | Quality | What the TV receives |
 | --- | --- |
 | Original (selected when available) | The file you’re playing, unchanged. |
-| Another version | A different file from the same edition, if Plex has one. |
-| Up to 1080p | A Plex conversion capped at 8 Mbps. This option is absent for 720p and SD sources. |
-| Up to 720p | A Plex conversion capped at 4 Mbps. |
+| Another version | A different file from the same edition, if available. |
+| Up to 1080p | A server conversion capped at 8 Mbps. This option is absent for 720p and SD sources. |
+| Up to 720p | A server conversion capped at 4 Mbps. |
 
-Direct casting requires a single MP4, M4V or WebM file. WebM works with Google Cast only. The receiver must support the file’s resolution and codecs. **Compatibility unknown** means you can try the original, including 4K, but the receiver might refuse it. For MKV, choose a different copy or ask Plex to convert the file. Shelfskip won’t start a conversion automatically.
+Direct casting requires a single MP4, M4V or WebM file. WebM works with Google Cast only. The receiver must support the file’s resolution and codecs. **Compatibility unknown** means you can try the original, including 4K, but the receiver might refuse it. For MKV, choose a different copy or ask your server to convert the file. Your server must allow conversion. Shelfskip won’t start one automatically.
 
 Pause or seek from the sending device. Tap **Play here** to continue on it at the TV’s position. If the receiver rejects a quality change and the previous stream is still playing, choose **Keep watching**. If you lose the connection, playback pauses on your device at the last known TV position.
 
 Both conversion limits were checked with a live Plex server. Handoff and quality switching were checked with a simulated receiver only. A physical Cast receiver remains untested.
 
-## Plex AirPlay (experimental)
+<a id="plex-airplay-experimental"></a>
 
-AirPlay is off by default. With Plex signed in, turn on **Settings → Playback → AirPlay (experimental)**. Shelfskip only looks for AirPlay receivers when this is on.
+## AirPlay (experimental)
+
+AirPlay is off by default. Turn on **Settings → Playback → AirPlay (experimental)** before starting a Plex or Jellyfin stream. Shelfskip only looks for AirPlay receivers when this is on.
 
 On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change.
 
@@ -132,8 +158,9 @@ The page shows the whole report. Read it before you send it anywhere:
 - your device model, Android version and Shelfskip version
 - the display’s size and refresh rate
 - recent starts, crashes, playback failures and failed downloads, with the video and audio formats, decoder and error code involved, and whether the player opened for Plex or Jellyfin
+- for an AirPlay cast, the steps it reached and where it stopped, whether it used an original or a conversion and whether the receiver asked for a code or a password
 
-It never includes titles, file names, server addresses, account names, tokens or device identifiers. The record holds at most 200 events in 48 KB, and older events drop off.
+It never includes titles, file names, server addresses, receiver names, AirPlay codes or passwords, account names, tokens or device identifiers. The record holds at most 200 events in 48 KB, and older events drop off.
 
 - **On a phone or tablet:** choose **Share report**, or **Copy report** and paste it.
 - **On a TV:** choose **Send to phone** and scan the code with a phone on the same Wi-Fi. The phone opens a page with the report, a copy button and a link to the issue form. The page closes when you leave the code, and after five minutes at most. If your network keeps devices apart, choose **Save report** to write `shelfskip-report.txt` to the TV’s Downloads folder.

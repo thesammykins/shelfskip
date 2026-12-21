@@ -81,7 +81,7 @@ internal class PlayerHandoff {
             }
         val route =
             if (start != null && part != null) {
-                player.copy(start = start.copy(rendition = part.rendition, guid = resolved.title.guid))
+                player.copy(start = start.copy(rendition = part.rendition, guid = resolved.owner(part).guid))
             } else {
                 player
             }
@@ -137,6 +137,7 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
     exit: (Video) -> Unit,
     otherVersion: (JellyfinVideo) -> Unit,
     pip: PlayerPictureInPicture? = null,
+    cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     downloadPlayer(Provider.Jellyfin, null, downloads, settings, pip, { replace(LocalPlayer(it)) }, exit)
     entry<JellyfinVideo> { route ->
@@ -152,6 +153,7 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
             downloads,
             onNext = { replace(JellyfinVideo(it.titleId, it.partId, it.startMs)) },
             pip = pip,
+            cast = cast,
             onOtherVersion = { otherVersion(route) },
         ) { exit(route) }
     }
@@ -232,7 +234,7 @@ class PlaybackActivity : ComponentActivity() {
         val request = app.playback?.takeIf { it.id == requestId } ?: return finish()
         val settings = request.settings
         val cast =
-            if (request.headset || request.jellyfin != null) {
+            if (request.headset) {
                 null
             } else {
                 applicationContext.let { context ->
@@ -289,6 +291,7 @@ class PlaybackActivity : ComponentActivity() {
                                         finish()
                                     },
                                     pip = pip,
+                                    cast = cast,
                                 )
                                 return@entryProvider
                             }

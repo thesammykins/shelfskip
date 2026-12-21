@@ -6,9 +6,16 @@ import com.sammykins.player.model.SubtitleSource
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
+
+class SourceRefused internal constructor(
+    message: String,
+) : IOException(message)
 
 /** Resolve again at play time. A server can withdraw direct play or change the available sources. */
 fun Jellyfin.open(
@@ -30,7 +37,7 @@ fun Jellyfin.open(
     val source =
         info.rows("MediaSources").firstOrNull {
             it.text("Id") == part.id && it.text("SupportsDirectPlay") == "true" && it.text("RequiresOpening") != "true"
-        } ?: throw IOException("Jellyfin cannot play this original")
+        } ?: throw SourceRefused("Jellyfin cannot play this original")
     return JellyfinPlayback(this, source.part(item, part.originalLanguage), info.required("PlaySessionId"))
 }
 
@@ -75,7 +82,7 @@ fun Jellyfin.convert(
     val source =
         info.rows("MediaSources").singleOrNull {
             it.text("Id") == part.id && it.text("SupportsTranscoding") == "true" && it.text("RequiresOpening") != "true"
-        } ?: throw IOException("Jellyfin cannot convert this file")
+        } ?: throw SourceRefused("Jellyfin cannot convert this file")
     val session = info.required("PlaySessionId")
     val path = source.required("TranscodingUrl")
     val master = url("Videos/$item/master.m3u8")
@@ -137,6 +144,32 @@ class JellyfinPlayback internal constructor(
             )
     val calls get() = server.calls
     val subtitles = server.subtitles(part)
+
+    /** A prepared relay can be abandoned before the receiver reports its first position. */
+    fun stopEncoding() {
+        val device = converted?.queryParameter("DeviceId") ?: return
+        val stop = server.url("Videos/ActiveEncodings", "deviceId" to device, "playSessionId" to session)
+        calls
+            .newCall(
+                Request
+                    .Builder()
+                    .url(stop)
+                    .delete()
+                    .build(),
+            ).enqueue(
+                object : Callback {
+                    override fun onFailure(
+                        call: Call,
+                        e: IOException,
+                    ) = Unit
+
+                    override fun onResponse(
+                        call: Call,
+                        response: Response,
+                    ) = response.close()
+                },
+            )
+    }
 
     fun start(
         positionMs: Long,

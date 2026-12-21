@@ -174,6 +174,7 @@ class HomeSnapshot private constructor(
                 "parentRatingKey",
                 "parentIndex",
                 "index",
+                "indexEnd",
                 "childCount",
                 "playlistType",
                 "leafCount",

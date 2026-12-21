@@ -3,15 +3,26 @@ package com.sammykins.player.feature.player
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.playback.CastRelay
 import com.sammykins.player.playback.OriginalPlayback
+import java.io.Closeable
 import java.net.Inet4Address
+
+class CastStream(
+    private val relay: CastRelay,
+    internal val session: JellyfinPlayback? = null,
+) : Closeable by relay {
+    val url get() = relay.url
+    val served get() = relay.served
+    val contentType get() = relay.contentType
+}
 
 class CastQuality(
     val label: String,
     val detail: String,
     val format: Format,
-    val open: ((Inet4Address) -> CastRelay)?,
+    val open: ((Inet4Address) -> CastStream)?,
 ) {
     enum class Format { Mp4, WebM, Conversion, Unsupported }
 
@@ -62,7 +73,18 @@ class CastMedia(
     val durationMs: Long,
     val local: OriginalPlayback,
     val bookmark: (Long) -> Unit,
-)
+) {
+    fun returnHere(
+        position: Long?,
+        play: Boolean,
+    ) {
+        if (position != null) {
+            local.seekTo(position)
+            bookmark(position)
+        }
+        if (play) local.play()
+    }
+}
 
 sealed interface CastState {
     data object Local : CastState
@@ -103,6 +125,7 @@ sealed interface CastState {
         val name: String,
         val positionMs: Long,
         val playing: Boolean,
+        val stream: CastStream,
     ) : CastState
 
     enum class Failure : CastState {

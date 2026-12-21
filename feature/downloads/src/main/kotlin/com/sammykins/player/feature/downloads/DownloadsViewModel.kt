@@ -45,7 +45,8 @@ class DownloadsViewModel(
     context: Context,
     checkServer: () -> Unit,
 ) : ViewModel() {
-    private val armed = MutableStateFlow<Int?>(null)
+    private val armed = MutableStateFlow<Removal?>(null)
+    private val failures = MutableStateFlow(0)
 
     // A batch of episodes can share one poster. Room keeps the bytes fixed for the life of a row.
     private val posterKeys = mutableMapOf<Int, String>()
@@ -68,7 +69,15 @@ class DownloadsViewModel(
                 offline = !online,
             )
         }.flowOn(Dispatchers.IO) // Progress is read from disk the first time.
-            .combine(armed) { ready, id -> ready.copy(armed = id?.takeIf { ready.rows.any { row -> row.id == id } }) }
+            .combine(armed) { ready, request ->
+                val visible =
+                    when (request) {
+                        is Removal.Single -> ready.rows.any { it.id == request.id }
+                        is Removal.Group -> ready.rows.any { it.id in request.ids && it.status == RowStatus.Ready }
+                        null -> false
+                    }
+                ready.copy(armed = request.takeIf { visible })
+            }.combine(failures) { ready, count -> ready.copy(removalFailures = count) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState.Loading)
 
     /** Reads viewing progress again, such as on returning from the player. */
@@ -78,13 +87,20 @@ class DownloadsViewModel(
 
     /** Two taps on the trash icon before the next frame are both requests, never a confirmation. */
     fun onDeleteClick(
-        id: Int,
+        request: Removal,
         confirming: Boolean,
     ) {
         if (!confirming) {
-            armed.value = id
-        } else if (armed.compareAndSet(id, null)) {
-            viewModelScope.launch { downloads.delete(id) }
+            failures.value = 0
+            armed.value = request
+        } else if (armed.compareAndSet(request, null)) {
+            viewModelScope.launch {
+                failures.value =
+                    when (request) {
+                        is Removal.Single -> if (downloads.delete(request.id)) 0 else 1
+                        is Removal.Group -> downloads.deleteReadyEpisodes(request.showId, request.season, request.ids)
+                    }
+            }
         }
     }
 
@@ -186,6 +202,7 @@ internal fun List<DownloadRow>.grouped(): List<DownloadRow> {
                 row.episode?.let { first.getValue(it.showId) }
                     ?: index
             }.thenBy { (_, row) -> row.episode?.season?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+                .thenBy { (_, row) -> row.episode?.season == null }
                 .thenBy { (_, row) -> row.episode?.number ?: Int.MAX_VALUE }
                 .thenBy { it.index },
         ).map { it.value }

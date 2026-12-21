@@ -15,6 +15,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleGroup
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.copyGroups
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -1085,18 +1086,13 @@ class PlexServer internal constructor(
             )
         }
 
-    /**
-     * Movie and TV libraries, the libraries of one kind merged into one, then Collections and Playlists
-     * when the server has any that hold a title.
-     */
+    /** Plex favourites first, then combined movie and TV views, Collections and Playlists. */
     fun browseSections(): List<LibrarySection> =
         runBlocking(Dispatchers.IO) {
+            val favourites = async { account.favouriteLibraries(device, identifier) }
             val playlists = async { playlists().isNotEmpty() }
             // sections() invalidates a stale collection listing before we decide whether to show it.
-            sections().filter { it.kind != SectionKind.Other }.groupBy { it.kind }.map { (kind, sections) ->
-                sections.singleOrNull()
-                    ?: LibrarySection("merged:$kind", if (kind == SectionKind.Movies) "Movies" else "TV Shows", kind)
-            } +
+            sections().inBrowseOrder(favourites.await()) +
                 listOfNotNull(
                     LibrarySection(
                         COLLECTIONS,
@@ -1355,9 +1351,9 @@ class PlexServer internal constructor(
 
     private fun copies(row: JsonObject): List<String> {
         val id = requireNotNull(row.text("ratingKey"))
-        if (row.identities().isEmpty()) return listOf(id)
         return when (val kind = row.text("type")) {
             "movie", "show" -> {
+                if (row.identities().isEmpty()) return listOf(id)
                 copyIndex(kind)[id] ?: listOf(id)
             }
 
@@ -1366,10 +1362,14 @@ class PlexServer internal constructor(
                 // Only shows with copies can have matching seasons or episodes in another library.
                 val show = if (kind == "season") parent else row.text("grandparentRatingKey")
                 if (!show.isNullOrBlank() && show !in copyIndex("show")) return listOf(id)
-                val parents = copies(metadata(parent).single())
+                val parentRow = metadata(parent).single()
+                val parentType = if (kind == "season") "show" else "season"
+                if (parentRow.text("type") != parentType || parentRow.text("ratingKey") != parent) return listOf(id)
+                if (kind == "episode" && show != null && parentRow.text("parentRatingKey") != show) return listOf(id)
+                val parents = currentCopies(parentRow).map { requireNotNull(it.text("ratingKey")) }
                 if (parents.size == 1) return listOf(id)
                 val siblings = parents.flatMap { metadata(it, children = true) }
-                (listOf(row) + siblings).copyGroups().first().map { requireNotNull(it.text("ratingKey")) }
+                (listOf(row) + siblings).childGroups().first().map { requireNotNull(it.text("ratingKey")) }
             }
 
             else -> {
@@ -1380,9 +1380,9 @@ class PlexServer internal constructor(
 
     /** Include episodes or seasons that exist in only one of the matched libraries. */
     fun children(id: String): List<Title> =
-        copies(metadata(id).single())
-            .flatMap { metadata(it, true) }
-            .copyGroups()
+        currentCopies(metadata(id).single())
+            .flatMap { metadata(requireNotNull(it.text("ratingKey")), true) }
+            .childGroups()
             .sortedBy { it.first().text("index")?.toIntOrNull() }
             .map { it.mergedTitle() }
 
@@ -1553,13 +1553,35 @@ class PlexServer internal constructor(
         }
     }
 
+    // One pair of optional preferences per connection, shared by parallel season downloads.
+    private val completion by lazy {
+        fun preference(id: String): Int? =
+            try {
+                val url = requireNotNull(base.resolve("/:/prefs/get")).newBuilder().addQueryParameter("id", id).build()
+                val call = http.newCall(Request.Builder().url(url).build())
+                call.timeout().timeout(2, TimeUnit.SECONDS)
+                call
+                    .container()
+                    .rows("Setting")
+                    .singleOrNull { it.text("id") == id }
+                    ?.text("value")
+                    ?.toIntOrNull()
+            } catch (_: IOException) {
+                // A shared viewer may not have permission to read preferences.
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        VideoCompletion(preference("LibraryVideoPlayedThreshold"), preference("LibraryVideoPlayedAtBehaviour"))
+    }
+
     fun details(id: String): TitleDetails {
         try {
             val records = metadata(id)
             val row = records.singleOrNull() ?: throw PlexHttpException(404, conflictingTitle = records.isNotEmpty())
             val key = row.text("ratingKey") ?: throw IOException("Missing Plex title identifier")
             if (key != id) throw PlexHttpException(404, conflictingTitle = true)
-            return row.details(currentCopies(row))
+            return row.details(currentCopies(row), completion)
         } catch (_: IllegalArgumentException) {
             // Missing fields and invalid numbers in a successful response are server failures too.
             throw IOException("Invalid Plex title metadata")
@@ -1581,7 +1603,7 @@ class PlexServer internal constructor(
                     }
                 }
         if (rows.size == 1) return rows
-        val matches = rows.copyGroups().first()
+        val matches = rows.childGroups().first()
         if (matches.size != rows.size) copyIndexes.clear()
         return matches
     }

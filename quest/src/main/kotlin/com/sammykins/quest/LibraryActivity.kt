@@ -519,6 +519,8 @@ open class LibraryActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenTitle = { back.add(Details(it)) },
+                                onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                onBack = { back.remove(route) },
                                 onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
                                 onWatchChange = watched,
                                 quality = settings.quality,

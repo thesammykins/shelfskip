@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.downloads
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -122,6 +123,7 @@ private fun Preview(
     state: DownloadsState,
     layout: Layout = Layout.Backdrop,
     input: Input = Input.Remote,
+    revealedKey: String? = null,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
         DownloadsScreen(
@@ -136,6 +138,7 @@ private fun Preview(
             onRowClick = {},
             onDeleteClick = { _, _ -> },
             onCancelDelete = {},
+            actions = remember(revealedKey) { DeleteActions {}.apply { revealed = revealedKey } },
         )
     }
 }
@@ -185,13 +188,57 @@ private fun TabletPreview() =
 @Preview(widthDp = 320, heightDp = 720, fontScale = 1.6f)
 @Preview(widthDp = 1000, heightDp = 640)
 @Composable
-private fun ConfirmTouchPreview() = DialogPreview(input = Input.Touch) { DeleteConfirmation(Rows.first(), {}, {}) }
+private fun ConfirmTouchPreview() =
+    DialogPreview(input = Input.Touch) {
+        DeleteConfirmation(Rows.first().removal(), {}, {})
+    }
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun ShowsTouchPreview() =
+    Preview(DisplayProfile.Tv, DownloadsState.Ready(Shows, InternalStorage, false), input = Input.Touch)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun RemovalFailurePreview() =
+    Preview(
+        DisplayProfile.Tv,
+        DownloadsState.Ready(Shows, InternalStorage, false, removalFailures = 1),
+        input = Input.Touch,
+    )
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun RevealedPreview() =
+    Preview(
+        DisplayProfile.Tv,
+        DownloadsState.Ready(Shows, InternalStorage, false),
+        input = Input.Touch,
+        revealedKey = "Ready offline:null:show",
+    )
+
+@Preview(widthDp = 360, heightDp = 800)
+@Preview(widthDp = 320, heightDp = 720, fontScale = 1.6f)
+@Composable
+private fun DeleteShowPreview() =
+    DialogPreview(input = Input.Touch) {
+        DeleteConfirmation(Shows.firstNotNullOf { it.episode }.removal(Shows, null), {}, {})
+    }
+
+@Preview(device = TV)
+@Composable
+private fun DeleteSeasonPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = DialogPreview(profile = profile) {
+    DeleteConfirmation(Shows.firstNotNullOf { it.episode }.removal(Shows, 1), {}, {})
+}
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun DeleteEpisodePreview() =
     DialogPreview {
-        DeleteConfirmation(Rows.first().copy(title = "Coastlines · Season 1 · E06 · Across the Southern Ocean"), {}, {})
+        val row = Rows.first().copy(title = "Coastlines · Season 1 · E06 · Across the Southern Ocean")
+        DeleteConfirmation(row.removal(), {}, {})
     }
 
 @Preview(device = TV)
@@ -208,7 +255,7 @@ private fun MeteredTvPreview(
 private fun DeleteArmedPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    DialogPreview(profile = profile) { DeleteConfirmation(Rows.first(), {}, {}) }
+    DialogPreview(profile = profile) { DeleteConfirmation(Rows.first().removal(), {}, {}) }
 }
 
 @Preview(device = TV)
