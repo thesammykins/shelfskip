@@ -18,6 +18,18 @@ data class Title(
     val playCount: Int = 0,
     /** First position that counts as a finish for this particular copy. */
     val completionMs: Long? = null,
+    /** Present on a shared shelf only. Server calls always use the original [id]. */
+    val source: CatalogSource? = null,
+) {
+    val cardId: String get() = source?.let { "${it.storageId}:$id" } ?: id
+
+    fun caption(detail: String?): String =
+        listOfNotNull(source?.name, detail?.takeIf { it.isNotEmpty() }).joinToString(" · ")
+}
+
+data class CatalogSource(
+    val storageId: String,
+    val name: String,
 )
 
 /** The single original identified by Continue Watching, without its playable URL. */
@@ -44,6 +56,8 @@ sealed interface TitleKind {
         val showId: String? = null,
         /** Server item to open. The shared [showId] used for preferences can span libraries. */
         val showTitleId: String? = null,
+        /** Inclusive last episode for a file that spans several episodes. */
+        val episodeEnd: Int? = null,
     ) : TitleKind
 
     /** A season, which opens as its show: [showTitleId] is the show's title id. */
@@ -68,14 +82,18 @@ sealed interface TitleKind {
 
 /** The screen a title opens: Details for a title, or the collection and playlist screen for a group. */
 sealed interface Destination {
+    val sourceId: String?
+
     /** [season] is the season number to open a show on, when a season card was chosen. */
     data class Details(
         val titleId: String,
         val season: Int? = null,
+        override val sourceId: String? = null,
     ) : Destination
 
     data class Group(
         val groupId: String,
+        override val sourceId: String? = null,
     ) : Destination
 }
 
@@ -83,10 +101,24 @@ sealed interface Destination {
 val Title.destination: Destination?
     get() =
         when (val kind = kind) {
-            is TitleKind.Movie, is TitleKind.Show, is TitleKind.Episode -> Destination.Details(id)
-            is TitleKind.Season -> Destination.Details(kind.showTitleId, kind.index)
-            is TitleKind.Collection, is TitleKind.Playlist -> Destination.Group(id)
-            TitleKind.Other -> null
+            is TitleKind.Movie, is TitleKind.Show, is TitleKind.Episode -> {
+                Destination.Details(
+                    id,
+                    sourceId = source?.storageId,
+                )
+            }
+
+            is TitleKind.Season -> {
+                Destination.Details(kind.showTitleId, kind.index, source?.storageId)
+            }
+
+            is TitleKind.Collection, is TitleKind.Playlist -> {
+                Destination.Group(id, source?.storageId)
+            }
+
+            TitleKind.Other -> {
+                null
+            }
         }
 
 /** A collection or playlist and its titles, in the server's order. */
@@ -104,9 +136,9 @@ data class TitleGroup(
 }
 
 /** An image on the server. Only `core:plex` turns it into a URL. */
-@JvmInline
-value class Artwork(
+data class Artwork(
     val path: String,
+    val sourceId: String? = null,
 )
 
 /** A row the server suggests, such as Continue Watching or Recently Added Movies. */
@@ -301,8 +333,29 @@ data class MediaPart(
     val bitrateKbps: Int? = null,
     val sidecars: List<Sidecar> = emptyList(),
     val originalLanguage: String? = null,
+    /** Includes multiview video, which has no side-by-side or top-bottom layout. */
+    val serverReports3D: Boolean = false,
+    /**
+     * Identifies one version of one file on the server, played from start to end. A server can list a file under
+     * several episodes, each with its own part [id]. Null when the server doesn't give enough to be sure.
+     */
+    val wholeFile: String? = null,
 ) {
+    /** Whether playing this part from [placeMs] would play all of [played] again. */
+    fun repeats(
+        played: MediaPart?,
+        placeMs: Long,
+    ) = placeMs <= 0 && wholeFile != null && wholeFile == played?.wholeFile
+
     internal val video get() = tracks.firstNotNullOfOrNull { it as? Track.Video }
+    val is3D get() = serverReports3D || video?.format?.stereo != null
+    val hasAudio get() = tracks.any { it is Track.Audio }
+    val averageKbps: Int?
+        get() {
+            if (bitrateKbps != null && bitrateKbps > 0) return bitrateKbps
+            if (size == null || size <= 0 || durationMs == null || durationMs <= 0) return null
+            return (size * 8.0 / durationMs).toInt().takeIf { it > 0 }
+        }
 
     /** Only substitute a single original with the same edition and video and audio formats. */
     val rendition: String?
@@ -349,6 +402,15 @@ sealed interface Marker {
         }
     }
 
+    data class Commercial(
+        override val startMs: Long,
+        override val endMs: Long,
+    ) : Marker {
+        init {
+            require(startMs in 0..<endMs)
+        }
+    }
+
     /** Closing credits. [final] when nothing but credits follows them, so the story is over at [startMs]. */
     data class Credits(
         override val startMs: Long,
@@ -385,8 +447,27 @@ data class TitleDetails(
     /** Original server identities for playback and progress, before combining bookmarks. */
     val copies: List<Title> = emptyList(),
 ) {
+    /** The file any viewer would play, or null when there is a choice to make. */
+    val onlyPart get() = versions.singleOrNull()?.parts?.singleOrNull()
+
+    /** Every version's [MediaPart.wholeFile], or null when any version lacks one. */
+    val wholeFiles: Set<String>?
+        get() = versions.map { it.parts.singleOrNull()?.wholeFile ?: return null }.toSet().takeIf { it.isNotEmpty() }
+
+    /** Whether both titles list exactly the same files, such as an HD and a 4K file that each hold two episodes. */
+    fun sameFiles(other: TitleDetails) = wholeFiles.let { it != null && it == other.wholeFiles }
+
     fun owner(part: MediaPart): Title = copies.firstOrNull { it.id == part.titleId } ?: title
 }
+
+/** The server's current record of a file saved earlier, and the episode after it. */
+data class SavedFile(
+    val title: Title,
+    val part: MediaPart,
+    /** See [TitleDetails.wholeFiles]. */
+    val files: Set<String>?,
+    val next: Title?,
+)
 
 @JvmInline
 value class WatchlistId(

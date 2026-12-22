@@ -28,10 +28,7 @@ class PlaybackTarget(
             }
         val output = signal?.let(range) ?: RangeSupport.Unknown
         val nativeHdr = output == RangeSupport.Native && signal != DynamicRange.Sdr
-        val rate =
-            part.bitrateKbps?.toLong() ?: part.size?.takeIf { it > 0 }?.let { bytes ->
-                part.durationMs?.takeIf { it > 0 }?.let { (bytes * 8.0 / it).toLong() }
-            }
+        val rate = part.averageKbps?.toLong()
     }
 
     internal fun best(parts: List<MediaPart>): MediaPart {

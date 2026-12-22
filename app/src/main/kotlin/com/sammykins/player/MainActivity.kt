@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.Window
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,15 +18,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -36,6 +41,7 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.rememberAttachedDisplay
 import com.sammykins.player.core.designsystem.rememberHeadset
 import com.sammykins.player.core.designsystem.rememberInput
@@ -43,6 +49,7 @@ import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.tvhome.WatchLink
 import com.sammykins.player.feature.collection.CollectionRoute
+import com.sammykins.player.feature.collection.JellyfinCollection
 import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.details.JellyfinDetails
 import com.sammykins.player.feature.downloads.DownloadsRoute
@@ -53,6 +60,7 @@ import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.JellyfinLibrary
 import com.sammykins.player.feature.library.LibraryRoute
+import com.sammykins.player.feature.livetv.LiveTvRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.onboarding.rememberProfiles
 import com.sammykins.player.feature.person.PersonRoute
@@ -60,23 +68,31 @@ import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.TitleStatus
 import com.sammykins.player.feature.player.bookmarkRetries
+import com.sammykins.player.feature.player.jellyfinBookmarksSynced
 import com.sammykins.player.feature.player.rememberParty
 import com.sammykins.player.feature.player.syncBookmarks
 import com.sammykins.player.feature.search.SearchPage
 import com.sammykins.player.feature.search.SearchRoute
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.feature.settings.SettingsRoute
+import com.sammykins.player.jellyfin.setWatched
+import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.playbackTarget
 import com.sammykins.player.plex.HomeSnapshot
+import com.sammykins.player.plex.PlexScope
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexShelf
+import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.shared.HomeActions
 import com.sammykins.player.shared.PlaybackSystemBars
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +106,12 @@ private data class HomeSession(
 )
 
 private data object Library
+
+private data object LiveTvPage
+
+private data class PlexLiveTvPage(
+    val sourceId: String,
+)
 
 private data object Search
 
@@ -108,16 +130,19 @@ private class Details(
     val titleId: String,
     val season: Int? = null,
     val resumeFromHome: Boolean = false,
+    val sourceId: String? = null,
 )
 
 private class Person(
     val credit: Credit,
     val title: String,
+    val sourceId: String,
 )
 
 /** A collection or video playlist. */
 private data class Group(
     val groupId: String,
+    val sourceId: String,
 )
 
 private val allTabs =
@@ -132,12 +157,7 @@ private val allTabs =
     )
 
 class MainActivity : ComponentActivity() {
-    /** The selected viewer's connection. Saved Home can render before this is ready. */
-    private var connected by mutableStateOf<PlexServer?>(null)
-
     private var watchIntent by mutableStateOf<Intent?>(null)
-
-    private val server: PlexServer get() = checkNotNull(connected) { "A route ran before sign-in connected" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,14 +181,21 @@ class MainActivity : ComponentActivity() {
         }
         watchIntent = intent
         val app = application as PlayerApplication
-        app.artworkServer = null
+        // A rebuilt screen keeps its connection, and with it the artwork.
+        if (savedInstanceState == null) app.artworkServer = null
         val session = app.session
         lifecycleScope.launch(Dispatchers.IO) { session.preloadHome() }
         var freshLaunch = savedInstanceState == null
         setContent {
             val profiles = rememberProfiles(session)
             val jellyfin = profiles.active
-            var applied by remember { mutableIntStateOf(profiles.generation) }
+            // Android rebuilds this activity for a text size, night mode or display change. Retain where the viewer
+            // was. The profile generation stops another viewer's screen or server coming back.
+            var applied by retain { mutableIntStateOf(profiles.generation) }
+            // The selected viewer's connection. Saved Home can render before this is ready.
+            var connected by retain { mutableStateOf<PlexServer?>(null) }
+
+            fun server() = checkNotNull(connected) { "A route ran before sign-in connected" }
             if (applied != profiles.generation) {
                 LaunchedEffect(profiles.generation) {
                     app.playback = null
@@ -182,15 +209,17 @@ class MainActivity : ComponentActivity() {
                 }
                 return@setContent
             }
-            var storageId by remember { mutableStateOf("") }
-            var userName by remember { mutableStateOf("") }
+            var storageId by retain(applied) { mutableStateOf("") }
+            var userName by retain(applied) { mutableStateOf("") }
             var askAtLaunch by remember { mutableStateOf(session.askAtLaunch) }
             val downloads = app.downloads(jellyfin?.storageId ?: storageId)
-            val settings by app.settings.values.collectAsState(Settings())
+            val currentSettings = app.settings.values.collectAsState(Settings())
+            val settings by currentSettings
             val screen = window.decorView.display
+            val autoQuality = settings.conversion.autoQuality == ConversionPermission.On
             val quality =
-                remember(settings.quality, connected, jellyfin, screen, LocalConfiguration.current) {
-                    val calls = jellyfin?.calls ?: connected?.calls
+                remember(settings.quality, autoQuality, connected, jellyfin, screen, LocalConfiguration.current) {
+                    val calls = if (autoQuality) jellyfin?.calls ?: connected?.calls else null
                     settings.quality.copy(target = { app.playbackTarget(screen, calls) })
                 }
             val profile = settings.profile.resolve(rememberAttachedDisplay())
@@ -206,15 +235,17 @@ class MainActivity : ComponentActivity() {
             ) {
                 AskForDownloadNotifications(downloads)
             }
-            val back = remember(jellyfin) { mutableStateListOf<Any>(HomeSession(applied, jellyfin?.storageId)) }
+            val back = retain(applied, jellyfin) { mutableStateListOf<Any>(HomeSession(applied, jellyfin?.storageId)) }
             val openParty = {
                 if (back.last() != PartyPage) back.add(PartyPage)
                 Unit
             }
             val party = rememberParty(connected?.takeIf { settings.parties }, quality, openParty)
+            var watchingLive by remember(back) { mutableStateOf(false) }
             val video =
                 when (back.last()) {
                     is Video -> true
+                    LiveTvPage, is PlexLiveTvPage -> watchingLive
                     PartyPage -> party?.watching == true
                     else -> false
                 }
@@ -235,11 +266,21 @@ class MainActivity : ComponentActivity() {
                 profiles.Overlay(userName)
                 if (!profiles.showCatalog) return@PlayerTheme
                 val feedback = PlayerTheme.feedback
-                var viewerSession by remember { mutableIntStateOf(applied) }
-                val handoff = remember(viewerSession) { PlayerHandoff() }
+                var viewerSession by retain(applied) { mutableIntStateOf(applied) }
+                val handoff = retain(applied, viewerSession) { PlayerHandoff() }
+
+                fun qualityFor(source: PlexServer?) =
+                    if (source == null || !autoQuality ||
+                        source === connected
+                    ) {
+                        quality
+                    } else {
+                        quality.copy(target = { app.playbackTarget(screen, source.calls) })
+                    }
 
                 fun openVideo(
                     route: Video,
+                    source: PlexServer? = null,
                     launch: (Intent, Long) -> Unit,
                 ) {
                     if (!separatePlayer) {
@@ -247,8 +288,9 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     // Resume from Home can set storageId and start playback before recomposition.
-                    val files = app.downloads(jellyfin?.storageId ?: storageId)
-                    val request = TouchPlayback(route, connected, jellyfin, files, settings, quality, headset, handoff)
+                    val files = app.downloads(jellyfin?.storageId ?: source?.storageId ?: storageId)
+                    val request =
+                        TouchPlayback(route, source, jellyfin, files, settings, qualityFor(source), headset, handoff)
                     app.playback = request
                     launch(
                         Intent(this@MainActivity, PlaybackActivity::class.java).putExtra("playback", request.id),
@@ -258,6 +300,7 @@ class MainActivity : ComponentActivity() {
                 if (jellyfin != null) {
                     androidx.compose.runtime.DisposableEffect(jellyfin) {
                         app.jellyfinArtwork = jellyfin
+                        PlaybackProgress.reconnect(jellyfin.storageId)
                         bookmarkRetries.tryEmit(Unit)
                         onDispose { app.jellyfinArtwork = null }
                     }
@@ -277,20 +320,48 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val details: (String) -> Unit = { back.add(Details(it)) }
+                    val open: (Destination) -> Unit = {
+                        when (it) {
+                            is Destination.Details -> back.add(Details(it.titleId, it.season))
+                            is Destination.Group -> back.add(Group(it.groupId, jellyfin.storageId))
+                        }
+                    }
+                    var advance by retain(applied, jellyfin) { mutableStateOf<Group?>(null) }
                     // Unlike a popped navigation entry, the catalogue underneath PiP stays composed.
                     var playbackRevision by remember(jellyfin) { mutableIntStateOf(0) }
+                    LaunchedEffect(jellyfin) {
+                        jellyfinBookmarksSynced.collect { viewer ->
+                            if (viewer == jellyfin.storageId) playbackRevision++
+                        }
+                    }
+
+                    suspend fun mark(
+                        title: Title,
+                        watched: Boolean,
+                    ) {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val progress = PlaybackProgress(applicationContext, jellyfin.storageId)
+                                jellyfin.setWatched(title, watched, progress::changeWatched)
+                            }
+                        } finally {
+                            // Earlier files may have succeeded even when the last one failed.
+                            playbackRevision++
+                        }
+                    }
 
                     fun otherVersion(id: String) {
                         if ((back.last() as? Details)?.titleId != id) details(id)
                     }
-                    var launched by remember(jellyfin) { mutableStateOf<Pair<Long, Any>?>(null) }
+                    var launched by retain(applied, jellyfin) { mutableStateOf<Pair<Long, Any>?>(null) }
                     val playback =
                         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                             playbackRevision++
                             val data = result.data ?: return@rememberLauncherForActivityResult
                             val source = launched ?: return@rememberLauncherForActivityResult
                             if (source.first == data.getLongExtra("playback", -1) && source.second === back.last()) {
-                                data.getStringExtra("title")?.let(::otherVersion)
+                                val title = data.getStringExtra("title")
+                                if (title != null) otherVersion(title) else advance = source.second as? Group
                             }
                         }
 
@@ -326,7 +397,38 @@ class MainActivity : ComponentActivity() {
                                         play(it.id, null, it.offsetMs)
                                     }
                                 }
-                                entry<Library> { JellyfinLibrary(jellyfin, destinations, select, details) }
+                                entry<Library> {
+                                    JellyfinLibrary(
+                                        jellyfin,
+                                        destinations,
+                                        select,
+                                        open,
+                                        playbackRevision,
+                                        ::mark,
+                                    ) { back.add(LiveTvPage) }
+                                }
+                                entry<Group> { route ->
+                                    JellyfinCollection(
+                                        jellyfin,
+                                        route.groupId,
+                                        quality,
+                                        open,
+                                        advance = advance === route,
+                                        onAdvance = { advance = null },
+                                        playbackRevision = playbackRevision,
+                                    ) { id, part, ms ->
+                                        if (back.last() === route) playVideo(JellyfinVideo(id, part, ms, queued = true))
+                                    }
+                                }
+                                entry<LiveTvPage> {
+                                    LiveTvRoute(
+                                        jellyfin,
+                                        settings.playback,
+                                        onVideo = { watchingLive = it },
+                                        onBack = { back.remove(LiveTvPage) },
+                                        onRecording = { play(it, null, 0) },
+                                    )
+                                }
                                 entry<Search> {
                                     SearchRoute(
                                         "Jellyfin",
@@ -355,21 +457,41 @@ class MainActivity : ComponentActivity() {
                                         playbackRevision,
                                         season = route.season,
                                         onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                        onWatchChange = ::mark,
                                         onBack = { back.remove(route) },
                                     )
                                 }
                                 entry<DownloadsPage> {
-                                    DownloadsRoute(downloads, destinations, 3, select, jellyfin::checkViewer) {
+                                    DownloadsRoute(
+                                        downloads,
+                                        destinations,
+                                        3,
+                                        select,
+                                        jellyfin::checkViewer,
+                                        onConnect = {
+                                            downloads.refreshSeries(
+                                                jellyfin.storageId,
+                                                jellyfin::seriesLinks,
+                                            )
+                                        },
+                                    ) {
                                         playVideo(LocalPlayer(it))
                                     }
                                 }
                                 jellyfinPlayers(
                                     jellyfin,
                                     downloads,
-                                    settings,
+                                    currentSettings,
                                     quality,
+                                    app.settings,
                                     replace = { back[back.lastIndex] = it },
                                     exit = { route -> if (back.last() === route) back.removeAt(back.lastIndex) },
+                                    advance = { route ->
+                                        if (back.last() === route) {
+                                            back.removeAt(back.lastIndex)
+                                            advance = back.last() as? Group
+                                        }
+                                    },
                                     otherVersion = { route ->
                                         if (back.last() === route) {
                                             back.removeAt(back.lastIndex)
@@ -391,31 +513,120 @@ class MainActivity : ComponentActivity() {
                                         onDownloadNetworkChange = downloads::updateNetworkPolicy,
                                         homeSettings = { HomeSettings(homePreferences, includeWatchlist = false) },
                                         plex = false,
+                                        automaticConversion = true,
                                         airPlay = true,
+                                        screenOffPlayback = input == Input.Touch,
                                     )
                                 }
                             },
                     )
                     return@PlayerTheme
                 }
-                var switchServer by remember(viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
-                var cached by remember { mutableStateOf<HomeSnapshot?>(null) }
+                var switchServer by retain(applied, viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
+                var cached by retain(applied, viewerSession) { mutableStateOf<HomeSnapshot?>(null) }
                 val actions = remember(viewerSession) { HomeActions() }
+                val directory = session.directory?.takeIf { connected != null && it.choices.size > 1 }
+                val listing = directory?.listing?.collectAsState()?.value
+                var selected by retain(directory) { mutableStateOf<PlexScope?>(null) }
+                var probes by remember(directory) { mutableIntStateOf(0) }
+                val shelf = remember(listing, selected) { listing?.shelf(selected) }
+
+                fun selectServer(id: String?) {
+                    selected = id?.let(PlexScope::read)
+                    storageId = selected?.storageId ?: server().storageId
+                }
+
+                val filter =
+                    if (listing != null && shelf != null && listing.names.isNotEmpty()) {
+                        ServerFilter(
+                            listing.names.mapKeys { it.key.storageId },
+                            selected?.storageId,
+                            ::selectServer,
+                            shelf.failures,
+                            { probes++ },
+                            shelf.sources.isNotEmpty(),
+                            shelf.connecting,
+                        )
+                    } else {
+                        null
+                    }
+                val browsing = back.last() is HomeSession || back.last() == Library || back.last() == Search
+                LaunchedEffect(directory, probes, browsing) {
+                    if (directory == null || !browsing) return@LaunchedEffect
+                    repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        var except =
+                            connected.takeIf {
+                                probes == 0 &&
+                                    directory.listing.value
+                                        .shelf(null)
+                                        .connecting
+                            }
+                        while (true) {
+                            directory.discover(except).collect()
+                            except = null
+                            delay(60_000)
+                        }
+                    }
+                }
+                // One sync per new connection, not on every probe or change of filter.
+                for (source in listing?.shelf(null)?.sources.orEmpty()) {
+                    val active = source.server
+                    key(active) {
+                        LaunchedEffect(active) {
+                            if (active === connected || !source.active()) return@LaunchedEffect
+                            if (active.storageId == connected?.storageId) {
+                                connected = active
+                                app.artworkServer = active
+                                app.tvHome.connect(active)
+                            }
+                            reconnected(active)
+                        }
+                    }
+                }
+
+                fun resolve(id: String?): PlexServer? = id?.let(PlexScope::read)?.let { session.directory?.server(it) }
+
+                fun cardServer(id: String?) = if (shelf == null) connected else shelf.server(id)
+
+                @Composable
+                fun routeServer(
+                    route: Any,
+                    id: String?,
+                ): PlexServer? {
+                    val source = resolve(id)
+                    if (source == null) {
+                        // A late denial can retire a route during navigation. Return to the shelf's recovery controls.
+                        LaunchedEffect(route) { if (back.last() === route) back.removeAt(back.lastIndex) }
+                    }
+                    return source
+                }
+
+                var playing by retain(applied, viewerSession) { mutableStateOf<PlexServer?>(null) }
                 // A title whose Details opens on its version picker, after the player couldn't show one.
-                var pickVersion by remember { mutableStateOf<String?>(null) }
+                var pickVersion by retain(applied, viewerSession) { mutableStateOf<Details?>(null) }
                 // A collection or playlist whose queued title just ended, so it plays the next one.
-                var advance by remember { mutableStateOf<String?>(null) }
+                var advance by retain(applied, viewerSession) { mutableStateOf<Group?>(null) }
 
                 fun chooseVersion(
                     title: String,
                     resume: Boolean,
                 ) {
-                    if ((back.last() as? Details)?.titleId != title) {
-                        back.add(Details(title, resumeFromHome = resume))
-                    }
-                    pickVersion = title
+                    val source = playing ?: return
+                    if (resolve(source.storageId) !== source) return
+                    val existing =
+                        (back.last() as? Details)?.takeIf {
+                            it.titleId == title &&
+                                it.sourceId == source.storageId
+                        }
+                    pickVersion =
+                        existing
+                            ?: Details(
+                                title,
+                                resumeFromHome = resume,
+                                sourceId = source.storageId,
+                            ).also { back.add(it) }
                 }
-                var launched by remember(viewerSession) { mutableStateOf<Pair<Long, Any>?>(null) }
+                var launched by retain(applied, viewerSession) { mutableStateOf<Pair<Long, Any>?>(null) }
                 val playback =
                     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                         val data = result.data ?: return@rememberLauncherForActivityResult
@@ -425,31 +636,49 @@ class MainActivity : ComponentActivity() {
                             if (title != null) {
                                 chooseVersion(title, data.getBooleanExtra("resume", false))
                             } else {
-                                advance = (back.last() as? Group)?.groupId
+                                advance = back.last() as? Group
                             }
                         }
                     }
 
-                fun play(route: Video) {
-                    openVideo(route) { intent, id ->
+                fun play(
+                    route: Video,
+                    source: PlexServer? = connected,
+                ) {
+                    if (source != null && resolve(source.storageId) !== source) return
+                    playing = source
+                    openVideo(route, source) { intent, id ->
                         launched = id to back.last()
                         playback.launch(intent)
                     }
                 }
-                val open: (Destination) -> Unit = {
-                    when (it) {
-                        is Destination.Details -> back.add(Details(it.titleId, it.season))
-                        is Destination.Group -> back.add(Group(it.groupId))
+
+                fun open(
+                    source: PlexServer,
+                    destination: Destination,
+                ) {
+                    if (resolve(source.storageId) !== source) return
+                    when (destination) {
+                        is Destination.Details -> {
+                            back.add(
+                                Details(destination.titleId, destination.season, sourceId = source.storageId),
+                            )
+                        }
+
+                        is Destination.Group -> {
+                            back.add(Group(destination.groupId, source.storageId))
+                        }
                     }
                 }
                 LaunchedEffect(connected, watchIntent) {
                     val active = connected ?: return@LaunchedEffect
                     val link = watchIntent?.let(WatchLink::from) ?: return@LaunchedEffect
-                    if (link.serverId == active.storageId && !link.opensPlayer) {
+                    val source = session.directory?.server(link.item.scope)
+                    if (source === active && !link.opensPlayer) {
                         // Opened over whatever shows, like a card's selection, so the box gate times Details the same way.
                         Log.d("PlayerPerf", "open-details")
-                        back.add(Details(link.titleId))
-                    } else if (link.serverId == active.storageId) {
+                        back.add(Details(link.titleId, sourceId = active.storageId))
+                    } else if (source === active) {
                         val resume =
                             try {
                                 link.resolve(active, quality)
@@ -461,7 +690,7 @@ class MainActivity : ComponentActivity() {
                         val root = back.first()
                         back.clear()
                         back.add(root)
-                        back.add(Details(link.titleId))
+                        back.add(Details(link.titleId, sourceId = active.storageId))
                         if (resume != null) {
                             val visit = SystemClock.elapsedRealtimeNanos()
                             play(
@@ -480,7 +709,7 @@ class MainActivity : ComponentActivity() {
                     setIntent(Intent(Intent.ACTION_MAIN))
                     watchIntent = null
                 }
-                val homePreferences = rememberHomePreferences(cached?.storageId ?: storageId)
+                val homePreferences = rememberHomePreferences(cached?.storageId ?: connected?.storageId ?: storageId)
                 val activeParty = party?.takeIf { it.active }
                 val partyLabel = party?.label
                 val catalogTabs =
@@ -504,7 +733,7 @@ class MainActivity : ComponentActivity() {
                         if (back.last() == DownloadsPage) {
                             if (key != DownloadsPage) back.removeAt(back.lastIndex)
                         } else if (key != Home) {
-                            actions.whenConnected(connected) { back.add(key) }
+                            actions.whenConnected(connected, cached) { back.add(key) }
                         }
                     } else if (key != back.last()) {
                         if (back.size > 1) back.removeAt(back.lastIndex)
@@ -547,7 +776,7 @@ class MainActivity : ComponentActivity() {
                                         app.artworkServer = active
                                         connected = active
                                         app.tvHome.connect(active)
-                                        lifecycleScope.launch { syncBookmarks(applicationContext, active) }
+                                        lifecycleScope.launch { reconnected(active) }
                                         actions.finish(active)
                                         cached = null
                                     }, onDownloads = {
@@ -568,33 +797,37 @@ class MainActivity : ComponentActivity() {
                                         selectCatalogTab,
                                         arrival = arrival,
                                         preferences = homePreferences,
+                                        shelf = shelf,
+                                        servers = filter,
                                         onOpen = { destination ->
-                                            actions.whenConnected(connected) {
+                                            val source = cardServer(destination.sourceId)
+                                            actions.whenConnected(source, cached) { active ->
                                                 if (destination is Destination.Details) {
                                                     Log.d(
                                                         "PlayerPerf",
                                                         "open-details",
                                                     )
                                                 }
-                                                open(destination)
+                                                open(active, destination)
                                             }
                                         },
                                         onResume = { title ->
-                                            actions.resume(connected, cached, title) { _, request ->
+                                            val source = cardServer(title.source?.storageId)
+                                            actions.resume(source, cached, title) { active, request ->
                                                 Log.d("PlayerPerf", "resume-home")
-                                                storageId = request.storageId
-                                                if (activeParty != null) {
+                                                if (active == null) storageId = request.storageId
+                                                if (activeParty != null && active === connected) {
                                                     activeParty.play(request.titleId)
                                                     openParty()
                                                 } else {
-                                                    play(Player(request.titleId, home = request))
+                                                    play(Player(request.titleId, home = request), active)
                                                 }
                                             }
                                         },
                                         cached = cached,
                                         save = session::saveHome,
                                         onSwitchServer =
-                                            switchServer?.let { choose ->
+                                            switchServer?.takeIf { filter == null }?.let { choose ->
                                                 {
                                                     app.playback = null
                                                     choose()
@@ -610,25 +843,41 @@ class MainActivity : ComponentActivity() {
                             }
                             entry<Library> {
                                 LibraryRoute(
-                                    server,
+                                    shelf ?: PlexShelf(server()),
                                     catalogDestinations,
                                     1,
                                     selectCatalogTab,
-                                    onOpen = open,
+                                    onOpen = ::open,
+                                    servers = filter,
                                     onWatchChange = ::setWatched,
+                                    onLiveTv = { back.add(PlexLiveTvPage(it.storageId)) },
+                                )
+                            }
+                            entry<PlexLiveTvPage> { route ->
+                                LiveTvRoute(
+                                    routeServer(route, route.sourceId) ?: return@entry,
+                                    settings.playback,
+                                    onVideo = { watchingLive = it },
+                                    onBack = { back.remove(route) },
                                 )
                             }
                             entry<Search> {
                                 SearchRoute(
-                                    server,
+                                    shelf ?: PlexShelf(server()),
                                     catalogDestinations,
                                     2,
                                     selectCatalogTab,
-                                    onOpenTitle = { back.add(Details(it)) },
+                                    filter,
+                                    onOpenTitle = { source, id -> open(source, Destination.Details(id)) },
                                 )
                             }
                             entry<WatchlistPage> {
-                                WatchlistRoute(server, catalogDestinations, 4, selectCatalogTab, open)
+                                WatchlistRoute(
+                                    server(),
+                                    catalogDestinations,
+                                    4,
+                                    selectCatalogTab,
+                                ) { open(server(), it) }
                             }
                             entry<DownloadsPage> {
                                 DownloadsRoute(
@@ -637,64 +886,69 @@ class MainActivity : ComponentActivity() {
                                     3,
                                     selectCatalogTab,
                                     checkServer = { session.server(storageId).sections() },
-                                    onPlay = { play(LocalPlayer(it)) },
+                                    onPlay = { play(LocalPlayer(it), resolve(storageId)) },
                                 )
                             }
                             entry<Details> { route ->
+                                val source = routeServer(route, route.sourceId) ?: return@entry
+                                val together = activeParty?.takeIf { source === connected }
                                 DetailsRoute(
-                                    server,
+                                    source,
                                     route.titleId,
-                                    downloads,
+                                    app.downloads(source.storageId),
                                     { id, part, ms, resolved ->
                                         Log.d("PlayerPerf", "play")
                                         // A version choice during a Home resume shouldn't add a Back stop.
                                         if (route.resumeFromHome) back.removeAt(back.lastIndex)
-                                        if (activeParty != null) {
-                                            activeParty.play(id, part, resolved)
+                                        if (together != null) {
+                                            together.play(id, part, resolved)
                                             openParty()
                                         } else {
-                                            play(handoff.prepare(server, Player(id, PlayerStart(part, ms)), resolved))
+                                            play(
+                                                handoff.prepare(source, Player(id, PlayerStart(part, ms)), resolved),
+                                                source,
+                                            )
                                         }
                                     },
-                                    onOpenTitle = { back.add(Details(it)) },
-                                    onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                    onOpenTitle = { open(source, Destination.Details(it)) },
+                                    onOpenShow = { id, season -> open(source, Destination.Details(id, season)) },
                                     onBack = { back.remove(route) },
-                                    onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
-                                    onWatchChange = ::setWatched,
-                                    quality = quality,
+                                    onOpenPerson = {
+                                        credit,
+                                        title,
+                                        ->
+                                        back.add(Person(credit, title, source.storageId))
+                                    },
+                                    onWatchChange = { title, watched -> setWatched(source, title, watched) },
+                                    quality = qualityFor(source),
                                     downloadQuality = settings.downloadQuality,
-                                    pickVersion = pickVersion == route.titleId,
+                                    pickVersion = pickVersion === route,
                                     onPickVersion = { pickVersion = null },
                                     season = route.season,
                                     onTogether =
-                                        party?.takeIf { it.canInvite }?.let { model ->
+                                        party?.takeIf { source === connected && it.canInvite }?.let { model ->
                                             { title ->
                                                 model.watchTogether(title)
                                                 openParty()
                                             }
                                         },
-                                    partyStatus =
-                                        if (activeParty !=
-                                            null
-                                        ) {
-                                            { activeParty.TitleStatus() }
-                                        } else {
-                                            null
-                                        },
-                                    onPlayExtra = { play(ExtraPlayer(it)) },
+                                    partyStatus = if (together != null) ({ together.TitleStatus() }) else null,
+                                    onPlayExtra = { play(ExtraPlayer(it), source) },
                                 )
                             }
                             entry<Person> { route ->
-                                PersonRoute(server, route.credit, route.title, onBack = { back.remove(route) }) {
-                                    back.add(Details(it))
+                                val source = routeServer(route, route.sourceId) ?: return@entry
+                                PersonRoute(source, route.credit, route.title, onBack = { back.remove(route) }) {
+                                    open(source, Destination.Details(it))
                                 }
                             }
                             entry<Group> { route ->
+                                val source = routeServer(route, route.sourceId) ?: return@entry
                                 CollectionRoute(
-                                    server,
+                                    source,
                                     route.groupId,
-                                    quality,
-                                    onOpen = open,
+                                    qualityFor(source),
+                                    onOpen = { open(source, it) },
                                     onPlay = {
                                         id,
                                         part,
@@ -703,16 +957,17 @@ class MainActivity : ComponentActivity() {
                                         ->
                                         play(
                                             handoff.prepare(
-                                                server,
+                                                source,
                                                 Player(id, PlayerStart(part, ms), queued = true),
                                                 details,
                                             ),
+                                            source,
                                         )
                                     },
-                                    advance = advance == route.groupId,
+                                    advance = advance === route,
                                     onAdvance = { advance = null },
                                     onPartyPlay =
-                                        activeParty?.let { model ->
+                                        activeParty?.takeIf { source === connected }?.let { model ->
                                             { details, part, rest ->
                                                 model.play(details.title.id, part, details, rest)
                                                 openParty()
@@ -721,11 +976,12 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             players(
-                                connected,
-                                downloads,
-                                settings,
-                                quality,
+                                playing,
+                                playing?.let { app.downloads(it.storageId) } ?: downloads,
+                                currentSettings,
+                                qualityFor(playing),
                                 handoff,
+                                app.settings,
                                 replace = { back[back.lastIndex] = it },
                                 exit = { back.removeAt(back.lastIndex) },
                                 otherVersion = {
@@ -734,7 +990,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 advance = {
                                     back.removeAt(back.lastIndex)
-                                    advance = (back.last() as? Group)?.groupId
+                                    advance = back.last() as? Group
                                 },
                             )
                             entry<PartyPage> {
@@ -784,20 +1040,35 @@ class MainActivity : ComponentActivity() {
                                     onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                     homeSettings = { HomeSettings(homePreferences) },
                                     onParty = { if (back.last() == SettingsPage) back.add(PartyPage) },
+                                    automaticConversion = true,
                                     airPlay = true,
+                                    screenOffPlayback = input == Input.Touch,
                                 )
                             }
                         },
                 )
+                BackHandler(enabled = browsing && selected != null) {
+                    feedback.play(Cue.Back)
+                    selectServer(null)
+                }
             }
         }
     }
 
+    /** Sends what [active] missed, then repairs downloads saved before they kept their file and next episode. */
+    private suspend fun reconnected(active: PlexServer) {
+        PlaybackProgress.reconnect(active.storageId)
+        syncBookmarks(applicationContext, active)
+        (application as PlayerApplication).downloads(active.storageId).refreshFiles(active.storageId, active::savedFile)
+    }
+
     private suspend fun setWatched(
+        active: PlexServer,
         title: Title,
         watched: Boolean,
     ) {
-        val active = server
+        val scope = PlexScope.read(active.storageId) ?: throw PlexSignInRequired()
+        if ((application as PlayerApplication).session.directory?.server(scope) !== active) throw PlexSignInRequired()
         withContext(Dispatchers.IO) {
             PlaybackProgress(
                 applicationContext,

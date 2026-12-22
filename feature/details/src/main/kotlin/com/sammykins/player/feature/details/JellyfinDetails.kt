@@ -25,6 +25,8 @@ import com.sammykins.player.core.downloads.OfflineSnapshot
 import com.sammykins.player.core.downloads.offlineMetadata
 import com.sammykins.player.core.downloads.originalPart
 import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.skipMarkers
+import com.sammykins.player.jellyfin.withoutCoveredEpisodes
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackQuality
@@ -64,16 +66,23 @@ private class JellyfinDetailsModel(
         part: MediaPart,
     ) {
         if (starting) return
+        val versions = (state as DetailsState.Ready).details.versions
+        val chapters = versions.first { part in it.parts }.chapters
         starting = true
         downloadError = false
         viewModelScope.launch {
             try {
-                val (poster, next) =
+                val snapshot =
                     withContext(Dispatchers.IO) {
-                        optional { server.poster(title) } to optional { server.nextEpisode(title) }
+                        val markers = server.skipMarkers(part, chapters, title.durationMs)
+                        val next = optional { server.nextEpisode(title) }
+                        val metadata = offlineMetadata(title, title.id, markers, next, part)
+                        OfflineSnapshot(title.name, metadata, optional { server.poster(title) })
                     }
-                val metadata = offlineMetadata(title, title.id, emptyList(), next, part)
-                downloads.start(request(part), OfflineSnapshot(title.name, metadata, poster))
+                downloads.start(request(part), snapshot)
+                if (title.kind is TitleKind.Episode) {
+                    downloads.refreshSeries(server.storageId, server::seriesLinks)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -119,19 +128,20 @@ private class JellyfinDetailsModel(
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
         val seasons =
-            grouped.keys.map { number ->
+            grouped.map { (number, members) ->
                 Title(
                     "$id:$number",
                     if (number == 0) "Specials" else "Season $number",
                     0,
                     0,
                     TitleKind.Season(details.title.name, number, id),
+                    watched = members.all { it.watched },
                 )
             }
         val regular = episodes.filter { (it.kind as TitleKind.Episode).season != 0 }.ifEmpty { episodes }
         val next =
-            episodes.filter { it.offsetMs > 0 && !it.watched }.maxByOrNull { it.lastViewedAtMs ?: 0L }
-                ?: regular.firstOrNull { !it.watched } ?: regular.firstOrNull()
+            episodes.filter { it.offsetMs in 1 until it.durationMs }.maxByOrNull { it.lastViewedAtMs ?: 0L }
+                ?: regular.withoutCoveredEpisodes().firstOrNull { !it.watched } ?: regular.firstOrNull()
         val previous = (state as? DetailsState.Ready)?.let { it.seasons.getOrNull(it.season)?.id }
         val selected =
             seasons.selectedSeason(previous, season)
@@ -152,12 +162,13 @@ fun JellyfinDetails(
     playbackRevision: Int,
     season: Int?,
     onOpenShow: (String, Int?) -> Unit,
+    onWatchChange: suspend (Title, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val model =
-        viewModel {
+        viewModel(key = server.storageId) {
             JellyfinDetailsModel(
                 server,
                 downloads,
@@ -172,6 +183,8 @@ fun JellyfinDetails(
     val reload = { retry = !retry }
     LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
     androidx.compose.foundation.layout.Box(modifier) {
+        var marking by remember(model, id) { mutableStateOf<Title?>(null) }
+        marking?.let { target -> MarkTitle(target, onWatchChange) { marking = null } }
         DetailsScreen(
             model.state,
             reload,
@@ -204,13 +217,13 @@ fun JellyfinDetails(
                 },
                 still = { title -> title.still?.let { server.artworkUrl(it, 480, 270).toString() } },
                 returnTo = model.returnTo,
-                mark = null,
+                mark = { marking = it },
                 save = null,
                 openShow = onOpenShow,
             ),
             onBack = onBack,
             refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
-            onMark = null,
+            onMark = { marking = it },
             allowDownload = model.original != null,
             originalOnly = model.original,
         ) { title ->

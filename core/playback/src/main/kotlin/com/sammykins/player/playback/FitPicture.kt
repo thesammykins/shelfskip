@@ -112,6 +112,7 @@ internal class FitPicture(
         view.holder.addCallback(this)
         engine.setVideoSurfaceView(view)
         engine.addListener(this)
+        keepScreenOn = engine.isPlaying
         postDelayed(inspect, 1000)
     }
 
@@ -158,6 +159,7 @@ internal class FitPicture(
         player: Player,
         events: Player.Events,
     ) {
+        if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) keepScreenOn = player.isPlaying
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) requestFilmRate()
     }
 

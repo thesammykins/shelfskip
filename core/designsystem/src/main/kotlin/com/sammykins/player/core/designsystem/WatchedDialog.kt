@@ -64,7 +64,15 @@ private fun WatchedChoices(
         if (state == WatchState.Saving) {
             Loading()
         } else {
-            if (state == WatchState.Failed) PlayerText("Plex couldn’t update the watched status.")
+            if (state == WatchState.Failed) {
+                val message =
+                    if (group) {
+                        "Couldn’t update all episodes. Some may have changed."
+                    } else {
+                        "Couldn’t update the watched status."
+                    }
+                PlayerText(message)
+            }
             val focus = remember { FocusRequester() }
             val target = if (group) "all episodes " else ""
             val first = Modifier.fillMaxWidth().focusRequester(focus)
@@ -93,4 +101,11 @@ private fun WatchedPreview() =
 private fun WatchedErrorPreview() =
     DialogPreview {
         WatchedChoices("Night Current", true, false, WatchState.Failed, {}, null, {})
+    }
+
+@Preview(widthDp = 320, heightDp = 600, fontScale = 1.6f)
+@Composable
+private fun WatchedSeasonErrorPreview() =
+    DialogPreview(input = Input.Touch) {
+        WatchedChoices("Night Current · Season 1", false, true, WatchState.Failed, {}, null, {})
     }

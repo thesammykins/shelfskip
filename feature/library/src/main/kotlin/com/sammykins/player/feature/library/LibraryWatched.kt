@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -30,13 +31,12 @@ import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LibraryWatched(
-    server: PlexServer,
+    loadSeasons: (Title) -> List<Title>,
     title: Title,
     onChange: suspend (Title, Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -58,9 +58,10 @@ internal fun LibraryWatched(
         PlayerDialog({ choosing = false }) {
             MenuPanel(title.name) {
                 var attempt by remember { mutableIntStateOf(0) }
+                val load by rememberUpdatedState(loadSeasons)
                 val result by produceState<Result<List<Title>>?>(null, attempt) {
                     value = null
-                    value = withContext(Dispatchers.IO) { runCatching { server.children(title.id) } }
+                    value = withContext(Dispatchers.IO) { runCatching { load(title) } }
                 }
                 val seasons = result?.getOrNull()
                 val focus = remember { FocusRequester() }

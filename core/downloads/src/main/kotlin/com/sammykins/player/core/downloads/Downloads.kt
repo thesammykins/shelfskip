@@ -4,6 +4,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
+import com.sammykins.player.model.SavedFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * One member's view of the process-wide engine. Keep row IDs global for files and Android jobs.
@@ -29,6 +31,7 @@ class Downloads(
     private val scheduler = this.context.getSystemService(JobScheduler::class.java)
     private val connectivity = this.context.getSystemService(ConnectivityManager::class.java)
     private val queueLock = Mutex()
+    private val seriesLock = Mutex()
 
     /** Every download with its current state, oldest first, refreshed about once a second while collected. */
     val all: Flow<List<Download>> =
@@ -70,6 +73,61 @@ class Downloads(
             )
 
     suspend fun get(id: Int): Download? = engine.get(id)?.takeIf { it.part.serverId == storageId }
+
+    /** Also repairs older saves. Never hold the queue or file lock while asking the server. */
+    suspend fun refreshSeries(
+        viewer: String,
+        lookup: (Set<String>) -> Map<String, List<String>>,
+    ) = withContext(Dispatchers.IO) {
+        require(viewer == storageId)
+        seriesLock.withLock {
+            val rows = engine.list().filter { it.part.serverId == storageId }
+            val shows = rows.mapNotNull { row -> row.offlineTitle().episode?.let { row to it.showId } }
+            val ids = shows.mapTo(mutableSetOf()) { it.second }
+            // A failed lookup must neither break the download nor erase a previously verified link.
+            val groups =
+                try {
+                    if (ids.size < 2) emptyMap() else lookup(ids)
+                } catch (_: IOException) {
+                    return@withLock
+                } catch (_: IllegalArgumentException) {
+                    return@withLock
+                }
+            val changes =
+                shows.mapNotNull { (row, show) ->
+                    val metadata = row.snapshot.withSeries(groups[show]) ?: return@mapNotNull null
+                    MetadataChange(row.id, row.snapshot.metadataJson, metadata)
+                }
+            engine.updateMetadata(changes)
+        }
+    }
+
+    /**
+     * Fills in the file and next episode of episodes saved before both were kept, so autoplay doesn't repeat a
+     * shared file. Asks only about those rows. Losing the server keeps what was learned; the rest wait.
+     */
+    suspend fun refreshFiles(
+        viewer: String,
+        lookup: (titleId: String, partId: String) -> SavedFile?,
+    ) = withContext(Dispatchers.IO) {
+        require(viewer == storageId)
+        for (row in engine.list()) {
+            if (row.part.serverId != storageId || !row.lacksFile) continue
+            val (titleId, partId) = row.part.titleAndPart
+            val current =
+                try {
+                    lookup(titleId, partId)
+                } catch (_: IOException) {
+                    return@withContext
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: NoSuchElementException) {
+                    null
+                }
+            val metadata = current?.let(row::withFile) ?: continue
+            engine.updateMetadata(listOf(MetadataChange(row.id, row.snapshot.metadataJson, metadata)))
+        }
+    }
 
     /** The download of [part], or null when it has none. */
     fun of(part: OriginalPart): Flow<Download?> =

@@ -16,14 +16,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -32,6 +35,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.extractor.text.Subtitle
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
@@ -46,7 +51,6 @@ import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
 import com.sammykins.player.model.VideoFormat
-import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
@@ -69,6 +73,9 @@ sealed interface Original {
     val subtitles: List<SubtitleSource>
     val video: VideoFormat?
 
+    /** Whether the server lists a sound track. False when the file is silent or nobody recorded it. */
+    val hasAudio: Boolean
+
     class Stream(
         val url: HttpUrl,
         val calls: Call.Factory,
@@ -76,6 +83,8 @@ sealed interface Original {
         override val subtitles: List<SubtitleSource> = emptyList(),
         override val video: VideoFormat? = null,
         override val originalLanguage: String? = null,
+        val converted: Boolean = false,
+        override val hasAudio: Boolean = false,
     ) : Original
 
     class Download(
@@ -85,6 +94,7 @@ sealed interface Original {
         override val video: VideoFormat? = null,
         val stereoHint: StereoLayout? = null,
         override val originalLanguage: String? = null,
+        override val hasAudio: Boolean = false,
     ) : Original
 }
 
@@ -108,6 +118,8 @@ private enum class RangeName {
     }
 }
 
+enum class Incompatibility { Video, Audio, Decoder, Container, Hdr }
+
 sealed interface PlaybackState {
     data object Loading : PlaybackState
 
@@ -122,10 +134,19 @@ sealed interface PlaybackState {
     data class Failed(
         val reason: String,
         val recovery: Recovery,
+        val incompatibility: Incompatibility? = null,
     ) : PlaybackState {
         enum class Recovery { None, RetryOriginal, ChooseVersion, MissingOriginal }
     }
 }
+
+val PlaybackState.incompatibleOriginal: Incompatibility?
+    get() =
+        when (this) {
+            PlaybackState.CannotShowHdrCorrectly -> Incompatibility.Hdr
+            is PlaybackState.Failed -> incompatibility
+            else -> null
+        }
 
 data class PlaybackTrack(
     val group: Int,
@@ -153,6 +174,8 @@ class OriginalPlayback(
     private val showTracks: ShowTrackPreferences? = null,
     languages: LanguageDefaults = LanguageDefaults(),
     autoplay: Boolean = true,
+    private val liveBuffer: LiveBuffer? = null,
+    live: Boolean = false,
     private var onMissing: (() -> Unit)? = null,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
@@ -162,10 +185,11 @@ class OriginalPlayback(
     private val decoders = DecoderManager()
     private var triedSoftware = false
     private val renderers = OutputRenderers(context, output)
-    private val player =
+    internal val player =
         ExoPlayer
             .Builder(context, renderers.setDecoderManager(decoders))
             .setTrackSelector(selector)
+            .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), false)
             .setVideoChangeFrameRateStrategy(
                 if (output.matchFrameRate && android.os.Build.VERSION.SDK_INT < 31) {
                     C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
@@ -202,9 +226,33 @@ class OriginalPlayback(
     private var switching: CompletableDeferred<Boolean>? = null
     private var switchPosition = 0L
     private var rendered = false
+    private var transfer: StreamThroughput? = null
+    private var focus: PlaybackFocus? = null
+    private var resumeAfterFailure = false
+    private var stoppedPosition: Long? = null
     val playWhenReady get() = player.playWhenReady
-    val positionMs get() = if (switching != null) switchPosition else player.currentPosition
+    val positionMs get() = if (switching != null) switchPosition else stoppedPosition ?: player.currentPosition
     val durationMs get() = player.duration.takeIf { it > 0 }
+    private var liveBaseMs = 0L
+    val livePositionMs get() = liveBaseMs + player.currentPosition
+    val liveStartMs get() = liveBuffer?.firstMs ?: 0L
+    val liveEdgeMs get() = liveBuffer?.edgeMs ?: durationMs?.takeIf { player.isCurrentMediaItemSeekable }
+
+    fun seekLive(atMs: Long?) {
+        if (liveBuffer != null) {
+            liveBaseMs = (atMs ?: liveBuffer.edgeMs).coerceIn(liveBuffer.firstMs, liveBuffer.edgeMs)
+            prepare(selector.original, 0)
+        } else if (atMs == null && !player.isCurrentMediaItemSeekable) {
+            // Without a rewind file a fresh reader is the only way back to the live transport stream.
+            prepare(selector.original, C.TIME_UNSET)
+        } else if (atMs == null) {
+            player.seekToDefaultPosition()
+        } else {
+            seekTo(atMs)
+        }
+        if (atMs == null) player.play()
+    }
+
     val audioSessionId get() = player.audioSessionId
     val audioChannels get() = player.audioFormat?.channelCount ?: 0
     private var picture: FitPicture? = null
@@ -282,7 +330,22 @@ class OriginalPlayback(
             ensureUpdated()
             droppedBufferCount
         }
-    val tracks get() =
+
+    // Media3 can clear the groups on a fatal error. Keep the viewer's choices for the fallback.
+    private var lastSelection = emptyList<PlaybackTrack>()
+    val tracks: List<PlaybackTrack>
+        get() {
+            if (stoppedPosition == null &&
+                (player.playerError == null || player.currentTracks.groups.isNotEmpty())
+            ) {
+                return liveTracks
+            }
+            val text = online?.first ?: return lastSelection
+            if (!text.selected) return lastSelection + text
+            return lastSelection.filter { it.mime?.startsWith("audio/") == true } + text
+        }
+
+    private val liveTracks get() =
         player.currentTracks.groups.flatMapIndexed { groupIndex, group ->
             (0 until group.length)
                 .filter {
@@ -347,6 +410,18 @@ class OriginalPlayback(
         // A compressed source may still decode to PCM. Only the output track tells us.
         player.addAnalyticsListener(
             object : AnalyticsListener {
+                override fun onLoadCompleted(
+                    eventTime: AnalyticsListener.EventTime,
+                    loadEventInfo: LoadEventInfo,
+                    mediaLoadData: MediaLoadData,
+                ) {
+                    if (player.isPlaying && speed == PlaybackSpeed.Normal &&
+                        mediaLoadData.dataType == C.DATA_TYPE_MEDIA && mediaLoadData.trackType != C.TRACK_TYPE_TEXT
+                    ) {
+                        transfer?.completedSegment(loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs)
+                    }
+                }
+
                 override fun onVideoDecoderInitialized(
                     eventTime: AnalyticsListener.EventTime,
                     decoderName: String,
@@ -382,6 +457,9 @@ class OriginalPlayback(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (stoppedPosition != null) return
+                    transfer?.stall = null
+                    transfer?.windows?.clear()
                     switching?.let {
                         it.complete(false)
                         return
@@ -391,7 +469,7 @@ class OriginalPlayback(
                             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                             .firstOrNull()
                             ?.responseCode
-                    val recover = onMissing
+                    val recover = onMissing.takeUnless { (selector.original as? Original.Stream)?.converted == true }
                     if (recover != null && (status == 404 || status == 410 || status == 416)) {
                         note("original-missing", error, status)
                         onMissing = null
@@ -403,7 +481,7 @@ class OriginalPlayback(
                     val mime = format?.sampleMimeType
                     val first = PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                     val last = PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-                    if (error.errorCode in first..last) {
+                    if (status == null && error.errorCode in first..last) {
                         when {
                             !triedSoftware &&
                                 MimeTypes.isVideo(
@@ -423,13 +501,22 @@ class OriginalPlayback(
                             }
 
                             else -> {
-                                val hdr = format?.sourceRange().isHdr()
+                                val range = format?.sourceRange()
+                                val hdr = range.isHdr() && context.cannotOutput(range)
                                 note(if (hdr) "hdr-unsupported" else "failed", error, status, Recovery.ChooseVersion)
+                                pauseForFailure()
                                 current.value =
                                     if (hdr) {
                                         PlaybackState.CannotShowHdrCorrectly
                                     } else {
-                                        PlaybackState.Failed(error.errorCodeName, Recovery.ChooseVersion)
+                                        val problem =
+                                            when {
+                                                MimeTypes.isVideo(mime) -> Incompatibility.Video
+                                                MimeTypes.isAudio(mime) -> Incompatibility.Audio
+                                                mime == null -> Incompatibility.Decoder
+                                                else -> null
+                                            }
+                                        PlaybackState.Failed(error.errorCodeName, Recovery.ChooseVersion, problem)
                                     }
                                 return
                             }
@@ -445,7 +532,13 @@ class OriginalPlayback(
                                 )
                         val recovery = if (interrupted) Recovery.RetryOriginal else Recovery.None
                         note("failed", error, status, recovery)
-                        current.value = PlaybackState.Failed(error.errorCodeName, recovery)
+                        val problem =
+                            Incompatibility.Container.takeIf {
+                                status == null &&
+                                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                            }
+                        pauseForFailure()
+                        current.value = PlaybackState.Failed(error.errorCodeName, recovery, problem)
                     }
                 }
 
@@ -453,7 +546,10 @@ class OriginalPlayback(
                     player: Player,
                     events: Player.Events,
                 ) {
-                    if (player.playerError != null) return
+                    if (player.playerError != null || stoppedPosition != null) return
+                    if (events.contains(Player.EVENT_TRACKS_CHANGED) && player.currentTracks.groups.isNotEmpty()) {
+                        lastSelection = tracks.filter { it.selected && it.onlineId == null }
+                    }
                     if (events.containsAny(
                             Player.EVENT_VIDEO_SIZE_CHANGED,
                             Player.EVENT_TRACKS_CHANGED,
@@ -477,9 +573,27 @@ class OriginalPlayback(
                             it.complete(false)
                             return
                         }
-                        player.pause()
-                        if (current.value != PlaybackState.CannotShowHdrCorrectly) note("hdr-unsupported")
+                        if (current.value != PlaybackState.CannotShowHdrCorrectly) {
+                            note("hdr-unsupported")
+                            pauseForFailure()
+                        }
                         current.value = PlaybackState.CannotShowHdrCorrectly
+                        return
+                    }
+                    // A live channel has no conversion to offer, so keep whatever part of it plays.
+                    val skipped = if (live) null else skipped()
+                    if (skipped != null) {
+                        switching?.let {
+                            it.complete(false)
+                            return
+                        }
+                        if (current.value.incompatibleOriginal == null) {
+                            note("failed", recovery = Recovery.ChooseVersion)
+                            pauseForFailure()
+                            val code = PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                            val reason = PlaybackException.getErrorCodeName(code)
+                            current.value = PlaybackState.Failed(reason, Recovery.ChooseVersion, skipped)
+                        }
                         return
                     }
                     switching?.let { pending ->
@@ -502,6 +616,22 @@ class OriginalPlayback(
                         }
                         return
                     }
+                    if (!player.isPlaying || events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+                        speed != PlaybackSpeed.Normal
+                    ) {
+                        transfer?.segments?.clear()
+                    }
+                    if (!player.playWhenReady || events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+                        requestedSpeed != PlaybackSpeed.Normal
+                    ) {
+                        transfer?.windows?.clear()
+                        transfer?.stall = null
+                    } else if (player.playbackState != Player.STATE_BUFFERING) {
+                        transfer?.stall = null
+                    } else if (current.value == PlaybackState.Playing) {
+                        transfer?.beginStall()
+                    }
+                    if (player.playbackState == Player.STATE_ENDED && focus != null) pause()
                     current.value =
                         when (player.playbackState) {
                             Player.STATE_ENDED -> PlaybackState.Ended
@@ -511,8 +641,23 @@ class OriginalPlayback(
                 }
             },
         )
-        prepare(original, startMs)
+        prepare(original, if (live) C.TIME_UNSET else startMs)
         if (autoplay) player.play()
+    }
+
+    val stall get() = transfer?.stall
+
+    fun canReturnToOriginal(kbps: Int) =
+        player.isPlaying && speed == PlaybackSpeed.Normal && transfer?.fitsOriginal(kbps) == true
+
+    suspend fun measureRebuffer(): Rebuffer.Measurement? {
+        val active = stall ?: return null
+        repeat(2) {
+            delay(2000)
+            if (active !== stall || !player.playWhenReady) return null
+            transfer?.sample(active)?.let { return it }
+        }
+        return null
     }
 
     /** Keep the previous stream and overrides alive until the new file has rendered at the same time. */
@@ -522,9 +667,12 @@ class OriginalPlayback(
     ): Boolean {
         val previous = selector.original as Original.Stream
         val parameters = player.trackSelectionParameters
-        val subtitle = tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
-        val converted = stream.url.encodedPath.endsWith(".m3u8")
+        val selected = tracks.filter { it.selected && it.onlineId == null }
+        val subtitle = selected.singleOrNull { it.mime?.startsWith("audio/") != true }
+        val converted = stream.converted
+        val previousState = current.value
         switchPosition = positionMs
+        stoppedPosition = null
         current.value = PlaybackState.Loading
         var accepted = false
         try {
@@ -537,47 +685,44 @@ class OriginalPlayback(
                 parameters
                     .buildUpon()
                     .clearOverrides()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitle == null || subtitle.onlineId != null)
-                    .build()
+                    .setTrackTypeDisabled(
+                        C.TRACK_TYPE_TEXT,
+                        previousState.hidesText(subtitle, C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes),
+                    ).build()
             prepare(stream, switchPosition)
             if (withTimeoutOrNull(if (converted) 50000L else 20000L) { pending.await() } != true) return false
-            if (kotlin.math.abs(player.currentPosition - switchPosition) > 2000L) return false
-            val available = tracks
+            val matches =
+                replacementTracks(switchPosition, player.currentPosition, converted, audio, subtitle, liveTracks)
+                    ?: return false
             val selection = player.trackSelectionParameters.buildUpon()
-            for (wanted in listOfNotNull(audio, subtitle)) {
-                if (wanted.onlineId != null) continue
-                val sound = wanted == audio
-                val candidates = available.filter { (it.mime?.startsWith("audio/") == true) == sound }
-                val match = if (sound && converted) candidates.singleOrNull() else candidates.match(wanted)
-                if (match == null) return false
+            for (match in matches) {
                 val group = player.currentTracks.groups[match.group]
                 selection.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, match.index))
             }
             player.trackSelectionParameters = selection.build()
+            if (resumeAfterFailure) play()
             accepted = true
             return true
         } finally {
-            switching = null
             if (!accepted) {
                 selector.original = previous
                 fileVideo = previous.video
                 player.trackSelectionParameters = parameters
-                prepare(previous, switchPosition)
-            } else if (player.playbackState == Player.STATE_READY) {
+                if (previousState.incompatibleOriginal != null) {
+                    // Re-preparing a known failure would restart the decoder ladder.
+                    stoppedPosition = switchPosition
+                    lastSelection = selected
+                    player.stop()
+                    current.value = previousState
+                } else {
+                    prepare(previous, switchPosition)
+                }
+            }
+            switching = null
+            if (accepted && player.playbackState == Player.STATE_READY) {
                 current.value = if (player.isPlaying) PlaybackState.Playing else PlaybackState.Paused
             }
         }
-    }
-
-    private fun List<PlaybackTrack>.match(wanted: PlaybackTrack): PlaybackTrack? {
-        if (wanted.sidecarId != null) singleOrNull { it.sidecarId == wanted.sidecarId }?.let { return it }
-        val matches =
-            filter {
-                audioLanguage(it.language) == audioLanguage(wanted.language) && it.commentary == wanted.commentary &&
-                    it.forced == wanted.forced && it.sdh == wanted.sdh
-            }
-        return matches.singleOrNull()
-            ?: matches.singleOrNull { it.label == wanted.label && it.channels == wanted.channels }
     }
 
     fun reopen(
@@ -599,6 +744,7 @@ class OriginalPlayback(
     }
 
     fun unavailable() {
+        pause()
         current.value = PlaybackState.Failed("Original unavailable", Recovery.MissingOriginal)
     }
 
@@ -606,20 +752,28 @@ class OriginalPlayback(
         original: Original,
         startMs: Long,
     ) {
+        transfer = null
+        lastSelection = emptyList()
         val (uri, video) =
             when (original) {
                 is Original.Stream -> {
                     Uri.parse(original.url.toString()) to
                         OkHttpDataSource
                             .Factory(original.calls)
-                            .setTransferListener(StreamThroughput(appContext, original))
+                            .setTransferListener(StreamThroughput(appContext, original).also { transfer = it })
                 }
 
                 is Original.Download -> {
                     Uri.fromFile(original.file) to FileDataSource.Factory()
                 }
             }
-        val sources = video.withSidecars(original.subtitles)
+        val base = liveBaseMs
+        val sources =
+            if (liveBuffer != null) {
+                DataSource.Factory { LiveSource(liveBuffer, base) }
+            } else {
+                video.withSidecars(original.subtitles)
+            }
         val item =
             MediaItem
                 .Builder()
@@ -668,8 +822,8 @@ class OriginalPlayback(
     }
 
     fun select(track: PlaybackTrack) {
-        val available = tracks
-        if (track !in available) return
+        val available = liveTracks
+        if (stoppedPosition != null || track !in available) return
         if (track.onlineId != null) {
             online = online?.let { track.copy(selected = true) to it.second }
             return
@@ -703,7 +857,17 @@ class OriginalPlayback(
         showTracks?.rememberSubtitlesOff()
     }
 
+    /** A paused seek can land one millisecond short. The receiver already played the last frame. */
+    fun finishOnReceiver(durationMs: Long) {
+        stoppedPosition = durationMs
+        player.stop()
+        current.value = PlaybackState.Ended
+    }
+
     fun seekTo(positionMs: Long) {
+        transfer?.stall = null
+        transfer?.windows?.clear()
+        transfer?.segments?.clear()
         if (switching != null) switchPosition = positionMs.coerceAtLeast(0)
         player.seekTo(positionMs.coerceAtLeast(0))
     }
@@ -713,11 +877,59 @@ class OriginalPlayback(
         if ((current.value as? PlaybackState.Failed)?.recovery != Recovery.RetryOriginal) return
         current.value = PlaybackState.Loading
         player.prepare()
+        if (resumeAfterFailure) play()
     }
 
-    fun pause() = player.pause()
+    /** Only the local Android player owns focus. A room or Quest remote has its own playback clock. */
+    fun startLocal() {
+        focus?.let {
+            it.active = true
+            return
+        }
+        player.setWakeMode(C.WAKE_MODE_LOCAL)
+        focus =
+            PlaybackFocus(appContext) { playing ->
+                if (!playing) transfer?.stall = null
+                player.playWhenReady = playing
+            }
+        when (current.value) {
+            PlaybackState.Loading, PlaybackState.Playing, PlaybackState.Paused -> play()
+            else -> Unit
+        }
+    }
 
-    fun play() = player.play()
+    fun stopLocal() {
+        focus?.active = false
+        pause()
+    }
+
+    /** Keep the audio clock and the viewer's selections, without decoding video for a sleeping display. */
+    fun audioOnly(enabled: Boolean) {
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled)
+                .build()
+    }
+
+    private fun pauseForFailure() {
+        resumeAfterFailure = player.playWhenReady
+        focus?.abandon()
+        player.pause()
+    }
+
+    fun pause() {
+        resumeAfterFailure = false
+        focus?.abandon()
+        transfer?.stall = null
+        transfer?.windows?.clear()
+        player.pause()
+    }
+
+    fun play() {
+        resumeAfterFailure = false
+        focus?.play() ?: player.play()
+    }
 
     @Composable
     fun Video(
@@ -756,7 +968,21 @@ class OriginalPlayback(
         }
     }
 
+    private fun skipped(): Incompatibility? {
+        fun playable(type: Int) =
+            player.currentTracks.groups.filter { it.type == type }.map { group ->
+                (0 until group.length).any { group.isTrackSupported(it, true) }
+            }
+        return skippedTrack(
+            playable(C.TRACK_TYPE_VIDEO),
+            playable(C.TRACK_TYPE_AUDIO),
+            pictured = fromDownload || fileVideo != null,
+            audible = selector.original.hasAudio,
+        )
+    }
+
     override fun close() {
+        focus?.abandon()
         decoders.detach()
         player.release()
     }

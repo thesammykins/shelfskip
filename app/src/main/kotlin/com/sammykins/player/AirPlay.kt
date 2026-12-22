@@ -617,8 +617,7 @@ private class AirPlay(
             controls.qualityFailed = false
             controls.state = failure ?: CastState.Local
             if (!closed && receiver != null) {
-                val position = if (finished) media.durationMs else last?.positionMs
-                media.returnHere(position, resume && (last?.playing ?: autoplay))
+                media.handoff(last?.positionMs, resume && (last?.playing ?: autoplay), relay.takeIf { finished })
             }
         }
     }

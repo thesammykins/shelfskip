@@ -1,6 +1,7 @@
 package com.sammykins.player.core.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -15,12 +16,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -31,8 +35,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -40,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -188,6 +195,22 @@ fun ButtonGroup(
     }
 }
 
+/**
+ * Moves focus a frame after a control appears. Android doesn't announce a control that is already focused the first
+ * time it sees it, so a screen reader would stay where it was.
+ */
+suspend fun FocusRequester.requestAnnouncedFocus() {
+    withFrameNanos { }
+    requestFocus()
+}
+
+/**
+ * Fades in controls that take focus as they appear. Android hides a fully transparent control from screen readers, so
+ * the fade starts just above zero. Otherwise its focus is announced before its name can be read.
+ */
+@Composable
+fun fadeInFocused(): EnterTransition = fadeIn(PlayerTheme.effects(), initialAlpha = 0.01f)
+
 /** A single button, the same as one in a [ButtonGroup]. */
 @Composable
 fun PlayerButton(
@@ -215,7 +238,7 @@ private fun PlayerButton(
                 ).semantics { contentDescription = action.label }
         } else {
             modifier.heightIn(min = if (LocalPopover.current && !touch()) 56.dp else ButtonHeight)
-        }
+        }.semantics { role = Role.Button }
     ClickSurface(
         onClick = action.onClick,
         onLongClick = action.onLongClick,
@@ -287,6 +310,7 @@ fun FilterChip(
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 16.dp,
     cue: Cue = Cue.Tap,
+    spokenLabel: String = label,
 ) {
     val colors = MaterialTheme.colorScheme
     val square = RoundedCornerShape(12.dp)
@@ -332,7 +356,18 @@ fun FilterChip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (selected) Icon(PlayerIcons.Check, contentDescription = null, Modifier.size(18.dp))
-                PlayerText(label, style = PlayerTheme.type.label, maxLines = 1)
+                PlayerText(
+                    label,
+                    if (spokenLabel ==
+                        label
+                    ) {
+                        Modifier
+                    } else {
+                        Modifier.clearAndSetSemantics { contentDescription = spokenLabel }
+                    },
+                    style = PlayerTheme.type.label,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -346,31 +381,17 @@ fun PlayToggle(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val square = MaterialTheme.shapes.large
-    SelectSurface(
-        selected = playing,
+    ClickSurface(
         onClick = onToggle,
-        modifier = modifier.size(64.dp),
+        modifier = modifier.size(64.dp).semantics { role = Role.Button },
         shape =
-            selectShape(
-                shape = Pill,
-                selectedShape = square,
-                focusedSelectedShape = square,
-                pressedSelectedShape = square,
+            clickShape(
+                shape = if (playing) MaterialTheme.shapes.large else Pill,
+                pressedShape = Pill,
             ),
-        colors =
-            selectColors(
-                containerColor = colors.primary,
-                contentColor = colors.onPrimary,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                selectedContainerColor = colors.primary,
-                selectedContentColor = colors.onPrimary,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface,
-            ),
-        scale = selectScale(focusedScale = FocusScale.BUTTON),
-        glow = selectGlow(focusedGlow = focusGlow()),
+        colors = clickColors(colors.primary, colors.onPrimary, colors.inverseSurface, colors.inverseOnSurface),
+        scale = clickScale(focusedScale = FocusScale.BUTTON),
+        glow = clickGlow(focusedGlow = focusGlow()),
     ) {
         Bridged {
             Icon(
@@ -503,6 +524,65 @@ fun ToggleRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.bodyLarge)
             Switch(checked = enabled, onCheckedChange = null)
+        }
+    }
+}
+
+/** A choice in a set. The whole row is one checkbox, and a long label wraps. */
+@Composable
+fun CheckRow(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    ClickSurface(
+        onClick = onClick,
+        cue = Cue.Tap,
+        modifier =
+            modifier.fillMaxWidth().semantics {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(checked)
+            },
+        shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.large),
+        colors =
+            clickColors(
+                containerColor = if (checked) colors.secondaryContainer else Color.Transparent,
+                contentColor = if (checked) colors.onSecondaryContainer else colors.onSurface,
+                focusedContainerColor = colors.inverseSurface,
+                focusedContentColor = colors.inverseOnSurface,
+            ),
+        scale = clickScale(focusedScale = FocusScale.ROW),
+        glow = clickGlow(focusedGlow = focusGlow()),
+    ) {
+        Bridged {
+            val ink = LocalContentColor.current
+            Row(
+                Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = null,
+                    colors =
+                        CheckboxDefaults.colors(
+                            checkedColor = ink,
+                            uncheckedColor = ink,
+                            // The tick is cut out of the box, so it takes the colour behind the row.
+                            checkmarkColor =
+                                if (ink ==
+                                    colors.inverseOnSurface
+                                ) {
+                                    colors.inverseSurface
+                                } else {
+                                    colors.secondaryContainer
+                                },
+                        ),
+                )
+                PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.title)
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.sammykins.player.feature.collection
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.sammykins.player.core.designsystem.DisplayProfile
+import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleGroup
@@ -49,8 +50,9 @@ private val playlist =
 private fun CollectionPreview(
     state: CollectionState,
     profile: DisplayProfile = DisplayProfile.Tv,
+    input: Input = Input.Remote,
 ) {
-    PlayerTheme(profile = profile) {
+    PlayerTheme(profile = profile, input = input) {
         CollectionScreen(state, restore = null, onRetry = {}, onPlay = {}, artwork = { _, _, _ -> null }, onOpen = {})
     }
 }
@@ -66,6 +68,11 @@ private fun CollectionShowsPreview() = CollectionPreview(CollectionState.Ready(s
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun CollectionPlaylistPreview() = CollectionPreview(CollectionState.Ready(playlist))
+
+@Preview(widthDp = 360, heightDp = 760)
+@Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
+@Composable
+private fun PlaylistPhonePreview() = CollectionPreview(CollectionState.Ready(playlist), input = Input.Touch)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

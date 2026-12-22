@@ -12,6 +12,12 @@ internal data class StoredDownload(
     val convertedBytes: Long? = null,
 )
 
+internal data class MetadataChange(
+    val id: Int,
+    val before: String,
+    val after: String,
+)
+
 internal interface DownloadStore {
     suspend fun insert(row: StoredDownload): Int
 
@@ -20,6 +26,8 @@ internal interface DownloadStore {
     fun rows(serverId: String): Flow<List<StoredDownload>>
 
     suspend fun queue(batchOnly: Boolean): List<StoredDownload>
+
+    suspend fun updateMetadata(changes: List<MetadataChange>)
 
     suspend fun otherCopies(
         id: Int,

@@ -11,9 +11,15 @@ internal class HomeActions {
 
     fun whenConnected(
         server: PlexServer?,
+        cached: HomeSnapshot?,
         action: (PlexServer) -> Unit,
     ) {
-        if (server != null) action(server) else pending = { active, _ -> active?.let(action) }
+        val id = cached?.storageId ?: server?.storageId ?: return
+        if (server != null) {
+            if (server.storageId == id) action(server)
+        } else {
+            pending = { active, _ -> if (active?.storageId == id) action(active) }
+        }
     }
 
     fun resume(
@@ -22,10 +28,10 @@ internal class HomeActions {
         title: Title,
         play: (PlexServer?, HomeResume) -> Unit,
     ) {
-        val id = server?.storageId ?: cached?.storageId ?: return
+        val id = cached?.storageId ?: server?.storageId ?: return
         val request = HomeResume(id, title)
         if (server != null) {
-            play(server, request)
+            if (server.storageId == id) play(server, request)
         } else {
             pending = { active, offlineId ->
                 if ((active?.storageId ?: offlineId) == id) play(active, request)

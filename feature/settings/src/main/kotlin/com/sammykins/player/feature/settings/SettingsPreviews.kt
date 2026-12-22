@@ -24,11 +24,13 @@ import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.diagnostics.ReportSession
+import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.StreamConversion
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.SubtitleMode
@@ -71,6 +73,7 @@ private fun Preview(
             onProfile = {},
             onPlayback = {},
             onQuality = {},
+            onConversion = { _, _ -> },
             onDownloadQuality = {},
             userName = "Alex",
             askAtLaunch = input == Input.Touch,
@@ -78,6 +81,7 @@ private fun Preview(
             onSwitchUser = {},
             onParty = {},
             onAirPlay = {},
+            onPlayWithScreenOff = if (input == Input.Touch) ({}) else null,
         )
     }
 }
@@ -166,6 +170,8 @@ private fun QualityPreview(
                 {},
                 LanguageDefaults(),
                 {},
+                StreamConversion(ConversionPermission.On, ConversionPermission.Off),
+                { _, _ -> },
             )
         }
     }
@@ -292,13 +298,28 @@ private fun PhonePlaybackCuePreview() =
 private fun PhonePreview() =
     Preview(DisplayProfile.Tv, SettingsState.Ready(Settings(), detected = DisplayProfile.Tv), input = Input.Touch)
 
+@Preview(widthDp = 960, heightDp = 1000)
+@Composable
+private fun ScreenOffPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = Preview(profile, SettingsState.Ready(Settings(playWithScreenOff = true), detected = profile), input = Input.Touch)
+
 @Preview(widthDp = 360, heightDp = 600, fontScale = 1.6f)
 @Composable
 private fun PhoneDetailPreview() =
     PlayerTheme(DisplayProfile.Tv, input = Input.Touch) {
         PlayerBackground {
             SettingsPanes(remember { FocusRequester() }, remember { FocusRequester() }, true, {}) {
-                PlaybackSection(PlaybackOutput(), {}, PlaybackQuality(), {}, LanguageDefaults(), {})
+                PlaybackSection(
+                    PlaybackOutput(),
+                    {},
+                    PlaybackQuality(),
+                    {},
+                    LanguageDefaults(),
+                    {},
+                    StreamConversion(),
+                    { _, _ -> },
+                )
             }
         }
     }

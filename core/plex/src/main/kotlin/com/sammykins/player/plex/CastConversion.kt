@@ -1,5 +1,14 @@
 package com.sammykins.player.plex
 
+import com.sammykins.player.model.DirectStream
+import com.sammykins.player.model.StreamLimit
+import com.sammykins.player.model.StreamProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.Callback
@@ -15,11 +24,15 @@ internal class HlsRequest(
     client: String,
     title: String,
     index: Int,
-    val width: Int,
-    val height: Int,
-    kbps: Int,
-    val audio: Long? = null,
+    val profile: StreamProfile,
+    private val audio: Long,
+    private val subtitle: Long? = null,
 ) {
+    init {
+        require(subtitle == null || profile is StreamLimit)
+        require(profile !is DirectStream || profile.audio.id == audio)
+    }
+
     val session = UUID.randomUUID().toString()
     val endpoint = requireNotNull(base.resolve("/video/:/transcode/universal/"))
     val start =
@@ -30,26 +43,44 @@ internal class HlsRequest(
             .addQueryParameter("partIndex", "0")
             .addQueryParameter("session", session)
             .addQueryParameter("transcodeSessionId", session)
+            // Without a playback session, even a menu decision replaces this client's active conversion.
+            .addQueryParameter("X-Plex-Session-Identifier", session)
             .addQueryParameter("protocol", "hls")
             .addQueryParameter("location", "wan")
             .addQueryParameter("directPlay", "0")
-            .addQueryParameter("directStream", "0")
-            .addQueryParameter("videoResolution", "${width}x$height")
-            .addQueryParameter("maxVideoBitrate", kbps.toString())
-            .addQueryParameter("videoBitrate", kbps.toString())
             .apply {
-                if (audio != null) {
-                    addQueryParameter("audioStreamID", audio.toString())
-                    addQueryParameter("subtitleStreamID", "-1")
-                    addQueryParameter("subtitles", "none")
+                when (profile) {
+                    is StreamLimit -> {
+                        addQueryParameter("directStream", "0")
+                        addQueryParameter("videoResolution", "${profile.width}x${profile.height}")
+                        addQueryParameter("maxVideoBitrate", profile.kbps.toString())
+                        addQueryParameter("videoBitrate", profile.kbps.toString())
+                        addQueryParameter("audioChannelCount", "2")
+                        addQueryParameter("X-Plex-Client-Profile-Name", "Chrome")
+                    }
+
+                    is DirectStream -> {
+                        addQueryParameter("directStream", "1")
+                        addQueryParameter("directStreamAudio", if (profile.copyAudio) "1" else "0")
+                        val channels = if (profile.copyAudio) profile.audio.format.channels else 2
+                        if (channels != null) addQueryParameter("audioChannelCount", channels.toString())
+                        addQueryParameter("X-Plex-Client-Profile-Name", "Generic")
+                        val container = if (profile.fragmentedMp4) "mp4" else "mpegts"
+                        addQueryParameter(
+                            "X-Plex-Client-Profile-Extra",
+                            "add-transcode-target(type=videoProfile&context=streaming&protocol=hls" +
+                                "&container=$container&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3)",
+                        )
+                    }
                 }
+                addQueryParameter("audioStreamID", audio.toString())
+                addQueryParameter("subtitleStreamID", subtitle?.toString() ?: "-1")
+                addQueryParameter("subtitles", if (subtitle == null) "none" else "burn")
             }.addQueryParameter("videoQuality", "100")
-            .addQueryParameter("audioChannelCount", "2")
             .addQueryParameter("hasMDE", "1")
             .addQueryParameter("offset", "0")
             .addQueryParameter("X-Plex-Client-Identifier", client)
             .addQueryParameter("X-Plex-Platform", "Chrome")
-            .addQueryParameter("X-Plex-Client-Profile-Name", "Chrome")
             .build()
     val decision = start.newBuilder().encodedPath("/video/:/transcode/universal/decision").build()
 
@@ -65,15 +96,26 @@ internal class HlsRequest(
         val streams =
             result
                 .rows("Metadata")
-                .flatMap {
-                    it.rows("Media")
-                }.flatMap { it.rows("Part") }
-                .flatMap { it.rows("Stream") }
-        return streams.any { it.text("streamType") == "1" && it.text("decision") == "transcode" } &&
-            streams.any {
-                it.text("streamType") == "2" && it.text("id") == audio.toString() &&
-                    it.text("decision") in setOf("copy", "transcode")
+                .singleOrNull()
+                ?.rows("Media")
+                ?.singleOrNull()
+                ?.rows("Part")
+                ?.singleOrNull()
+                ?.rows("Stream") ?: return false
+        val video = streams.singleOrNull { it.text("streamType") == "1" } ?: return false
+        val sound = streams.singleOrNull { it.text("streamType") == "2" } ?: return false
+        if (sound.text("id") != audio.toString()) return false
+        val burns = streams.filter { it.text("streamType") == "3" && it.text("decision") == "burn" }
+        if (burns.map { it.text("id") } != listOfNotNull(subtitle?.toString())) return false
+        if (profile is DirectStream) {
+            if (video.text("decision") != "copy" || video.text("id") != profile.video.id.toString()) return false
+            return if (profile.copyAudio) {
+                sound.text("decision") == "copy" && sound.text("codec") == profile.audio.format.codec
+            } else {
+                sound.text("decision") == "transcode" && sound.text("codec") == "aac"
             }
+        }
+        return video.text("decision") == "transcode" && sound.text("decision") in setOf("copy", "transcode")
     }
 }
 
@@ -84,6 +126,7 @@ class CastConversion internal constructor(
 ) : Closeable {
     private val endpoint = request.endpoint
     private val session = request.session
+    private val lifetime = CoroutineScope(Dispatchers.IO)
     val playlist: String
     val segments: Map<String, HttpUrl>
     val variant: HttpUrl
@@ -91,24 +134,19 @@ class CastConversion internal constructor(
     init {
         var ready = false
         try {
-            if (request.audio != null) {
-                if (!request.accepts(calls)) throw ConversionRefused()
-            } else {
-                calls.newCall(Request.Builder().url(request.decision).build()).execute().use {
-                    if (!it.isSuccessful) throw ConversionRefused()
-                }
-            }
+            if (!request.accepts(calls)) throw ConversionRefused()
             val master = manifest(request.start)
             val size =
                 RESOLUTION
                     .find(master.firstOrNull { it.startsWith("#EXT-X-STREAM-INF:") }.orEmpty())
                     ?.groupValues ?: throw ConversionRefused()
-            if (size[1].toInt() > request.width || size[2].toInt() > request.height) throw ConversionRefused()
+            if (!request.profile.accepts(size[1].toInt(), size[2].toInt())) throw ConversionRefused()
             val path = "session/$session/base/index.m3u8"
             if (path !in master) throw ConversionRefused()
             variant = requireNotNull(endpoint.resolve(path))
             val files = mutableMapOf<String, HttpUrl>()
-            // Only numeric TS names and timing tags may cross the relay, never arbitrary URIs or metadata.
+            val mp4 = request.profile.fragmentedMp4
+            // Plex calls both kinds of segment .ts. Only the fixed MP4 header and numeric names may cross the relay.
             playlist =
                 buildString {
                     for (line in manifest(variant)) {
@@ -121,9 +159,16 @@ class CastConversion internal constructor(
                                 appendLine("${line.substringBefore(',')},")
                             }
 
+                            mp4 && files.isEmpty() && line == "#EXT-X-MAP:URI=\"header\"" -> {
+                                files["init.mp4"] = requireNotNull(variant.resolve("header"))
+                                appendLine("#EXT-X-MAP:URI=\"init.mp4\"")
+                            }
+
                             SEGMENT.matches(line) -> {
-                                files[line] = requireNotNull(variant.resolve(line))
-                                appendLine(line)
+                                if (mp4 && "init.mp4" !in files) throw ConversionRefused()
+                                val name = if (mp4) line.removeSuffix(".ts") + ".mp4" else line
+                                files[name] = requireNotNull(variant.resolve(line))
+                                appendLine(name)
                             }
 
                             line.isBlank() || line.startsWith("#EXT-X-ALLOW-CACHE:") -> {
@@ -136,8 +181,24 @@ class CastConversion internal constructor(
                         }
                     }
                 }
-            if (files.isEmpty() || !playlist.endsWith("#EXT-X-ENDLIST\n")) throw ConversionRefused()
+            if (files.keys.none { it != "init.mp4" } ||
+                !playlist.endsWith("#EXT-X-ENDLIST\n")
+            ) {
+                throw ConversionRefused()
+            }
             segments = files
+            // PMS expires a paused conversion after three minutes without a segment request.
+            lifetime.launch {
+                val ping = Request.Builder().url(requireNotNull(endpoint.resolve("ping?session=$session"))).build()
+                while (isActive) {
+                    delay(60_000L)
+                    try {
+                        calls.newCall(ping).execute().close()
+                    } catch (_: IOException) {
+                        // A missed ping needn't interrupt the buffered video.
+                    }
+                }
+            }
             ready = true
         } finally {
             if (!ready) close()
@@ -154,6 +215,7 @@ class CastConversion internal constructor(
         }
 
     override fun close() {
+        lifetime.cancel()
         val stop = requireNotNull(endpoint.resolve("stop?session=$session"))
         calls.newCall(Request.Builder().url(stop).build()).enqueue(
             object : Callback {

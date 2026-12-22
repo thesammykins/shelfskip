@@ -36,6 +36,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -89,6 +90,7 @@ class PlayerGestures(
     val onScrub: (Float) -> Unit,
     val onScrubEnd: (commit: Boolean) -> Unit,
     val gestureKey: Int,
+    val skips: SkipSignal,
     val onSwipeDown: (() -> Unit)? = null,
 )
 
@@ -127,25 +129,35 @@ private fun Context.activity(): Activity? =
         else -> null
     }
 
-/** A double tap's skip, shown on its side of the film; taps in a row add up. */
-private class Skip(
+internal class Skip(
     val forward: Boolean,
     val times: Int,
 )
 
-/** Takes [gestures] over the film and shows each double tap's skip on its side. */
+/** A skip to show on its side of the film, from a double tap or a dock button. Skips in a row add up. */
+@Stable
+class SkipSignal {
+    internal var current by mutableStateOf<Skip?>(null)
+
+    fun show(forward: Boolean) {
+        current = Skip(forward, current?.takeIf { it.forward == forward }?.times?.plus(1) ?: 1)
+    }
+}
+
+/** Takes [gestures] over the film and shows each skip on its side. */
 @Composable
 internal fun GestureLayer(
     gestures: PlayerGestures,
     modifier: Modifier = Modifier,
 ) {
     val current by rememberUpdatedState(gestures)
-    var skip by remember { mutableStateOf<Skip?>(null) }
+    val skips = gestures.skips
+    val skip = skips.current
     var shown by remember { mutableStateOf<Skip?>(null) }
     if (skip != null) shown = skip
     LaunchedEffect(skip) {
         delay(700)
-        skip = null
+        skips.current = null
     }
     Box(
         modifier
@@ -160,9 +172,7 @@ internal fun GestureLayer(
                         if (side in 0.4f..0.6f) {
                             current.onTap()
                         } else {
-                            val forward = side > 0.6f
-                            current.onSkip(forward)
-                            skip = Skip(forward, skip?.takeIf { it.forward == forward }?.times?.plus(1) ?: 1)
+                            current.onSkip(side > 0.6f)
                         }
                     },
                 )
@@ -256,6 +266,8 @@ internal fun TouchPlayerShell(
     touchLocked: Boolean = false,
     onTouchLockChange: ((Boolean) -> Unit)? = null,
     onCast: (() -> Unit)? = null,
+    onPictureInPicture: (() -> Unit)? = null,
+    hiddenControls: (@Composable () -> Unit)? = null,
 ) {
     val hinge = rememberHinge().takeUnless { videoOnly }
     val view = LocalView.current
@@ -274,6 +286,7 @@ internal fun TouchPlayerShell(
             val belowHinge = with(LocalDensity.current) { hinge?.let { (it.bottom - top).coerceAtLeast(0).toDp() } }
             Box(if (filmHeight != null) Modifier.fillMaxWidth().height(filmHeight) else Modifier.fillMaxSize()) {
                 video()
+                hiddenControls?.invoke()
                 if (!videoOnly && !touchLocked) {
                     if (gestures != null) GestureLayer(gestures)
                     Box(
@@ -320,7 +333,7 @@ internal fun TouchPlayerShell(
                 AnimatedVisibility(
                     visible = dockVisible,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                    enter = fadeIn(PlayerTheme.effects()),
+                    enter = fadeInFocused(),
                     exit = fadeOut(PlayerTheme.effects()),
                 ) {
                     Box(
@@ -349,6 +362,11 @@ internal fun TouchPlayerShell(
                     if (onCast != null) {
                         FilledTonalIconButton(onClick = onCast, modifier = Modifier.size(48.dp)) {
                             Icon(PlayerIcons.Cast, contentDescription = PlayerIcons.Cast.name)
+                        }
+                    }
+                    if (onPictureInPicture != null) {
+                        FilledTonalIconButton(onClick = onPictureInPicture, modifier = Modifier.size(48.dp)) {
+                            Icon(PlayerIcons.PictureInPicture, contentDescription = PlayerIcons.PictureInPicture.name)
                         }
                     }
                     FilledTonalIconButton(onClick = { onTouchLockChange(true) }, modifier = Modifier.size(48.dp)) {

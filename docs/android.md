@@ -1,10 +1,12 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.314](https://github.com/thesammykins/shelfskip/releases/tag/build-314). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.395](https://github.com/thesammykins/shelfskip/releases/tag/build-395). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
 On Plex or Jellyfin, open an episode and select the series name above the title. The show opens at that season. Choose another season to browse its episodes. Use the back arrow or **Back** on the remote to return.
+
+On a phone, tap the menu beside a Plex show’s season names to mark the selected season watched or download it.
 
 ## Separate HD and UHD libraries
 
@@ -12,7 +14,21 @@ Open the show from either library on the same Plex or Jellyfin server. When the 
 
 Open an episode and choose **Play version** to pick a file. Shelfskip uses the most recent viewing position and keeps the files in their original libraries.
 
+After Plex syncs both copies, Continue Watching shows one card when the shows match and the episode numbers line up, even if the files have different local IDs. If you pause HD at 3:30 and later rewind UHD to 2:00, the card resumes at 2:00. Both cards can appear while Plex can’t confirm the show match.
+
 If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip shows them separately. When both files share the same Plex identifier (GUID), Plex stores one bookmark for both, even across libraries. Pausing one can change where the other resumes.
+
+## Personal Live TV
+
+Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. **Library → Live TV** appears when your server offers your profile a channel. Shelfskip doesn’t add Plex’s free channels.
+
+Select a programme marked **Now** to watch immediately. Use **Change channel** or **Back** to return to the guide. Choose **Tomorrow** to see the next day. Swipe along a channel or use Left and Right to see later programmes.
+
+Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rewind window depends on your Plex server or, for Jellyfin, the bitrate and free space on your device. Jellyfin keeps up to ten minutes while you stay on the channel. Leaving playback clears that window.
+
+If you can manage Live TV on Jellyfin, choose **Record** in the player or select a future programme in the guide. **Record series** appears for a series that isn’t booked yet. Cancelling one episode keeps the others booked. Open **Recordings** to cancel a booking, play a recording or delete it from the server if you have permission. Shelfskip can’t schedule recordings on Plex.
+
+When Plex marks an advert break in a library recording, choose **Skip adverts** to jump to the end of the break. New downloads keep these markers.
 
 ## Playback quality
 
@@ -22,12 +38,16 @@ Plex and Jellyfin can offer other copies of the same edition or convert the stre
 
 The player keeps your place and stays paused if you paused it. If a switch fails, it tries the previous stream again. This choice applies only to the current viewing. Cast and AirPlay have their own quality controls.
 
-### Automatic conversion (unreleased)
+A converted stream stays open while you check other qualities or pause for several minutes.
 
-Build 314 only converts a local stream when you choose a quality. In the unreleased version, Shelfskip starts each viewing on Original and asks two separate questions the first time each applies. It remembers your answers on this device. Dismiss a question to leave it unanswered. To change your mind, open **Settings → Playback**, select either option and choose **On**, **Off** or **Ask first**.
+### Automatic conversion
 
-- **Convert if Original fails** lets Plex or Jellyfin convert a file the player can’t read, decode or display correctly. This can help even with a small video that has no lower quality to choose.
+Shelfskip starts each viewing on Original and asks two separate questions the first time each applies. It remembers your answers on this device. Dismiss a question to leave it unanswered. To change your mind, open **Settings → Playback**, select either option and choose **On**, **Off** or **Ask first**.
+
+- **Convert if Original fails** lets Plex or Jellyfin convert a file the player can’t read, decode or display correctly. Shelfskip also asks when your device can’t play a file’s picture or any of its audio tracks, instead of showing a black screen or playing without sound. If you keep it off, that file won’t play. This can help even with a small video that has no lower quality to choose.
 - **Auto quality** lets the server lower quality when playback stalls and the stream consistently delivers less data than the video needs. For example, a 1080p video averaging 12 Mbps can switch to 720p at 4 Mbps if the stream delivers 5 Mbps. A pause or seek doesn’t count.
+
+Several short stalls can trigger the question. If playback resumes while you decide, the question stays open. Turning on Auto quality then leaves Original playing unless it stalls again. At 1 Mbps, even the lowest option needs more data than the stream delivers, so Shelfskip won’t offer a switch.
 
 The player shows why it switched for five seconds. You can read the reason again in **Playback → Quality**. Converted audio is stereo. Shelfskip keeps external subtitles and skips conversion for 3D video, selected embedded subtitles or an audio track it can’t match.
 
@@ -42,6 +62,14 @@ On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unr
 ## Plex library order
 
 On phones and TV, Library follows your Plex favourite order for the connected server. Change favourites in Plex. Shelfskip remembers your last choice on this device for each viewer and server. If that library is unavailable, Shelfskip opens the first available favourite or falls back to server order. Home shelf preferences stay separate.
+
+## Several Plex servers
+
+If your Plex Home user has access to several servers, Home, Library and Search open on **All servers**. Choose a server at the top to filter all three tabs. Press **Back** from a filtered tab to see all servers again. With one server there’s no filter.
+
+Check the server name beside a title before you resume it. The same episode can be at 1:50 on one server and 3:30 on another. Playing one copy leaves the other where you paused it.
+
+If a server goes offline, **All servers** keeps showing the others. If you’ve selected the offline server, choose **Try again** to reconnect or **All servers** to keep browsing. Your search stays in place.
 
 ## Profiles
 
@@ -60,6 +88,34 @@ Use **More → Settings → Appearance → Home shelves** to reorder or hide lib
 If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
+
+### Jellyfin library actions
+
+In **Library**, choose the sort order again to reverse it. Open **Filters** to combine **Unwatched** and **HDR** with genre, year, resolution or collection. Choose **Apply** to update the posters. To remove the filters, choose **Clear → Apply**.
+
+Hold a poster, or hold Select on the remote, to mark a movie or show watched or unwatched. For one season, use **Choose season**. A change includes matching copies in your other libraries. If Jellyfin stops partway through, the episodes it already updated keep the change.
+
+Open **Collections** or **Playlists** to browse the groups Jellyfin shares with you. Play or shuffle the available movies and episodes. A repeated playlist entry plays again even though its poster only appears once.
+
+To stop the queue on a phone or tablet, tap the video and choose **Close player**, or use **Back** and repeat it when prompted. On TV, press **Back** with the controls hidden.
+
+### Double episodes on Plex
+
+Plex can list one file as both episode 1 and episode 2. After you finish it, Up Next, **Play** on the show and offline autoplay go to episode 3. Episode 2 still plays if you paused it partway or it has a file of its own. Plex keeps the skipped episode unwatched, so it can stay in Continue Watching.
+
+If you saved a double episode on 0.1.314 or earlier, connect to Plex once after updating. Offline autoplay then skips the repeat without another download, unless the file on the server has changed.
+
+### Split shows and rewatches
+
+If Jellyfin keeps one show in two folders, Shelfskip lists the seasons from both. After you finish a file that covers episodes 1 and 2, Play and Up Next continue to episode 3. For the same order offline, save episode 3 and download the combined file again if you saved it on 0.1.314 or earlier.
+
+If you pause a rewatch, **Play** on the show returns to that episode. Finishing the matching HD or UHD copy removes the older pause from Continue Watching.
+
+### Skip intros and credits
+
+By default, **Skip intro** and **Skip credits** appear during the [media segments](https://jellyfin.org/docs/general/server/metadata/media-segments/) that Jellyfin reports. If a segment is missing, Shelfskip looks for a chapter such as **Opening titles** or **End credits**. This also works on servers older than 10.10.
+
+If a scene follows the credits, **Skip credits** takes you to that scene. New downloads save the skip times for offline playback. Download an older copy again to add them.
 
 ### Local Jellyfin setup
 
@@ -80,6 +136,8 @@ Shelfskip starts **Quick Connect** automatically. Approve the code in a Jellyfin
 
 ## Watch offline
 
+If you watch two matching Plex downloads, both resume at your last pause after sync. For example, pause HD at 5:00, then rewind UHD to 1:40 and pause. After syncing, either file opens at 1:40 even without a connection.
+
 On Android 14 or later, open a movie or episode and choose **Download**. Jellyfin offers the original file when the server allows you to download it. Season downloads and smaller converted copies require Plex.
 
 For Jellyfin, choose **Unmetered only** or **Any network** in **More → Settings → Downloads**. This also changes queued downloads unless you picked a network for that transfer. New downloads include chapter times and available external text subtitles. Download older copies again to add those files.
@@ -90,15 +148,47 @@ To remove saved copies, swipe left on a show, season or individual row under **R
 
 Play the saved copy from Downloads. Shelfskip remembers where you paused. It uses your Plex server’s played percentage and credits settings to decide when a title counts as watched. If it can’t read a setting, it uses Plex’s default. New downloads keep the completion point for that copy. Older downloads check it when you reconnect. Jellyfin still uses 90% locally.
 
+If a request for those settings times out, Shelfskip keeps your place and checks again. For example, if your server counts a film as watched at 95%, stopping at 92% keeps your bookmark. Shelfskip still uses Plex’s defaults for settings your account can’t access.
+
+Open **More → Downloads** once while connected to group older Jellyfin saves from matching HD and UHD libraries. They stay together offline. Removing a season covers ready copies in both libraries. A matching name alone never joins two shows. A transfer that finishes while you’re deciding stays on the device.
+
+If you play an older Plex download to the end, it shows **Watched** offline. Stop just before the end and Shelfskip keeps your place until it can check Plex’s settings.
+
 If your server goes offline while you stay on Wi-Fi, keep Shelfskip open. It retries every 15 seconds while progress is waiting to sync. Android can delay retries in the background. If you watched more recently on another device, its position wins. If you signed out, sign back in as the same viewer first.
+
+If you pause in the first minute, Plex may ignore the position. Shelfskip keeps it in Downloads and stops retrying after Plex replies. If a title disappears, Plex matches it to a different title or your login expires, Shelfskip keeps your progress locally. Once access returns, select the same viewer again or restart the app to retry.
+
+On Jellyfin, finishing a download updates only the copy you watched. A newer pause on the other copy stays where it was.
+
+## External subtitles
+
+While watching on this device, open **Audio & subtitles** and choose a track. Shelfskip reads external SRT, WebVTT, ASS, SSA and SMI files that Plex or Jellyfin lists for this copy. ASS and SSA keep their colours and positions. If an SMI file has several languages, Shelfskip uses the one the server lists, or the first one in the file if there’s no match.
+
+New [downloads](#watch-offline) keep these tracks. Download an older copy again to pick up missing subtitles or restore ASS and SSA styling. Shelfskip skips files over 4 MiB and external image subtitles.
 
 ## Picture-in-picture
 
 On a supported phone, foldable or tablet, swipe down on the video to browse Shelfskip underneath it. This works with Plex and Jellyfin streams and downloads, with the controls visible or hidden. Swipe sideways to seek instead.
 
+You can also choose **Picture-in-picture** beside **Lock touch controls** while the video is playing or paused.
+
 Tap the floating video to show Android’s controls. Expand it to return to full screen or close it to stop watching. If you paused before swiping down, the video stays paused at the same spot. Going to the Android Home screen opens picture-in-picture automatically only while the video is playing.
 
 If an episode ends in picture-in-picture, expand the video to see Up Next. The autoplay countdown waits until you can see it.
+
+## Android playback controls
+
+While you watch a Plex or Jellyfin video on this device, Android’s media controls show the title. Use Play or Pause there, on your headset or on your remote. This works for downloads too. When you cast, use the receiver’s controls instead.
+
+Shelfskip pauses when a call takes over the audio. If the player stays open, playback can resume when the call ends. Pressing Pause, unplugging your headphones or reaching the sleep timer cancels that return. Press Play when you’re ready.
+
+On a phone or tablet, the first time you turn off the screen during full-screen playback, the video pauses. When you return, choose **Pause video** or **Keep playing audio** for next time. Dismissing the question keeps **Pause video**. Change your choice in **Settings → Playback → Play with screen off**.
+
+To keep listening for one video, swipe down to open picture-in-picture while it’s playing, then turn off the screen. This works with either setting. Use **Stop** in Android’s media controls to end playback and save your place. Turning the screen back on won’t restart a paused video.
+
+On phones, foldables and tablets, **Back 10 seconds** and **Forward 10 seconds** sit beside Play. Double-tapping either side still skips.
+
+**Up Next** keeps **Play now** and **Cancel** on screen. The countdown lasts at least as long as Android’s **Time to take action** setting asks.
 
 ## Audio language
 
@@ -131,7 +221,21 @@ Direct casting requires a single MP4, M4V or WebM file. WebM works with Google C
 
 Pause or seek from the sending device. Tap **Play here** to continue on it at the TV’s position. If the receiver rejects a quality change and the previous stream is still playing, choose **Keep watching**. If you lose the connection, playback pauses on your device at the last known TV position.
 
+When the TV finishes an episode, **Up Next** offers the next episode on the sending device. Cast again to send it to the TV. If you start a title on your phone and finish it on the TV, Jellyfin counts two starts, one on each device.
+
 Both conversion limits were checked with a live Plex server. Handoff and quality switching were checked with a simulated receiver only. A physical Cast receiver remains untested.
+
+### Direct Stream
+
+**Original** plays the file as it is. If your device can’t read the file format or play the audio, [Convert if Original fails](#automatic-conversion) lets Plex or Jellyfin keep compatible video without encoding it again. **Original video and audio** means the server only changed the file format. **Original video · Stereo** means it converted the audio to stereo AAC.
+
+To cast an MKV, pick the soundtrack on your phone before you tap **Cast**. When **Direct Stream** is available, check the resolution and sound, then confirm. If the TV refuses it, Shelfskip waits for you to choose another quality.
+
+For subtitles, choose a quality that lists them, such as **Up to 720p** with **English subtitles**. The server has to encode the picture to add the text, so **Direct Stream** won’t appear. If Shelfskip can’t match the track, including subtitles from an online search, choose another track or turn subtitles off before casting.
+
+Plex may need to change the selected tracks on the file while it prepares the stream. Shelfskip tries to put them back unless you’ve changed them elsewhere. If the connection drops, check the selected tracks next time you play the file.
+
+In tests with generated MKV files, both servers kept the 4K picture and the selected 5.1 track. Burning SRT, ASS or PGS subtitles into the picture required a separate video conversion. These checks used software players. They don’t establish which TVs support the stream or play surround sound.
 
 <a id="plex-airplay-experimental"></a>
 

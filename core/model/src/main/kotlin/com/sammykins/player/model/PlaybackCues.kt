@@ -20,5 +20,10 @@ data class PlaybackCues(
     val intro: MarkerSkip = MarkerSkip.Manual,
     val credits: MarkerSkip = MarkerSkip.Manual,
 ) {
-    fun skipMode(marker: Marker): MarkerSkip = if (marker is Marker.Intro) intro else credits
+    fun skipMode(marker: Marker): MarkerSkip =
+        when (marker) {
+            is Marker.Intro -> intro
+            is Marker.Credits -> credits
+            is Marker.Commercial -> MarkerSkip.Manual
+        }
 }

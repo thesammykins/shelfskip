@@ -5,8 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
 import com.sammykins.player.plex.HomeSnapshot
+import com.sammykins.player.plex.HomeUser
 import com.sammykins.player.plex.PlexAccount
 import com.sammykins.player.plex.PlexDevice
+import com.sammykins.player.plex.PlexDirectory
+import com.sammykins.player.plex.PlexScope
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.ServerChoice
@@ -66,11 +69,22 @@ class PlexSession(
     internal val home = OfflineHome(context)
     var askAtLaunch by home::askAtLaunch
 
-    fun switchUser() = home.switchUser()
+    fun switchUser() {
+        replaceDirectory(null)
+        home.switchUser()
+    }
 
     internal fun hasAccount() = linked.exists() || server.exists()
 
-    private val connections = mutableMapOf<String, PlexServer>()
+    @Volatile
+    var directory: PlexDirectory? = null
+        private set
+
+    internal fun replaceDirectory(next: PlexDirectory?) {
+        directory?.close()
+        directory = next
+    }
+
     private var account: PlexAccount? = null
 
     private fun homeFile(storageId: String) =
@@ -127,7 +141,8 @@ class PlexSession(
         connected: PlexServer,
         snapshot: HomeSnapshot,
     ) {
-        if (connections[connected.storageId] === connected && snapshot.storageId == connected.storageId) {
+        val scope = PlexScope.read(connected.storageId) ?: return
+        if (directory?.server(scope) === connected && snapshot.storageId == connected.storageId) {
             homeSnapshots.mkdirs()
             snapshot.save(homeFile(connected.storageId))
             synchronized(cacheLock) { recent = snapshot.takeIf { it.hubs.isNotEmpty() } }
@@ -146,24 +161,22 @@ class PlexSession(
         this.account = account
     }
 
-    /**
-     * The server with [identifier], connected from the stored sign-in. Blocking, so call it off the
-     * main thread. It works in a fresh process, such as one the system starts to resume a download,
-     * and reuses the connection sign-in or an earlier call made.
-     */
+    /** Background jobs may restore a different viewer. Never use this for navigation or external links. */
     @Synchronized
     fun server(identifier: String): PlexServer {
-        connections[identifier]?.let { return it }
-        val machine = saved()?.identifier ?: throw PlexSignInRequired()
+        val scope = PlexScope.read(identifier) ?: throw PlexSignInRequired()
+        val preferred = saved() ?: throw PlexSignInRequired()
         val owner = account() ?: throw PlexSignInRequired()
         val users = home.users()
         val account =
-            if (users.isEmpty() && machine == identifier) {
+            if (!home.hasLinkedViewer && users.isEmpty() && preferred.identifier == identifier) {
+                // Installations predating Home have only one known machine and no member list.
                 owner
             } else {
                 val member =
-                    users.singleOrNull { home.storageId(machine, it) == identifier }
+                    users.singleOrNull { home.memberId(it) == scope.member }
                         ?: throw PlexSignInRequired()
+                directory?.server(scope)?.let { return it }
                 home.restore(member, owner)
                     ?: if (member.requiresPin) {
                         throw PlexSignInRequired()
@@ -173,25 +186,31 @@ class PlexSession(
                     }
             }
         val choice =
-            account.servers().firstOrNull { it.identifier == machine }
-                ?: throw IOException("This Plex account no longer has that server")
-        return choice.connect(identifier).also { connections[identifier] = it }
+            account.servers().singleOrNull { it.identifier == scope.machine }
+                ?: throw PlexSignInRequired()
+        return choice.connect(identifier)
     }
 
     internal fun saved(): SavedServer? =
         server
             .takeIf { it.exists() }
             ?.readLines()
-            ?.takeIf { it.size == 2 }
+            ?.takeIf { it.size == 2 && PlexScope.read(it[0])?.machine == it[0] }
             ?.let { SavedServer(it[0], it[1]) }
 
     @Synchronized
     internal fun save(
         choice: ServerChoice,
         connected: PlexServer,
+        selected: HomeUser,
+        viewer: PlexAccount,
     ) {
+        val scope = PlexScope.read(connected.storageId) ?: throw PlexSignInRequired()
+        if (scope != PlexScope(choice.identifier, home.memberId(selected)) || directory?.server(scope) !== connected) {
+            throw PlexSignInRequired()
+        }
+        home.save(selected, viewer)
         server.writeText("${choice.identifier}\n${choice.name}")
-        connections[connected.storageId] = connected
     }
 
     /** Forgets the account and server. The device keeps its identity and offline files. */
@@ -200,7 +219,7 @@ class PlexSession(
         linked.delete()
         server.delete()
         account = null
-        connections.clear()
+        replaceDirectory(null)
         home.forget()
         homeSnapshots.deleteRecursively()
         synchronized(cacheLock) { recent = null }

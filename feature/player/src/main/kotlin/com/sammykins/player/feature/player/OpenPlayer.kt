@@ -24,6 +24,7 @@ import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.downloads.OfflineTitle
 import com.sammykins.player.core.downloads.SavedChapter
 import com.sammykins.player.core.downloads.chapters
+import com.sammykins.player.core.downloads.hasAudio
 import com.sammykins.player.core.downloads.matchesSource
 import com.sammykins.player.core.downloads.nextEpisode
 import com.sammykins.player.core.downloads.offlineTitle
@@ -40,6 +41,7 @@ import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
@@ -48,8 +50,7 @@ import com.sammykins.player.playback.CastRelay
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
-import com.sammykins.player.playback.RemoteProgress
-import com.sammykins.player.plex.ConversionRefused
+import com.sammykins.player.playback.PlaybackTrack
 import com.sammykins.player.plex.ExtraStream
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +76,15 @@ internal suspend fun Downloads.savedOriginal(
     }
 
 internal fun PlexServer.stream(part: MediaPart) =
-    Original.Stream(partUrl(part), calls, part.roles, subtitles(part), part.fileVideo, part.originalLanguage)
+    Original.Stream(
+        partUrl(part),
+        calls,
+        part.roles,
+        subtitles(part),
+        part.fileVideo,
+        part.originalLanguage,
+        hasAudio = part.hasAudio,
+    )
 
 internal val Resolution?.label get() =
     when (this) {
@@ -89,28 +98,33 @@ internal val Resolution?.label get() =
 internal fun PlexServer.castQualities(
     details: TitleDetails,
     original: MediaPart,
+    audio: PlaybackTrack?,
+    subtitle: PlaybackTrack?,
 ): List<CastQuality> =
-    castQualities(details, original) { file, container, quality, receiver ->
-        if (quality == null) {
-            CastStream(CastRelay(receiver, partUrl(file), calls, container))
-        } else {
-            val conversion =
-                try {
-                    castConversion(file, quality)
-                } catch (e: ConversionRefused) {
-                    throw UnsupportedOperationException(e)
-                }
-            CastStream(CastRelay.hls(receiver, calls, conversion.playlist, conversion.segments, conversion))
-        }
+    castQualities(details, original, audio, subtitle, ::relay) { file, container, receiver ->
+        CastStream(CastRelay(receiver, partUrl(file), calls, container))
     }
 
 internal fun castQualities(
     details: TitleDetails,
     original: MediaPart,
-    open: (MediaPart, String?, DownloadQuality?, Inet4Address) -> CastStream,
+    audio: PlaybackTrack?,
+    subtitle: PlaybackTrack?,
+    relay: (CastDelivery, Inet4Address) -> CastStream,
+    open: (MediaPart, String?, Inet4Address) -> CastStream,
 ): List<CastQuality> =
     buildList {
+        val direct = CastDelivery.forPart(original, audio, subtitle)
+        val lower = CastDelivery.forPart(original, audio, subtitle, StreamLimit.HD)
         val versions = details.versions.sortedByDescending { it.parts.singleOrNull()?.id == original.id }
+        if (versions
+                .firstOrNull()
+                ?.parts
+                ?.singleOrNull()
+                ?.id != original.id
+        ) {
+            return@buildList
+        }
         for (version in versions) {
             val part = version.parts.singleOrNull() ?: continue
             val current = part.id == original.id
@@ -126,7 +140,23 @@ internal fun castQualities(
                     .orEmpty()
                     .trim()
                     .equals(original.edition.orEmpty().trim(), true)
-            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported)) continue
+            // A file relay has no way to select a particular soundtrack or turn subtitles on.
+            val needsSelection =
+                subtitle != null ||
+                    (audio != null && (file.audioId(audio) == null || file.tracks.count { it is Track.Audio } > 1))
+            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported || needsSelection)) continue
+            if (format == CastQuality.Format.Unsupported || needsSelection) {
+                val container = version.container?.uppercase() ?: "Unknown format"
+                val reason =
+                    when {
+                        lower != null -> "$container · Needs conversion"
+                        subtitle != null -> "Can’t send these subtitles"
+                        original.is3D -> "Can’t convert 3D video"
+                        else -> "Can’t match the audio track"
+                    }
+                add(CastQuality("Original", reason, CastQuality.Format.Unsupported, open = null))
+                continue
+            }
             val track = file.tracks.filterIsInstance<Track.Video>().singleOrNull()
             val video = track?.format
             val resolution = video?.resolution.label
@@ -147,31 +177,14 @@ internal fun castQualities(
                     file.bitrateKbps?.let { "$it kbps" },
                     "Compatibility unknown".takeIf { video?.resolution == Resolution.UHD },
                 ).joinToString(" · ")
-            if (format == CastQuality.Format.Unsupported) {
-                val container = version.container?.uppercase() ?: "Unknown format"
-                add(CastQuality(label, "$container · Needs conversion", format, null))
-            } else {
-                add(
-                    CastQuality(label, info, format) { receiver ->
-                        open(file, version.container, null, receiver)
-                    },
-                )
-            }
+            add(CastQuality(label, info, format) { receiver -> open(file, version.container, receiver) })
         }
-        if (original.titleId == null) return@buildList
-        val small = original.fileVideo?.resolution in listOf(Resolution.HD, Resolution.SD)
-        for (quality in listOf(DownloadQuality.FullHD, DownloadQuality.HD)) {
-            if (quality == DownloadQuality.FullHD && small) continue
-            add(
-                CastQuality(
-                    "Up to ${quality.label}",
-                    "Convert · ${quality.kbps / 1000} Mbps",
-                    CastQuality.Format.Conversion,
-                ) { receiver ->
-                    open(original, null, quality, receiver)
-                },
-            )
+        if (direct != null && first().open == null) add(direct.choice(relay))
+        if (lower == null) return@buildList
+        if (original.fileVideo?.resolution !in listOf(Resolution.HD, Resolution.SD)) {
+            CastDelivery.forPart(original, audio, subtitle, StreamLimit.FullHD)?.let { add(it.choice(relay)) }
         }
+        add(lower.choice(relay))
     }
 
 private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
@@ -191,13 +204,16 @@ private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
 /** The next saved episode as the player offers it, starting where this box or Plex last left it. */
 private fun Download.asNext(context: Context): NextEpisode {
     val title = localTitle()
-    val start =
-        PlaybackProgress(
-            context,
-            part.serverId,
-        ).resumePosition(title.id, title.offsetMs, title.guid, downloadedAtMs)
-    return NextEpisode(title, title.id, part.titleAndPart.second, start.coerceIn(0, title.durationMs.coerceAtLeast(0)))
+    return NextEpisode(title, title.id, part.titleAndPart.second, startMs(context, title))
 }
+
+private fun Download.startMs(
+    context: Context,
+    title: Title = localTitle(),
+): Long =
+    PlaybackProgress(context, part.serverId)
+        .resumePosition(title.id, title.offsetMs, title.guid, downloadedAtMs)
+        .coerceIn(0, title.durationMs.coerceAtLeast(0))
 
 /** The info shelf's line: year, rating, and the file's resolution, HDR type with its Dolby Vision profile, and audio. */
 internal fun TitleDetails.facts(part: MediaPart): List<String> {
@@ -244,6 +260,7 @@ fun OpenDownload(
     modifier: Modifier = Modifier,
     output: PlaybackOutput = PlaybackOutput(),
     pip: PlayerPictureInPicture? = null,
+    screenOff: ScreenOffPlayback? = null,
     remote: PlaybackRemote? = null,
     cues: PlaybackCues = PlaybackCues(),
     /**
@@ -253,7 +270,19 @@ fun OpenDownload(
     onNext: ((Int) -> Unit)? = null,
 ) {
     key(downloads, id) {
-        OpenSaved(downloads, server, onExit, output, pip, remote, cues, onNext, null, modifier) { downloads.get(id) }
+        OpenSaved(
+            downloads,
+            server,
+            onExit,
+            output,
+            pip,
+            screenOff,
+            remote,
+            cues,
+            onNext,
+            null,
+            modifier,
+        ) { downloads.get(id) }
     }
 }
 
@@ -273,6 +302,7 @@ private fun OpenSaved(
     onExit: () -> Unit,
     output: PlaybackOutput,
     pip: PlayerPictureInPicture?,
+    screenOff: ScreenOffPlayback?,
     remote: PlaybackRemote?,
     cues: PlaybackCues,
     onNext: ((Int) -> Unit)?,
@@ -307,6 +337,7 @@ private fun OpenSaved(
                             ready.subtitles(),
                             stereoHint = row.stereoHint(),
                             originalLanguage = row.originalLanguage(),
+                            hasAudio = row.hasAudio(),
                         ),
                     title = title,
                     startMs = if (homeOffset == null || position in 1 until title.durationMs) position else 0L,
@@ -345,6 +376,7 @@ private fun OpenSaved(
                     downloadBytes = row.size,
                     savedChapters = playback.chapters,
                     pip = pip,
+                    screenOff = screenOff,
                     remote = remote,
                     markers = playback.markers,
                     cues = cues,
@@ -352,7 +384,7 @@ private fun OpenSaved(
                         onNext?.let {
                             {
                                 withContext(Dispatchers.IO) {
-                                    downloads.all.first().nextEpisode(row)?.let { next ->
+                                    downloads.all.first().nextEpisode(row) { it.startMs(context) }?.let { next ->
                                         nextId = next.id
                                         next.asNext(context)
                                     }
@@ -379,8 +411,9 @@ private data class Source(
     val start: PlayerStart,
     val streamPart: MediaPart? = null,
     val downloadBytes: Long? = null,
-    val qualities: List<CastQuality> = emptyList(),
     val details: TitleDetails? = null,
+    /** The server's record of the file that plays, also when a download supplies it. */
+    val played: MediaPart? = streamPart,
 )
 
 /** Without an explicit [start], resolve the current bookmark and version together from Plex. */
@@ -400,6 +433,7 @@ fun OpenPlayer(
     /** The title played to its end with no next episode to hand over to. Back still calls [onExit]. */
     onEnd: () -> Unit = onExit,
     pip: PlayerPictureInPicture? = null,
+    screenOff: ScreenOffPlayback? = null,
     remote: PlaybackRemote? = null,
     cues: PlaybackCues = PlaybackCues(),
     /**
@@ -410,11 +444,24 @@ fun OpenPlayer(
     home: HomeResume? = null,
     onNextDownload: ((Int) -> Unit)? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
+    conversion: ConversionControls? = null,
 ) {
     var offline by remember(server, home) { mutableStateOf(false) }
     if (server == null || offline) {
         key(downloads, home) {
-            OpenSaved(downloads, null, onExit, output, pip, remote, cues, onNextDownload, home?.offsetMs, modifier) {
+            OpenSaved(
+                downloads,
+                null,
+                onExit,
+                output,
+                pip,
+                screenOff,
+                remote,
+                cues,
+                onNextDownload,
+                home?.offsetMs,
+                modifier,
+            ) {
                 home?.takeIf { it.titleId == titleId && start == null }?.local(downloads, quality)
             }
         }
@@ -451,10 +498,7 @@ fun OpenPlayer(
                 val title = resume.title
                 val pending =
                     withContext(Dispatchers.IO) {
-                        PlaybackProgress(context, server.storageId).pendingPosition(
-                            owner,
-                            RemoteProgress(title.offsetMs, title.lastViewedAtMs, resume.owner(part).guid),
-                        )
+                        PlaybackProgress(context, server.storageId).unsentPlace(resume, resume.owner(part))
                     }
                 val offset =
                     pending
@@ -505,9 +549,10 @@ fun OpenPlayer(
                                 known.fileVideo,
                                 saved.stereoHint(),
                                 saved.originalLanguage(),
+                                known.hasAudio,
                             )
                         val title = requireNotNull(resume ?: resolved).owner(known)
-                        Source(title, original, selection, downloadBytes = saved.size)
+                        Source(title, original, selection, downloadBytes = saved.size, played = known)
                     } else {
                         val reused =
                             resolved?.takeIf { known ->
@@ -540,7 +585,6 @@ fun OpenPlayer(
                             server.stream(part),
                             selection.copy(partId = part.id),
                             part,
-                            qualities = if (cast != null) server.castQualities(details, part) else emptyList(),
                             details = details,
                         )
                     }
@@ -565,12 +609,13 @@ fun OpenPlayer(
                     onExit,
                     streamPart = selected.streamPart,
                     streamDetails = selected.details,
+                    conversion = conversion.takeIf { selected.original is Original.Stream },
                     cast = cast,
-                    qualities = selected.qualities,
                     downloadBytes = selected.downloadBytes,
                     output = output,
                     onEnd = onEnd,
                     pip = pip,
+                    screenOff = screenOff,
                     remote = remote,
                     onOtherVersion = onOtherVersion.takeIf { otherVersions },
                     chapters = chapters,
@@ -583,17 +628,11 @@ fun OpenPlayer(
                         onNext?.takeIf { selected.title.kind is TitleKind.Episode }?.let {
                             {
                                 withContext(Dispatchers.IO) {
-                                    server.nextEpisode(selected.title.id)?.let { episode ->
-                                        val details = server.details(episode.id).also { nextDetails = it }
-                                        val title = details.title
-                                        quality.preferred(details.versions)?.let { part ->
-                                            NextEpisode(
-                                                title,
-                                                part.titleId ?: title.id,
-                                                part.id,
-                                                title.offsetMs.coerceIn(0, title.durationMs.coerceAtLeast(0)),
-                                            )
-                                        }
+                                    val journal = PlaybackProgress(context, server.storageId)
+                                    server.upNext(journal, selected.title, selected.played, quality)?.let {
+                                        val (details, part, startMs) = it
+                                        nextDetails = details
+                                        NextEpisode(details.title, part.titleId ?: details.title.id, part.id, startMs)
                                     }
                                 }
                             }
@@ -633,6 +672,7 @@ fun OpenExtra(
     output: PlaybackOutput = PlaybackOutput(),
     remote: PlaybackRemote? = null,
     pip: PlayerPictureInPicture? = null,
+    screenOff: ScreenOffPlayback? = null,
 ) {
     var stream by remember(server, extraId) { mutableStateOf<ExtraStream?>(null) }
     var failed by remember(server, extraId) { mutableStateOf(false) }
@@ -662,6 +702,7 @@ fun OpenExtra(
                     keepsPlace = false,
                     remote = remote,
                     pip = pip,
+                    screenOff = screenOff,
                 )
             }
 

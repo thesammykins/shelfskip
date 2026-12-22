@@ -11,6 +11,7 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.Transaction
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.sammykins.player.model.DownloadQuality
 import kotlinx.coroutines.flow.Flow
@@ -85,6 +86,18 @@ internal interface DownloadsDao {
     )
     suspend fun queue(batchOnly: Boolean): List<DownloadRow>
 
+    @Transaction
+    suspend fun updateMetadata(changes: List<MetadataChange>) {
+        for (change in changes) updateMetadata(change.id, change.before, change.after)
+    }
+
+    @Query("UPDATE downloads SET metadataJson = :after WHERE id = :id AND metadataJson = :before")
+    suspend fun updateMetadata(
+        id: Int,
+        before: String,
+        after: String,
+    )
+
     @Query(
         "SELECT * FROM downloads WHERE id != :id AND serverId = :server AND partId = :part AND size = :size AND quality = :quality",
     )
@@ -158,6 +171,8 @@ private class RoomDownloadStore(
 
     override suspend fun queue(batchOnly: Boolean): List<StoredDownload> =
         dao.queue(batchOnly).map(DownloadRow::toStored)
+
+    override suspend fun updateMetadata(changes: List<MetadataChange>) = dao.updateMetadata(changes)
 
     override suspend fun otherCopies(
         id: Int,

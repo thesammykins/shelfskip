@@ -49,6 +49,43 @@ private class LookProvider : PreviewParameterProvider<PreviewLook> {
         }
 }
 
+@Preview(widthDp = 320, heightDp = 420, fontScale = 2f)
+@Preview(widthDp = 480, heightDp = 260)
+@Composable
+private fun CheckRowFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        val focus = remember { FocusRequester() }
+        PlayerBackground {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CheckRow("Rae Whitaker", checked = true, {}, Modifier.focusRequester(focus))
+                CheckRow("Mika Ainsworth-Patel (living room)", checked = true, {})
+                CheckRow("Noor", checked = false, {})
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+@Preview(widthDp = 320, heightDp = 340, fontScale = 1.6f)
+@Composable
+private fun ResultRowFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        val focus = remember { FocusRequester() }
+        PlayerBackground {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                CatalogPoster("After the Signal", "Movie · 2025", null, {
+                }, focusModifier = Modifier.focusRequester(focus), asRow = true)
+                CatalogPoster("Signal Fire", "Movie · 2023", null, {}, asRow = true)
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
 @Preview(widthDp = 360, heightDp = 520)
 @Preview(widthDp = 840, heightDp = 360)
 @Composable
@@ -68,6 +105,21 @@ private fun ConnectionPreview(
 ) {
     PlayerTheme(look.profile, panelTheme = look.theme) {
         Connecting("Living room")
+    }
+}
+
+@Preview(widthDp = 640, heightDp = 220)
+@Composable
+private fun ServerFocusPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        PlayerBackground {
+            Box(Modifier.padding(24.dp)) {
+                val names = mapOf("a" to "Studio 1", "b" to "Studio 2")
+                ServerPicker(ServerFilter(names, "a", {}, listOf("Studio 1 is offline"), {}, false, false))
+            }
+        }
     }
 }
 

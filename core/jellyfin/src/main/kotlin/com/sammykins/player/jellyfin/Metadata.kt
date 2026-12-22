@@ -18,6 +18,7 @@ import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.model.isCommentary
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,12 +34,17 @@ internal fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().m
 
 private fun JsonObject.number(key: String) = text(key)?.toIntOrNull()
 
-private fun JsonObject.ms(key: String) = (text(key)?.toLongOrNull() ?: 0L).coerceAtLeast(0) / TICKS_PER_MS
+internal fun JsonObject.positionMs(key: String): Long? =
+    (get(key) as? JsonPrimitive)
+        ?.contentOrNull
+        ?.toLongOrNull()
+        ?.takeIf { it >= 0 }
+        ?.div(TICKS_PER_MS)
 
 internal fun JsonObject.title(): Title {
     val id = required("Id")
     val data = get("UserData") as? JsonObject
-    val duration = ms("RunTimeTicks")
+    val duration = positionMs("RunTimeTicks") ?: 0L
     val primary = (get("ImageTags") as? JsonObject)?.text("Primary")?.let { Artwork("$id/Primary/$it") }
     val episode = text("Type") == "Episode"
     val series = text("SeriesId")?.takeIf(String::isNotBlank)
@@ -47,20 +53,35 @@ internal fun JsonObject.title(): Title {
         id = id,
         name = required("Name"),
         durationMs = duration,
-        offsetMs = data?.ms("PlaybackPositionTicks")?.coerceAtMost(duration) ?: 0L,
+        offsetMs = data?.positionMs("PlaybackPositionTicks")?.coerceAtMost(duration) ?: 0L,
         kind =
             when (text("Type")) {
                 "Series" -> {
                     TitleKind.Show(number("ProductionYear"))
                 }
 
+                "Season" -> {
+                    TitleKind.Season(text("SeriesName").orEmpty(), number("IndexNumber"), requireNotNull(series))
+                }
+
+                // ChildCount can include restricted items. Resolve groupSize only for visible cards.
+                "BoxSet" -> {
+                    TitleKind.Collection(0)
+                }
+
+                "Playlist" -> {
+                    TitleKind.Playlist(0)
+                }
+
                 "Episode" -> {
+                    val start = number("IndexNumber")
                     TitleKind.Episode(
                         text("SeriesName").orEmpty(),
                         number("ParentIndexNumber"),
-                        number("IndexNumber"),
+                        start,
                         series,
                         showTitleId = series,
+                        episodeEnd = number("IndexNumberEnd")?.takeIf { start != null && start >= 0 && it > start },
                     )
                 }
 
@@ -87,12 +108,21 @@ internal fun JsonObject.title(): Title {
 
 internal fun JsonObject.details(): TitleDetails {
     val title = title()
-    val chapters = rows("Chapters").map { Chapter(it.ms("StartPositionTicks"), it.text("Name"), null) }
+    val chapters =
+        (get("Chapters") as? JsonArray)
+            .orEmpty()
+            .filterIsInstance<JsonObject>()
+            .mapNotNull { row ->
+                val start = row.positionMs("StartPositionTicks") ?: return@mapNotNull null
+                Chapter(start, (row["Name"] as? JsonPrimitive)?.contentOrNull, null)
+            }.sortedBy { it.startMs }
+    val originalLanguage = audioLanguage(text("OriginalLanguage"))
+    val known3D = text("Video3DFormat") != null
     return TitleDetails(
         title = title,
         versions =
             rows("MediaSources").mapIndexed { index, source ->
-                val parts = listOf(source.part(title.id, audioLanguage(text("OriginalLanguage"))))
+                val parts = listOf(source.part(title.id, originalLanguage, known3D))
                 MediaVersion(index.toLong(), source.text("Container"), parts, chapters = chapters)
             },
         year = number("ProductionYear"),
@@ -105,6 +135,7 @@ internal fun JsonObject.details(): TitleDetails {
 internal fun JsonObject.part(
     itemId: String,
     originalLanguage: String?,
+    known3D: Boolean = false,
 ): MediaPart {
     val id = required("Id")
     val (external, embedded) = rows("MediaStreams").partition { it.text("IsExternal") == "true" }
@@ -112,8 +143,9 @@ internal fun JsonObject.part(
         id = id,
         key = text("ETag") ?: id,
         titleId = itemId,
+        serverReports3D = known3D || text("Video3DFormat") != null,
         size = text("Size")?.toLongOrNull(),
-        durationMs = ms("RunTimeTicks").takeIf { it > 0 },
+        durationMs = positionMs("RunTimeTicks")?.takeIf { it > 0 },
         bitrateKbps = number("Bitrate")?.div(1000),
         tracks = embedded.mapNotNull { it.track() },
         originalLanguage =
@@ -132,16 +164,19 @@ internal fun JsonObject.part(
         sidecars =
             external
                 .filter { it.text("Type") == "Subtitle" && it.text("IsTextSubtitleStream") == "true" }
-                .map {
+                .mapNotNull {
+                    val index = it.number("Index")?.takeIf { index -> index >= 0 } ?: return@mapNotNull null
+                    // Request native scripts and SAMI. Keep Jellyfin's WebVTT conversion for other text.
+                    val format = Sidecar.Format.fromCodec(it.text("Codec"))
                     Sidecar(
-                        it.required("Index").toLong(),
-                        Sidecar.Format.WebVtt,
+                        index.toLong(),
+                        if (format == null || format == Sidecar.Format.Srt) Sidecar.Format.WebVtt else format,
                         it.text("Language"),
                         it.text("DisplayTitle"),
                         it.text("IsForced") == "true",
                         it.text("IsHearingImpaired") == "true",
                     )
-                },
+                }.distinctBy { it.id },
     )
 }
 
@@ -159,7 +194,7 @@ private fun List<JsonObject>.audioRoles(): Map<TrackSignature, TrackRoles> {
     return roles.mapNotNull { (key, flags) -> flags?.let { key to it } }.toMap()
 }
 
-private fun JsonObject.track(): Track? {
+internal fun JsonObject.track(): Track? {
     val id = required("Index").toLong()
     val label = text("DisplayTitle")
     val language = text("Language")

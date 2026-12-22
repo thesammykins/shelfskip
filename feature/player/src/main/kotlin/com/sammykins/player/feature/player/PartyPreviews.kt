@@ -112,6 +112,22 @@ private fun FriendsPreview() {
     PlayerTheme { PlayerBackground { InviteFriends(TogetherPage.Invite("First snow", friends) {}, {}) } }
 }
 
+@Preview(widthDp = 320, heightDp = 640)
+@Preview(widthDp = 390, heightDp = 844, fontScale = 2f)
+@Composable
+private fun FriendsPhone() {
+    val friends = listOf(PlexFriend(1, "Rae Whitaker"), PlexFriend(2, "Mika Ainsworth-Patel (living room)"))
+    PlayerTheme(input = Input.Touch) {
+        PlayerBackground { InviteFriends(TogetherPage.Invite("First snow", friends) {}, {}) }
+    }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun FriendsEmpty() {
+    PlayerTheme { PlayerBackground { InviteFriends(TogetherPage.Invite("First snow", emptyList()) {}, {}) } }
+}
+
 @Preview(widthDp = 390, heightDp = 844)
 @Composable
 private fun TogetherHomePreview() {

@@ -7,11 +7,13 @@ import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.HomeUser
 import com.sammykins.player.plex.PlexAccount
+import com.sammykins.player.plex.PlexDirectory
 import com.sammykins.player.plex.PlexHttpException
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.ServerChoice
 import com.sammykins.player.plex.ServerUnreachable
+import com.sammykins.player.plex.directory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +21,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,8 +59,14 @@ internal class OnboardingViewModel(
     private val mutableState = MutableStateFlow<OnboardingState>(OnboardingState.Starting)
     val state: StateFlow<OnboardingState> = mutableState
 
-    private val connections = Channel<Connection>(Channel.CONFLATED)
-    val connected = connections.receiveAsFlow()
+    private val connection = MutableStateFlow<Pair<PlexDirectory, Connection>?>(null)
+
+    /**
+     * Android can rebuild the activity, for example after a text size change, and keep this model. Give the new
+     * screen the same connection, until another step starts or the viewer leaves.
+     */
+    val connected =
+        connection.filterNotNull().filter { (directory) -> directory === session.directory }.map { it.second }
     private val offline = Channel<String>(Channel.CONFLATED)
     val downloads = offline.receiveAsFlow()
 
@@ -121,6 +132,7 @@ internal class OnboardingViewModel(
     /** Runs one step of sign-in, replacing any step still running. */
     private fun step(block: suspend () -> Unit) {
         job?.cancel()
+        connection.value = null
         job =
             viewModelScope.launch {
                 try {
@@ -128,9 +140,11 @@ internal class OnboardingViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: PlexSignInRequired) {
+                    session.replaceDirectory(null)
                     revokeCachedHome()
                     mutableState.value = OnboardingState.SignInRequired(canOpenDownloads = offlineServerName() != null)
                 } catch (e: Exception) {
+                    if (e is PlexHttpException && e.status in setOf(401, 403, 498)) revokeCachedHome()
                     val offlineId =
                         cachedHome.value.snapshot
                             ?.storageId
@@ -182,6 +196,8 @@ internal class OnboardingViewModel(
     }
 
     private fun showUsers() {
+        connection.value = null
+        session.replaceDirectory(null)
         cachedHome.value = CachedHome()
         pin = ""
         choices = emptyList()
@@ -259,23 +275,38 @@ internal class OnboardingViewModel(
     ) {
         viewer = account
         monitor("plex-discovery-start")
-        choices = io { account.servers() }
+        val directory = io { account.directory(session.home.memberId(selected)) }
+        session.replaceDirectory(directory)
+        choices = directory.choices
         monitor("plex-discovery-end")
-        val choice =
-            choices.firstOrNull { it.identifier == preferred }
-                ?: choices.singleOrNull()?.takeIf { preferred == null }
+        val choice = choices.firstOrNull { it.identifier == preferred }
+        if (preferred != null && choice == null) revokeCachedHome()
         when {
             choice != null -> {
-                connect(choice)
+                try {
+                    connect(choice)
+                } catch (error: IOException) {
+                    if (error is PlexSignInRequired || choices.size == 1) throw error
+                    if (error is PlexHttpException && error.status in setOf(401, 403, 498)) revokeCachedHome()
+                    // Saved Home actions remain bound to their original machine. Only browsing can continue.
+                    for (other in choices - choice) {
+                        try {
+                            connect(other)
+                            return
+                        } catch (next: IOException) {
+                            if (next is PlexSignInRequired) throw next
+                        }
+                    }
+                    throw error
+                }
             }
 
-            preferred != null -> {
-                revokeCachedHome()
-                mutableState.value = OnboardingState.NoAccess
+            choices.size == 1 -> {
+                connect(choices.single())
             }
 
             choices.isEmpty() -> {
-                mutableState.value = OnboardingState.NoServers
+                mutableState.value = if (preferred == null) OnboardingState.NoServers else OnboardingState.NoAccess
             }
 
             else -> {
@@ -288,7 +319,10 @@ internal class OnboardingViewModel(
         get() = if (choices.size > 1) ::showChoices else null
 
     private fun showChoices() {
-        mutableState.value = OnboardingState.ChoosingServer(choices.map { ServerOption(it.identifier, it.name) })
+        connection.value = null
+        val names = checkNotNull(session.directory).listing.value.names
+        mutableState.value =
+            OnboardingState.ChoosingServer(names.map { (scope, name) -> ServerOption(scope.machine, name) })
     }
 
     private fun arrival(name: String): HomeArrival {
@@ -298,21 +332,17 @@ internal class OnboardingViewModel(
 
     private suspend fun connect(choice: ServerChoice) {
         mutableState.value = OnboardingState.Connecting(choice.name)
-        val storageId = session.home.storageId(choice.identifier, selected)
+        val directory = session.directory ?: throw PlexSignInRequired()
+        val storageId = directory.scope(choice).storageId
         val arrival = arrival(choice.name)
         if (cachedHome.value.snapshot?.storageId != storageId) {
             cachedHome.value = CachedHome()
             io { session.cachedHome(storageId) }?.let { cachedHome.value = CachedHome(it, arrival = arrival) }
         }
-        val connection =
-            io {
-                monitor("plex-identity-start")
-                val server = choice.connect(storageId)
-                monitor("plex-identity-matched")
-                session.home.save(selected, viewer)
-                session.save(choice, server)
-                Connection(server, selected.title, arrival)
-            }
-        connections.send(connection)
+        monitor("plex-identity-start")
+        val server = io { directory.connect(choice) }
+        monitor("plex-identity-matched")
+        io { session.save(choice, server, selected, viewer) }
+        connection.value = directory to Connection(server, selected.title, arrival)
     }
 }

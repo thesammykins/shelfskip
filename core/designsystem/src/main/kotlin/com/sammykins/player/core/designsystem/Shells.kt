@@ -238,7 +238,8 @@ private fun NavigationShell(
  * Floating, for glasses, keeps the video filling the display and narrows the dock to the centre.
  * [corner] sits in the bottom trailing corner over the film, such as a skip button. A [notice],
  * such as why playback failed, sits centred over the film, above everything else.
- * [onTouchClose] adds a close button to the touch controls.
+ * [onTouchClose] adds a close button to the touch controls. [hiddenControls] takes focus while the
+ * dock is hidden. It sits under every button, because Compose drops covered nodes from accessibility.
  */
 @Composable
 fun PlayerShell(
@@ -256,6 +257,8 @@ fun PlayerShell(
     onTouchLockChange: ((Boolean) -> Unit)? = null,
     onCast: (() -> Unit)? = null,
     overlay: (@Composable () -> Unit)? = null,
+    onPictureInPicture: (() -> Unit)? = null,
+    hiddenControls: (@Composable () -> Unit)? = null,
 ) {
     val profile = LocalDisplayProfile.current
     val floating = LocalLayout.current == Layout.Floating
@@ -295,15 +298,18 @@ fun PlayerShell(
             touchLocked,
             onTouchLockChange,
             onCast,
+            onPictureInPicture,
+            hiddenControls,
         )
         return
     }
     Box(modifier.fillMaxSize()) {
         movableVideo()
+        hiddenControls?.invoke()
         AnimatedVisibility(
             visible = dockVisible,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            enter = slideInVertically(PlayerTheme.defaultSpatial()) { it / 4 } + fadeIn(PlayerTheme.effects()),
+            enter = slideInVertically(PlayerTheme.defaultSpatial()) { it / 4 } + fadeInFocused(),
             exit = slideOutVertically(PlayerTheme.defaultSpatial()) { it / 4 } + fadeOut(PlayerTheme.effects()),
         ) {
             Box(

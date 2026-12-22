@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.TitleDetails
+import com.sammykins.player.plex.PlexItemId
+import com.sammykins.player.plex.PlexScope
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,10 +16,12 @@ import kotlinx.coroutines.withContext
  * `continue` resumes the title from the launcher; `details` only opens its Details, as the box gate does.
  */
 class WatchLink private constructor(
-    val serverId: String,
-    val titleId: String,
+    val item: PlexItemId,
     val opensPlayer: Boolean,
 ) {
+    val serverId: String get() = item.scope.storageId
+    val titleId: String get() = item.titleId
+
     data class Resume(
         val titleId: String,
         val partId: String,
@@ -30,7 +34,7 @@ class WatchLink private constructor(
         quality: PlaybackQuality,
     ): Resume? =
         withContext(Dispatchers.IO) {
-            if (server.storageId != serverId) return@withContext null
+            if (!item.belongsTo(server)) return@withContext null
             val details = server.details(titleId)
             val part = quality.preferred(details.versions) ?: return@withContext null
             val title = details.title
@@ -42,7 +46,6 @@ class WatchLink private constructor(
         private const val SCHEME = "notinfuse"
         private const val HOST = "continue"
         private const val DETAILS_HOST = "details"
-        private val id = Regex("[A-Za-z0-9_-]{1,128}")
         private val title = Regex("[0-9]{1,20}")
 
         internal fun uri(
@@ -63,12 +66,10 @@ class WatchLink private constructor(
             if (uri.scheme != SCHEME || host !in setOf(HOST, DETAILS_HOST)) return null
             if (uri.query != null || uri.fragment != null) return null
             val segments = uri.pathSegments
-            if (segments.size != 2 || !id.matches(segments[0]) || !title.matches(segments[1])) return null
-            return WatchLink(
-                segments[0],
-                segments[1],
-                host == HOST,
-            ).takeIf { uri == uri(it.serverId, it.titleId, host) }
+            if (segments.size != 2 || !title.matches(segments[1])) return null
+            val scope = PlexScope.read(segments[0]) ?: return null
+            return WatchLink(PlexItemId(scope, segments[1]), host == HOST)
+                .takeIf { uri == uri(it.serverId, it.titleId, host) }
         }
 
         fun from(intent: Intent): WatchLink? = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW }?.let(::read)

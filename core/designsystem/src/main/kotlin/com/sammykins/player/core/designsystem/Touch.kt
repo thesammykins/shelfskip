@@ -88,7 +88,7 @@ private fun Context.input(): Input {
 /** Whether focus is drawn: always under a remote, and on a touch device only after a key press. */
 @Composable
 @ReadOnlyComposable
-internal fun showsFocus(): Boolean =
+fun showsFocus(): Boolean =
     LocalInput.current == Input.Remote || LocalInputModeManager.current.inputMode == InputMode.Keyboard
 
 /** Whether system Back should behave as a touch-screen action rather than a TV remote action. */

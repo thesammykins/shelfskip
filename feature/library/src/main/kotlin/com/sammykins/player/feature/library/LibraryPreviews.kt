@@ -8,12 +8,14 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ServerFilter
+import com.sammykins.player.model.CatalogSource
+import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.plex.LibraryQuery
-import com.sammykins.player.plex.LibrarySort
 
 private val sampleSections =
     listOf(LibrarySection("1", "Movies", SectionKind.Movies), LibrarySection("2", "TV shows", SectionKind.Shows))
@@ -40,22 +42,58 @@ private fun LibraryPreview(
     state: LibraryState,
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
+    servers: ServerFilter? = null,
+    onLiveTv: (() -> Unit)? = null,
 ) {
     PlayerTheme(profile = profile, input = input) {
         LibraryScreen(
             state,
-            listOf(NavDestination("Library", PlayerIcons.Library), NavDestination("Search", PlayerIcons.Search)),
-            selected = 0,
+            listOf(
+                NavDestination("Home", PlayerIcons.Home),
+                NavDestination("Library", PlayerIcons.Library),
+                NavDestination("Search", PlayerIcons.Search),
+                NavDestination("Downloads", PlayerIcons.Download),
+                NavDestination("Profiles", PlayerIcons.Account),
+                NavDestination("Settings", PlayerIcons.Settings),
+            ),
+            selected = 1,
             onSelect = {},
             onSection = {},
             onViewport = { _, _ -> },
             onMore = {},
             onRetry = {},
             restore = null,
+            servers = servers,
+            onLiveTv = onLiveTv,
             onOpenTitle = {},
         )
     }
 }
+
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
+@Preview(widthDp = 390, heightDp = 820)
+@Composable
+private fun FilteredLibraryPreview() =
+    LibraryPreview(
+        browse(
+            LibraryState.Page.Titles(
+                sampleTitles.map {
+                    it.copy(source = CatalogSource("b", "Loft"))
+                },
+                LibraryState.More.End,
+            ),
+        ),
+        input = Input.Touch,
+        servers = ServerFilter(mapOf("a" to "Studio", "b" to "Loft"), "b", {}, emptyList(), {}, true, false),
+    )
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun LiveLibraryPreview() = LibraryPreview(browse(LibraryState.Page.Empty), onLiveTv = {})
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun LiveOnlyPreview() = LibraryPreview(LibraryState.NoLibraries, input = Input.Touch, onLiveTv = {})
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
@@ -112,7 +150,9 @@ private fun LibraryGlassesPreview() =
     LibraryPreview(browse(LibraryState.Page.Titles(sampleTitles, LibraryState.More.End)), DisplayProfile.Glasses)
 
 @Preview(widthDp = 360, heightDp = 760)
+@Preview(widthDp = 320, heightDp = 640)
 @Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
 @Composable
 private fun LibraryPhonePreview() =
     LibraryPreview(

@@ -22,6 +22,8 @@ import com.sammykins.player.core.designsystem.rememberAttachedDisplay
 import com.sammykins.player.diagnostics.Diagnostics
 import com.sammykins.player.diagnostics.ReportPage
 import com.sammykins.player.diagnostics.ReportSession
+import com.sammykins.player.model.ConversionPermission
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import com.sammykins.player.diagnostics.report as buildReport
 
@@ -224,6 +227,23 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setQuality(quality) }
     }
 
+    var conversionSaveFailed by mutableStateOf<ConversionRule?>(null)
+        private set
+
+    fun setConversion(
+        rule: ConversionRule,
+        permission: ConversionPermission,
+    ) {
+        viewModelScope.launch {
+            try {
+                settings.setConversion(rule, permission)
+                conversionSaveFailed = null
+            } catch (_: IOException) {
+                conversionSaveFailed = rule
+            }
+        }
+    }
+
     fun setDownloadQuality(quality: DownloadQuality) {
         viewModelScope.launch { settings.setDownloadQuality(quality) }
     }
@@ -246,6 +266,10 @@ class SettingsViewModel(
 
     fun setAirPlay(enabled: Boolean) {
         viewModelScope.launch { settings.setAirPlay(enabled) }
+    }
+
+    fun setPlayWithScreenOff(enabled: Boolean) {
+        viewModelScope.launch { settings.setPlayWithScreenOff(enabled) }
     }
 
     fun setUnmeteredDownloads(enabled: Boolean) {
@@ -273,6 +297,8 @@ fun SettingsRoute(
     homeSettings: (@Composable () -> Unit)? = null,
     onParty: (() -> Unit)? = null,
     airPlay: Boolean = false,
+    screenOffPlayback: Boolean = false,
+    automaticConversion: Boolean = false,
     plex: Boolean = true,
 ) {
     val context = LocalContext.current
@@ -296,6 +322,8 @@ fun SettingsRoute(
         languages = model.languages,
         onLanguages = model::changeLanguages,
         onQuality = model::setQuality,
+        onConversion = if (automaticConversion) model::setConversion else null,
+        conversionSaveFailed = model.conversionSaveFailed,
         onDownloadQuality = model::setDownloadQuality,
         plex = plex,
         userName = userName,
@@ -314,5 +342,6 @@ fun SettingsRoute(
         report = model.problem,
         onReport = { model.onReport(it, context) },
         onAirPlay = if (airPlay) model::setAirPlay else null,
+        onPlayWithScreenOff = if (screenOffPlayback) model::setPlayWithScreenOff else null,
     )
 }

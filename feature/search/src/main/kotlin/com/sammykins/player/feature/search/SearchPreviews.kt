@@ -7,6 +7,8 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ServerFilter
+import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 
@@ -27,12 +29,20 @@ private fun SearchPreview(
     profile: DisplayProfile = DisplayProfile.Tv,
     editing: Boolean = false,
     input: Input = Input.Remote,
+    servers: ServerFilter? = null,
 ) {
     PlayerTheme(profile = profile, input = input) {
         SearchScreen(
             state,
-            listOf(NavDestination("Library", PlayerIcons.Library), NavDestination("Search", PlayerIcons.Search)),
-            selected = 1,
+            listOf(
+                NavDestination("Home", PlayerIcons.Home),
+                NavDestination("Library", PlayerIcons.Library),
+                NavDestination("Search", PlayerIcons.Search),
+                NavDestination("Downloads", PlayerIcons.Download),
+                NavDestination("Profiles", PlayerIcons.Account),
+                NavDestination("Settings", PlayerIcons.Settings),
+            ),
+            selected = 2,
             onSelect = {},
             editing = editing,
             onEditing = {},
@@ -40,10 +50,41 @@ private fun SearchPreview(
             onRetry = {},
             restore = null,
             voice = {},
+            servers = servers,
             onOpenTitle = {},
         )
     }
 }
+
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
+@Preview(widthDp = 390, heightDp = 820)
+@Composable
+private fun SharedSearchPreview() {
+    val machines = mapOf("a" to "Studio", "b" to "Loft")
+    val title = sampleResults.titles.first()
+    SearchPreview(
+        sampleResults.copy(titles = machines.map { (id, name) -> title.copy(source = CatalogSource(id, name)) }),
+        input = Input.Touch,
+        servers = ServerFilter(machines, null, {}, emptyList(), {}, true, false),
+    )
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun PartialSearchPreview() =
+    SearchPreview(
+        sampleResults.copy(titles = listOf(sampleResults.titles.first().copy(source = CatalogSource("b", "Loft")))),
+        servers =
+            ServerFilter(
+                mapOf("a" to "Studio", "b" to "Loft"),
+                null,
+                {},
+                listOf("Studio is offline"),
+                {},
+                true,
+                false,
+            ),
+    )
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
@@ -65,7 +106,9 @@ private fun SearchErrorPreview() = SearchPreview(SearchState.Error("Signal"))
 @Composable
 private fun SearchResultsPreview() = SearchPreview(sampleResults)
 
+@Preview(widthDp = 320, heightDp = 640)
 @Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
 @Preview(widthDp = 360, heightDp = 720)
 @Composable
 private fun SearchPhonePreview() = SearchPreview(sampleResults, input = Input.Touch)

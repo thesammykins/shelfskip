@@ -22,7 +22,7 @@ internal class LauncherArtwork(
         title: Title,
     ): Uri? {
         val art = title.poster ?: return null
-        val hash = MessageDigest.getInstance("SHA-256").digest("${server.identifier}:${art.path}".toByteArray())
+        val hash = MessageDigest.getInstance("SHA-256").digest("${server.storageId}:${art.path}".toByteArray())
         val file = File(directory, "${hash.toHexString()}.jpg")
         return try {
             if (!file.isFile) {

@@ -1,0 +1,180 @@
+package com.sammykins.player.jellyfin
+
+import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.LibraryChoice
+import com.sammykins.player.model.LibraryFilter
+import com.sammykins.player.model.LibraryQuery
+import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.Track
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+
+fun Jellyfin.browseSections(): List<LibrarySection> =
+    get("UserViews")
+        .rows("Items")
+        .mapNotNull {
+            val kind =
+                when (it.text("CollectionType")) {
+                    "movies" -> SectionKind.Movies
+                    "tvshows" -> SectionKind.Shows
+                    null, "mixed", "homevideos" -> SectionKind.Other
+                    "boxsets" -> SectionKind.Collections
+                    "playlists" -> SectionKind.Playlists
+                    else -> return@mapNotNull null
+                }
+            LibrarySection(it.required("Id"), it.required("Name"), kind)
+        }.sortedBy { it.kind == SectionKind.Collections || it.kind == SectionKind.Playlists }
+
+private val SectionKind.types: String
+    get() =
+        when (this) {
+            SectionKind.Movies -> "Movie,Video"
+            SectionKind.Shows -> "Series"
+            SectionKind.Other -> "Movie,Series,Video"
+            SectionKind.Collections -> "BoxSet"
+            SectionKind.Playlists -> "Playlist"
+        }
+
+private fun LibrarySort.field(shows: Boolean) =
+    when (this) {
+        LibrarySort.Title -> "SortName"
+        LibrarySort.Added -> "DateCreated,SortName"
+        LibrarySort.Released -> "PremiereDate,SortName"
+        LibrarySort.Rating -> "CommunityRating,SortName"
+        LibrarySort.LastWatched -> if (shows) "SeriesDatePlayed,SortName" else "DatePlayed,SortName"
+    }
+
+private val resolutions =
+    listOf(
+        LibraryChoice(Resolution.UHD.name, "4K"),
+        LibraryChoice(Resolution.FULL_HD.name, "1080p"),
+        LibraryChoice(Resolution.HD.name, "720p"),
+        LibraryChoice(Resolution.SD.name, "SD"),
+    )
+
+fun Jellyfin.libraryChoices(
+    section: LibrarySection,
+    filter: LibraryFilter,
+): List<LibraryChoice> {
+    // Jellyfin can return genres and years for a folder even when browsing that folder returns 401.
+    if (section !in browseSections()) throw JellyfinError(403, false)
+    val parent = "parentId" to section.id
+    val types = "includeItemTypes" to section.kind.types
+    return when (filter) {
+        LibraryFilter.Genre -> {
+            get("Items/Filters2", parent, types, "recursive" to "true")
+                .rows("Genres")
+                .map { LibraryChoice(it.required("Id"), it.required("Name")) }
+        }
+
+        LibraryFilter.Year -> {
+            get("Items/Filters", parent, types)["Years"]
+                ?.jsonArray
+                .orEmpty()
+                .map { it.jsonPrimitive.content }
+                .sortedDescending()
+                .map { LibraryChoice(it, it) }
+        }
+
+        LibraryFilter.Resolution -> {
+            resolutions
+        }
+
+        LibraryFilter.Collection -> {
+            visibleGroups(SectionKind.Collections).map { LibraryChoice(it.id, it.name) }.toList()
+        }
+    }
+}
+
+/** A single viewer's query. Discard the matching IDs together with the pages on refresh or a query change. */
+class LibraryListing(
+    private val server: Jellyfin,
+    private val section: LibrarySection,
+    private val query: LibraryQuery = LibraryQuery(),
+) {
+    private val resolution = query.filters[LibraryFilter.Resolution]?.key
+    private val format = query.hdr || resolution != null
+    private val members by lazy {
+        query.filters[LibraryFilter.Collection]?.let { choice ->
+            server.group(choice.key).items.mapTo(mutableSetOf()) { it.id }
+        }
+    }
+
+    // Jellyfin stores streams on episodes, not series. Match both constraints on the same stream.
+    private val shows by lazy {
+        server
+            .items(
+                "Items",
+                "parentId" to section.id,
+                "recursive" to "true",
+                "includeItemTypes" to "Episode",
+                "fields" to "MediaSources",
+                "enableImages" to "false",
+                "enableUserData" to "false",
+            ).filter { matchesFormat(it) }
+            .mapNotNull { it.text("SeriesId") }
+            .toSet()
+    }
+
+    private fun matchesFormat(row: JsonObject): Boolean =
+        row.rows("MediaSources").ifEmpty { listOf(row) }.any { source ->
+            source.rows("MediaStreams").any stream@{ stream ->
+                if (stream.text("Type") != "Video") return@stream false
+                val video = (stream.track() as Track.Video).format
+                (resolution == null || video.resolution.name == resolution) &&
+                    (!query.hdr || (video.range != null && video.range != DynamicRange.Sdr))
+            }
+        }
+
+    private fun matches(row: JsonObject): Boolean {
+        val id = row.required("Id")
+        if (members?.contains(id) == false) return false
+        if (!format) return true
+        return if (row.text("Type") == "Series") id in shows else matchesFormat(row)
+    }
+
+    fun page(start: Int = 0): TitlePage {
+        require(start >= 0)
+        val kind = section.kind
+        if (kind == SectionKind.Collections || kind == SectionKind.Playlists) {
+            return TitlePage(server.groups(section).toList(), null)
+        }
+        val fields =
+            if (format &&
+                kind != SectionKind.Shows
+            ) {
+                "Overview,ProviderIds,MediaSources"
+            } else {
+                "Overview,ProviderIds"
+            }
+        var offset = start
+        do {
+            val result =
+                server.get(
+                    "Items",
+                    "parentId" to section.id,
+                    "recursive" to "true",
+                    "includeItemTypes" to kind.types,
+                    "collapseBoxSetItems" to "false",
+                    "fields" to fields,
+                    "sortBy" to query.sort.field(kind == SectionKind.Shows),
+                    "sortOrder" to if (query.descending) "Descending" else "Ascending",
+                    "isPlayed" to if (query.unwatched) "false" else null,
+                    "genreIds" to query.filters[LibraryFilter.Genre]?.key,
+                    "years" to query.filters[LibraryFilter.Year]?.key,
+                    "startIndex" to offset.toString(),
+                    "limit" to "60",
+                )
+            val rows = result.rows("Items")
+            val titles = server.groupedTitles(rows.filter(::matches))
+            // A local format or membership filter can reject an entire server page.
+            offset += rows.size
+            if (rows.isEmpty() || offset >= result.required("TotalRecordCount").toInt()) return TitlePage(titles, null)
+            if (titles.isNotEmpty()) return TitlePage(titles, offset)
+        } while (true)
+    }
+}

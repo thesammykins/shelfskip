@@ -58,6 +58,10 @@ import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.time
+import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.group
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.PlaybackQuality
@@ -106,10 +110,15 @@ internal sealed interface CollectionFocus {
     ) : CollectionFocus
 }
 
-private class CollectionModel(
-    private val server: PlexServer,
-    private val id: String,
+internal class CollectionModel(
+    private val read: () -> TitleGroup,
+    private val resolve: (Title) -> TitleDetails,
 ) : ViewModel() {
+    constructor(server: Jellyfin, id: String) : this(
+        { server.group(id) },
+        { title -> server.details(title.id).also { check(it.title.id == title.id && it.title.kind == title.kind) } },
+    )
+
     private val mutableState = MutableStateFlow<CollectionState>(CollectionState.Loading)
     val state = mutableState.asStateFlow()
 
@@ -126,15 +135,25 @@ private class CollectionModel(
         loading?.cancel()
         loading =
             viewModelScope.launch {
-                val group = withContext(Dispatchers.IO) { runCatching { server.group(id) } }.getOrNull()
+                val response = withContext(Dispatchers.IO) { runCatching(read) }
+                val group = response.getOrNull()
                 val shown = mutableState.value
                 mutableState.value =
                     when {
                         group != null -> {
+                            if (queue.isNotEmpty()) {
+                                val visible = group.playable.mapTo(mutableSetOf()) { it.id }
+                                queue = queue.filter { it.id in visible }
+                            }
                             CollectionState.Ready(
                                 group,
                                 (shown as? CollectionState.Ready)?.starting == true,
                             )
+                        }
+
+                        response.exceptionOrNull() is JellyfinError -> {
+                            queue = emptyList()
+                            CollectionState.Error
                         }
 
                         shown is CollectionState.Ready -> {
@@ -195,6 +214,8 @@ private class CollectionModel(
         if (ready.starting || queue.isEmpty()) return
         mutableState.value = ready.copy(starting = true)
         viewModelScope.launch {
+            // The viewer may have lost access since playback started. Reserve this start before waiting.
+            while (loading?.isActive == true) loading?.join()
             var start: Start? = null
             // A title with no single-file original is skipped, as are ones that fail to load.
             while (start == null && queue.isNotEmpty()) {
@@ -203,7 +224,7 @@ private class CollectionModel(
                 start =
                     withContext(Dispatchers.IO) {
                         try {
-                            val details = server.resolveTitle(title.id, title.guid)
+                            val details = resolve(title)
                             val part = quality.preferred(details.versions) ?: return@withContext null
                             val found = details.title
                             val partway = !found.watched && found.offsetMs in 1 until found.durationMs
@@ -244,14 +265,65 @@ fun CollectionRoute(
     modifier: Modifier = Modifier,
     onPartyPlay: ((TitleDetails, String, List<Title>) -> Unit)? = null,
 ) {
-    val model = viewModel(key = "collection:$groupId") { CollectionModel(server, groupId) }
+    val model =
+        viewModel(key = "collection:${server.storageId}:$groupId") {
+            CollectionModel({ server.group(groupId) }, { server.resolveTitle(it.id, it.guid) })
+        }
+    GroupContent(
+        model,
+        quality,
+        onOpen,
+        advance,
+        onAdvance,
+        artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
+        onPlay = { id, part, ms, details ->
+            if (onPartyPlay != null) onPartyPlay(details, part, model.queue) else onPlay(id, part, ms, details)
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun JellyfinCollection(
+    server: Jellyfin,
+    groupId: String,
+    quality: PlaybackQuality,
+    onOpen: (Destination) -> Unit,
+    advance: Boolean,
+    onAdvance: () -> Unit,
+    playbackRevision: Int,
+    onPlay: (String, String, Long) -> Unit,
+) {
+    val model = viewModel(key = "collection:${server.storageId}:$groupId") { CollectionModel(server, groupId) }
+    GroupContent(
+        model,
+        quality,
+        onOpen,
+        advance,
+        onAdvance,
+        artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
+        onPlay = { id, part, ms, _ -> onPlay(id, part, ms) },
+        playbackRevision = playbackRevision,
+    )
+}
+
+@Composable
+private fun GroupContent(
+    model: CollectionModel,
+    quality: PlaybackQuality,
+    onOpen: (Destination) -> Unit,
+    advance: Boolean,
+    onAdvance: () -> Unit,
+    artwork: (Artwork, Int, Int) -> String?,
+    onPlay: (String, String, Long, TitleDetails) -> Unit,
+    modifier: Modifier = Modifier,
+    playbackRevision: Int = 0,
+) {
     val state by model.state.collectAsStateWithLifecycle()
-    LaunchedEffect(model) { model.load() }
-    val play by rememberUpdatedState<(String, String, Long, TitleDetails) -> Unit> { id, part, ms, details ->
-        if (onPartyPlay != null) onPartyPlay(details, part, model.queue) else onPlay(id, part, ms, details)
-    }
+    LaunchedEffect(model, playbackRevision) { model.load() }
+    val play by rememberUpdatedState(onPlay)
     val advanced by rememberUpdatedState(onAdvance)
-    LaunchedEffect(advance) {
+    LaunchedEffect(model, advance) {
         if (advance) {
             advanced()
             model.advance(quality, play)
@@ -264,7 +336,7 @@ fun CollectionRoute(
         onRetry = model::load,
         modifier = modifier,
         onPlay = { model.play(it, quality, play) },
-        artwork = { art, width, height -> server.artworkUrl(art, width, height).toString() },
+        artwork = artwork,
         onOpen = { title ->
             title.destination?.let {
                 model.returnTo = CollectionFocus.Card(title.id)
@@ -349,7 +421,7 @@ internal fun CollectionScreen(
 
                 CollectionState.Error -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CatalogMessage("Can’t load this from Plex.", retry = onRetry)
+                        CatalogMessage("Can’t load this collection or playlist.", retry = onRetry)
                     }
                 }
 
@@ -466,7 +538,9 @@ private fun Ready(
                         ) {
                             QueueEntry(index + 1, item, url, receive)
                         }
-                        if (canPlay) ToolbarButton(PlayerIcons.Info, null, open)
+                        if (canPlay) {
+                            ToolbarButton(PlayerIcons.Info, null, open, contentDescription = "${item.name} details")
+                        }
                     }
                 } else {
                     CatalogPoster(
@@ -494,10 +568,12 @@ private fun QueueEntry(
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (touch()) 8.dp else 16.dp),
     ) {
         PlayerText("$number", style = PlayerTheme.type.label)
-        Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) { CatalogThumbnail(url, receive) }
+        if (url != null) {
+            Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) { CatalogThumbnail(url, receive) }
+        }
         Column(Modifier.weight(1f)) {
             PlayerText(title.name, style = PlayerTheme.type.title, maxLines = 2)
             val duration =
@@ -515,7 +591,7 @@ private fun QueueEntry(
                     }
                 }
             val meta = listOfNotNull(title.subtitle(), duration).joinToString(" · ")
-            if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.label, maxLines = 2)
+            if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.label)
         }
         if (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode) {
             PlayerIcon(PlayerIcons.Play, "Play")

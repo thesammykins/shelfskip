@@ -33,6 +33,30 @@ internal fun List<JsonObject>.copyGroups(): List<List<JsonObject>> =
 
 internal fun List<JsonObject>.mergedTitle(): Title = mergedTitle(JsonObject::title)
 
+// Continue Watching mixes unrelated shows. Only look up shows when a local episode could
+// match a card from another library, then apply the same ambiguity checks as Details.
+internal fun List<JsonObject>.numberedCopies(showIndex: () -> Map<String, List<String>>): Map<String, String> {
+    val episodes = filter { it.text("type") == "episode" && !it.text("grandparentRatingKey").isNullOrBlank() }
+    val possible =
+        episodes.groupBy { it.slot() }.any { (slot, rows) ->
+            slot != null && rows.any { it.identities().isEmpty() } &&
+                rows.distinctBy { it.text("grandparentRatingKey") }.size > 1
+        }
+    if (!possible) return emptyMap()
+    val shows = showIndex()
+    val families = episodes.groupBy { shows[it.text("grandparentRatingKey")]?.first() }
+    return buildMap {
+        for ((show, rows) in families) {
+            if (show == null) continue
+            for (group in rows.childGroups()) {
+                if (group.size < 2 || group.distinctBy { it.text("grandparentRatingKey") }.size != group.size) continue
+                val first = requireNotNull(group.first().text("ratingKey"))
+                for (copy in group.drop(1)) put(requireNotNull(copy.text("ratingKey")), first)
+            }
+        }
+    }
+}
+
 // Only for children of already matched parents. Different Plex agents can assign separate
 // season GUIDs and leave episodes with nothing but a local file GUID.
 internal fun List<JsonObject>.childGroups(): List<List<JsonObject>> =

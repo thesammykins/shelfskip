@@ -1,7 +1,9 @@
 package com.sammykins.player.jellyfin
 
+import com.sammykins.player.model.DirectStream
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.StreamLimit
+import com.sammykins.player.model.StreamProfile
 import com.sammykins.player.model.SubtitleSource
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -38,25 +40,30 @@ fun Jellyfin.open(
         info.rows("MediaSources").firstOrNull {
             it.text("Id") == part.id && it.text("SupportsDirectPlay") == "true" && it.text("RequiresOpening") != "true"
         } ?: throw SourceRefused("Jellyfin cannot play this original")
-    return JellyfinPlayback(this, source.part(item, part.originalLanguage), info.required("PlaySessionId"))
+    return JellyfinPlayback(this, source.part(item, part.originalLanguage, part.is3D), info.required("PlaySessionId"))
 }
 
-/** PlaybackInfo negotiates only. No playlist is fetched until the viewer picks this limit. */
+/** PlaybackInfo negotiates only. Opening the returned playlist starts the conversion. */
 fun Jellyfin.convert(
     part: MediaPart,
-    limit: StreamLimit,
+    target: StreamProfile,
     audio: Long,
+    subtitle: Long? = null,
 ): JellyfinPlayback {
     val item = requireNotNull(part.titleId)
+    val direct = target as? DirectStream
+    val limit = target as? StreamLimit
+    require(direct == null || (direct.audio.id == audio && subtitle == null))
+    val copied = direct?.takeIf { it.copyAudio }?.audio?.format
     val profile =
         buildJsonObject {
             put("Type", "Video")
             put("Context", "Streaming")
             put("Protocol", "hls")
-            put("Container", "ts")
-            put("VideoCodec", "h264")
-            put("AudioCodec", "aac")
-            put("MaxAudioChannels", "2")
+            put("Container", if (target.fragmentedMp4) "mp4" else "ts")
+            put("VideoCodec", direct?.video?.codec ?: "h264")
+            put("AudioCodec", copied?.codec ?: "aac")
+            put("MaxAudioChannels", (copied?.channels ?: 2).toString())
         }
     val info =
         post(
@@ -64,16 +71,17 @@ fun Jellyfin.convert(
             buildJsonObject {
                 put("MediaSourceId", part.id)
                 put("AudioStreamIndex", audio)
-                put("SubtitleStreamIndex", -1)
+                put("SubtitleStreamIndex", subtitle ?: -1L)
                 put("EnableDirectPlay", false)
-                put("EnableDirectStream", false)
+                put("EnableDirectStream", direct != null)
                 put("EnableTranscoding", true)
-                put("AllowVideoStreamCopy", false)
-                put("MaxStreamingBitrate", limit.kbps * 1000)
+                put("AllowVideoStreamCopy", direct != null)
+                if (direct != null) put("AllowAudioStreamCopy", direct.copyAudio)
+                if (limit != null) put("MaxStreamingBitrate", limit.kbps * 1000)
                 put(
                     "DeviceProfile",
                     buildJsonObject {
-                        put("MaxStreamingBitrate", limit.kbps * 1000)
+                        if (limit != null) put("MaxStreamingBitrate", limit.kbps * 1000)
                         put("TranscodingProfiles", buildJsonArray { add(profile) })
                     },
                 )
@@ -81,8 +89,21 @@ fun Jellyfin.convert(
         )
     val source =
         info.rows("MediaSources").singleOrNull {
-            it.text("Id") == part.id && it.text("SupportsTranscoding") == "true" && it.text("RequiresOpening") != "true"
+            it.text("Id") == part.id && it.text("RequiresOpening") != "true" &&
+                (
+                    it.text("SupportsTranscoding") == "true" ||
+                        (copied != null && it.text("SupportsDirectStream") == "true")
+                )
         } ?: throw SourceRefused("Jellyfin cannot convert this file")
+    val streams = source.rows("MediaStreams")
+
+    fun hasTrack(
+        type: String,
+        id: Long,
+    ) = streams.any { it.text("Type") == type && it.text("Index") == id.toString() }
+    if (!hasTrack("Audio", audio) || (subtitle != null && !hasTrack("Subtitle", subtitle))) {
+        throw SourceRefused("Jellyfin cannot supply the selected tracks")
+    }
     val session = info.required("PlaySessionId")
     val path = source.required("TranscodingUrl")
     val master = url("Videos/$item/master.m3u8")
@@ -97,8 +118,13 @@ fun Jellyfin.convert(
             .apply {
                 for (key in parameters.queryParameterNames) {
                     when (key.lowercase()) {
+                        "videocodec", "audiocodec", "allowaudiostreamcopy" -> if (direct != null) continue
+
+                        "audiobitrate" -> if (copied != null) continue
+
                         "api_key", "apikey", "token", "maxwidth", "maxheight", "videobitrate", "allowvideostreamcopy",
-                        "audiostreamindex", "subtitlestreamindex", "playsessionid", "mediasourceid", "starttimeticks",
+                        "audiostreamindex", "subtitlestreamindex", "subtitlemethod", "playsessionid", "mediasourceid",
+                        "starttimeticks",
                         -> continue
                     }
                     addQueryParameter(key, parameters.queryParameter(key))
@@ -106,22 +132,30 @@ fun Jellyfin.convert(
                 addQueryParameter("MediaSourceId", part.id)
                 addQueryParameter("PlaySessionId", session)
                 addQueryParameter("AudioStreamIndex", audio.toString())
-                addQueryParameter("SubtitleStreamIndex", "-1")
-                addQueryParameter("AllowVideoStreamCopy", "false")
-                addQueryParameter("VideoBitRate", (limit.kbps * 1000 - 192000).toString())
-                addQueryParameter("MaxWidth", limit.width.toString())
-                addQueryParameter("MaxHeight", limit.height.toString())
+                addQueryParameter("SubtitleStreamIndex", (subtitle ?: -1L).toString())
+                if (subtitle != null) addQueryParameter("SubtitleMethod", "Encode")
+                addQueryParameter("AllowVideoStreamCopy", (direct != null).toString())
+                if (limit != null) {
+                    addQueryParameter("VideoBitRate", (limit.kbps * 1000 - 192000).toString())
+                    addQueryParameter("MaxWidth", limit.width.toString())
+                    addQueryParameter("MaxHeight", limit.height.toString())
+                } else {
+                    // PlaybackInfo can insert its default bitrate budget even for a remux.
+                    addQueryParameter("VideoCodec", "copy")
+                    addQueryParameter("AudioCodec", if (copied != null) "copy" else "aac")
+                    addQueryParameter("AllowAudioStreamCopy", (copied != null).toString())
+                }
             }.build()
-    return JellyfinPlayback(this, part, session, stream)
+    return JellyfinPlayback(this, part, session, stream, direct != null)
 }
 
 fun Jellyfin.subtitles(part: MediaPart): List<SubtitleSource> {
     val item = requireNotNull(part.titleId)
     return part.sidecars.map { track ->
         SubtitleSource(track) {
-            val path = "Videos/$item/${part.id}/Subtitles/${track.id}/Stream.vtt"
+            val path = "Videos/$item/${part.id}/Subtitles/${track.id}/Stream.${track.format.extension}"
             calls.newCall(Request.Builder().url(url(path)).build()).execute().use {
-                if (it.isSuccessful) it.peekBody(SubtitleSource.MAX_BYTES + 1L).bytes() else null
+                if (it.code == 200) it.peekBody(SubtitleSource.MAX_BYTES + 1L).bytes() else null
             }
         }
     }
@@ -132,6 +166,7 @@ class JellyfinPlayback internal constructor(
     val part: MediaPart,
     private val session: String,
     private val converted: HttpUrl? = null,
+    private val directStream: Boolean = false,
 ) {
     private val item = requireNotNull(part.titleId)
     val url =
@@ -194,7 +229,14 @@ class JellyfinPlayback internal constructor(
                 put("ItemId", item)
                 put("MediaSourceId", part.id)
                 put("PlaySessionId", session)
-                put("PlayMethod", if (converted == null) "DirectPlay" else "Transcode")
+                put(
+                    "PlayMethod",
+                    when {
+                        converted == null -> "DirectPlay"
+                        directStream -> "DirectStream"
+                        else -> "Transcode"
+                    },
+                )
                 put("CanSeek", true)
                 put("IsPaused", paused)
                 put("PositionTicks", positionMs * TICKS_PER_MS)

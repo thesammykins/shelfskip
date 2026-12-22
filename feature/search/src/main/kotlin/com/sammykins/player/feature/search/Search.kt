@@ -37,11 +37,14 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterGrid
+import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexShelf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -83,18 +86,26 @@ internal sealed interface SearchState {
 }
 
 private class SearchViewModel(
-    private val find: suspend (String, Int) -> SearchPage,
+    private val find: (suspend (String, Int) -> SearchPage)? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<SearchState>(SearchState.Prompt)
     val state = mutableState.asStateFlow()
     var returnTo: String? = null
     private var request: Job? = null
+    private var shelf: PlexShelf? = null
+
+    fun select(next: PlexShelf) {
+        if (shelf?.sources == next.sources) return
+        shelf = next
+        retry()
+    }
 
     fun query(value: String) = search(value, wait = true)
 
     fun retry() = search(mutableState.value.query, wait = false)
 
     fun more() {
+        val find = find ?: return
         val results = state.value as? SearchState.Results ?: return
         val offset = results.nextIndex ?: return
         if (request?.isActive == true) return
@@ -126,7 +137,27 @@ private class SearchViewModel(
             request =
                 viewModelScope.launch {
                     if (wait) delay(300)
-                    val page = withContext(Dispatchers.IO) { runCatching { find(query, 0) } }.getOrNull()
+                    val selection = shelf
+                    if (selection != null) {
+                        try {
+                            selection.search(query).collect { titles ->
+                                mutableState.value =
+                                    if (titles.isEmpty()) {
+                                        SearchState.Empty(
+                                            query,
+                                        )
+                                    } else {
+                                        SearchState.Results(query, titles)
+                                    }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            mutableState.value = SearchState.Error(query)
+                        }
+                        return@launch
+                    }
+                    val page = withContext(Dispatchers.IO) { runCatching { checkNotNull(find)(query, 0) } }.getOrNull()
                     mutableState.value =
                         when {
                             page == null -> SearchState.Error(query)
@@ -166,6 +197,36 @@ fun SearchRoute(
     onOpenTitle: (String) -> Unit,
 ) {
     val model = viewModel { SearchViewModel(find) }
+    SearchContent(model, provider, artwork, destinations, selected, onSelect) { onOpenTitle(it.id) }
+}
+
+@Composable
+fun SearchRoute(
+    shelf: PlexShelf,
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    servers: ServerFilter?,
+    onOpenTitle: (PlexServer, String) -> Unit,
+) {
+    val model = viewModel { SearchViewModel() }
+    LaunchedEffect(shelf.sources) { model.select(shelf) }
+    SearchContent(model, "Plex", shelf::artwork, destinations, selected, onSelect, servers) { title ->
+        shelf.server(title.source?.storageId)?.let { onOpenTitle(it, title.id) }
+    }
+}
+
+@Composable
+private fun SearchContent(
+    model: SearchViewModel,
+    provider: String,
+    artwork: (Artwork, Int, Int) -> String?,
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    servers: ServerFilter? = null,
+    onOpenTitle: (Title) -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     val restore = remember { model.returnTo }
     var editing by remember { mutableStateOf(false) }
@@ -211,9 +272,10 @@ fun SearchRoute(
         artwork = artwork,
         provider = provider,
         onMore = model::more,
-    ) { id ->
-        model.returnTo = id
-        onOpenTitle(id)
+        servers = servers,
+    ) { title ->
+        model.returnTo = title.cardId
+        onOpenTitle(title)
     }
 }
 
@@ -232,12 +294,13 @@ internal fun SearchScreen(
     artwork: (Artwork, Int, Int) -> String? = { _, _, _ -> null },
     provider: String = "Plex",
     onMore: () -> Unit = {},
-    onOpenTitle: (String) -> Unit,
+    servers: ServerFilter? = null,
+    onOpenTitle: (Title) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val queryField = remember { FocusRequester() }
     val titles = (state as? SearchState.Results)?.titles.orEmpty()
-    val restoreId = remember { restore?.takeIf { id -> titles.any { it.id == id } } }
+    val restoreId = remember { restore?.takeIf { id -> titles.any { it.cardId == id } } }
     val firstQuery = remember { state.query }
     var returning by remember { mutableStateOf(restoreId != null) }
     var recent by remember { mutableStateOf(emptyList<String>()) }
@@ -247,6 +310,7 @@ internal fun SearchScreen(
         selected,
         onSelect,
         bitmap,
+        servers = servers,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,15 +386,35 @@ internal fun SearchScreen(
                     PosterGrid(
                         items = titles,
                         onNearEnd = onMore.takeIf { state.nextIndex != null && !state.retryPage },
-                        id = Title::id,
+                        id = Title::cardId,
                         title = Title::name,
                         subtitle = { title ->
-                            when (val kind = title.kind) {
-                                is TitleKind.Movie -> listOfNotNull("Movie", kind.year).joinToString(" · ")
-                                is TitleKind.Show -> listOfNotNull("TV show", kind.year).joinToString(" · ")
-                                is TitleKind.Episode -> kind.show.ifBlank { "Episode" }
-                                else -> null
-                            }
+                            title
+                                .caption(
+                                    when (val kind = title.kind) {
+                                        is TitleKind.Movie -> {
+                                            listOfNotNull(
+                                                "Movie".takeIf { title.source == null },
+                                                kind.year,
+                                            ).joinToString(" · ")
+                                        }
+
+                                        is TitleKind.Show -> {
+                                            listOfNotNull(
+                                                "TV show".takeIf { title.source == null },
+                                                kind.year,
+                                            ).joinToString(" · ")
+                                        }
+
+                                        is TitleKind.Episode -> {
+                                            kind.show.ifBlank { "Episode" }
+                                        }
+
+                                        else -> {
+                                            null
+                                        }
+                                    },
+                                ).ifEmpty { null }
                         },
                         poster = { it.poster?.let { art -> artwork(art, 288, 432) } },
                         focus = restoreId.takeIf { firstQuery == state.query },
@@ -338,7 +422,7 @@ internal fun SearchScreen(
                         onOpen = {
                             keyboard?.hide()
                             onEditing(false)
-                            onOpenTitle(it.id)
+                            onOpenTitle(it)
                         },
                     )
                 }

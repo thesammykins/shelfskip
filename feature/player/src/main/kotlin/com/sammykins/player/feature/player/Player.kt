@@ -1,8 +1,11 @@
 package com.sammykins.player.feature.player
 
+import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.util.Log
 import android.util.Size
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,11 +47,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -62,14 +67,19 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
@@ -107,18 +117,23 @@ import com.sammykins.player.core.designsystem.PlayerToolbar
 import com.sammykins.player.core.designsystem.SCRUB_ACROSS_MS
 import com.sammykins.player.core.designsystem.SKIP_MS
 import com.sammykins.player.core.designsystem.ScrubPreview
+import com.sammykins.player.core.designsystem.SkipSignal
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
+import com.sammykins.player.core.designsystem.fadeInFocused
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.popoverListWidth
 import com.sammykins.player.core.designsystem.rememberHeadset
+import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.SavedChapter
+import com.sammykins.player.jellyfin.skipMarkers
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Chapter
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MarkerSkip
@@ -130,6 +145,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.playback.Incompatibility
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
 import com.sammykins.player.playback.PlaybackOutput
@@ -140,11 +156,19 @@ import com.sammykins.player.playback.PlaybackTrack
 import com.sammykins.player.playback.Projection
 import com.sammykins.player.playback.ScreenStats
 import com.sammykins.player.playback.SubtitleStyle
+import com.sammykins.player.playback.SystemPlayback
 import com.sammykins.player.playback.VideoDecoder
+import com.sammykins.player.playback.incompatibleOriginal
 import com.sammykins.player.plex.PlexServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -189,6 +213,22 @@ private data class Countdown(
     val total: Int,
 )
 
+private fun AccessibilityManager?.actionTimeout(millis: Long): Long =
+    this
+        ?.calculateRecommendedTimeoutMillis(
+            millis,
+            containsIcons = true,
+            containsText = true,
+            containsControls = true,
+        )?.coerceAtLeast(millis) ?: millis
+
+private fun AccessibilityManager?.autoplaySeconds(seconds: Int?): Int? {
+    if (seconds == null) return null
+    val timeout = actionTimeout(seconds * 1_000L)
+    // Compose uses an infinite timeout when controls must stay until the viewer acts.
+    return if (timeout == Long.MAX_VALUE) null else ((timeout + 999) / 1_000).toInt()
+}
+
 /** The dock control that takes focus when the dock appears. */
 private enum class Target { Play, Timeline, Audio, Subtitles, Options, Chapters, Stats }
 
@@ -226,6 +266,7 @@ fun PlayerRoute(
     loadNext: (suspend () -> NextEpisode?)? = null,
     onNext: (NextEpisode) -> Unit = {},
     pip: PlayerPictureInPicture? = null,
+    screenOff: ScreenOffPlayback? = null,
     keepsPlace: Boolean = true,
     streamPart: com.sammykins.player.model.MediaPart? = null,
     streamDetails: com.sammykins.player.model.TitleDetails? = null,
@@ -233,9 +274,11 @@ fun PlayerRoute(
     remote: PlaybackRemote? = null,
     jellyfin: com.sammykins.player.jellyfin.JellyfinPlayback? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
-    qualities: List<CastQuality> = emptyList(),
+    conversion: ConversionControls? = null,
 ) {
     val context = LocalContext.current
+    val canFloat =
+        remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
     val model =
         viewModel(
             key = "$serverId:${title.id}:$partId",
@@ -252,8 +295,9 @@ fun PlayerRoute(
                 streamPart,
                 jellyfin,
                 cast,
-                qualities,
                 streamDetails,
+                conversion?.settings,
+                remoteControlled = remote != null,
             )
         }
     val replacement = model.replacement
@@ -265,7 +309,21 @@ fun PlayerRoute(
             }
         }
     val title = replacement?.details?.title ?: title
-    val markers = version?.markers ?: markers
+    val markers =
+        if (jellyfin == null) {
+            version?.markers ?: markers
+        } else {
+            // Don't delay playback for optional markers or carry them over to a different cut.
+            val part = replacement?.part ?: jellyfin.part
+            var loaded by remember(jellyfin, part) { mutableStateOf(emptyList<Marker>()) }
+            LaunchedEffect(jellyfin, part) {
+                loaded =
+                    withContext(Dispatchers.IO) {
+                        jellyfin.server.skipMarkers(part, version?.chapters ?: chapters, title.durationMs)
+                    }
+            }
+            loaded
+        }
     val shelfChapters =
         version?.chapters ?: remember(original, chapters, savedChapters) {
             if (original is Original.Download) savedChapters.map { Chapter(it.startMs, it.name, null) } else chapters
@@ -281,22 +339,41 @@ fun PlayerRoute(
     var position by remember(engine) { mutableLongStateOf(startMs) }
     var tracks by remember(engine) { mutableStateOf(emptyList<PlaybackTrack>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val window by lifecycle.currentStateFlow.collectAsState()
+    val visible = window.isAtLeast(Lifecycle.State.STARTED)
     val finished by rememberUpdatedState(onEnd)
     val exit by rememberUpdatedState(onExit)
     var leaving by remember(engine) { mutableStateOf(false) }
     val videoOnly = pip?.videoOnly == true
-    if (local && !videoOnly) SeriesAudioPrompt(engine)
+    val offer = model.conversionOffer
+    if (local && !videoOnly && !leaving) {
+        if (offer != null && conversion != null) {
+            PlayerDialog(onDismissRequest = { model.answerConversion(offer, null, conversion.save) }) {
+                ConversionQuestion(offer.reason.rule, offer.reason.description, model.provider) {
+                    model.answerConversion(offer, it, conversion.save)
+                }
+            }
+        } else if (visible && model.askOnReturn && !model.touchLocked && screenOff != null &&
+            screenOff.enabled == null
+        ) {
+            val answer = { enabled: Boolean -> model.answerScreenOff(enabled, screenOff.save) }
+            PlayerDialog(onDismissRequest = { answer(false) }) { ScreenOffQuestion(answer) }
+        } else {
+            SeriesAudioPrompt(engine)
+        }
+    }
 
     val exitScope = androidx.compose.runtime.rememberCoroutineScope()
 
     fun leave(action: () -> Unit) {
         if (leaving) return
         leaving = true
+        // A late focus gain must not restart this title while navigation fades it out.
+        engine.stopLocal()
         pip?.departing()
         if (jellyfin == null) {
             action()
         } else {
-            engine.pause()
             exitScope.launch {
                 kotlinx.coroutines.withTimeoutOrNull(1500) { model.finishJellyfin() }
                 action()
@@ -305,7 +382,6 @@ fun PlayerRoute(
     }
     val dismiss = {
         leave {
-            engine.pause()
             model.saveFinalPosition()
             exit()
         }
@@ -385,29 +461,57 @@ fun PlayerRoute(
             }
         }
     }
-    DisposableEffect(engine, lifecycle, pip) {
+    val activity = LocalActivity.current
+    val canListen = touch() && remote == null && screenOff != null
+    val preference by rememberUpdatedState(screenOff)
+    DisposableEffect(engine, lifecycle, pip, remote, canListen, activity) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP && !leaving && pip?.ownsPlaybackOnStop != true) {
-                    val output = model.cast
-                    if (output?.state is CastState.Choosing || output?.state is CastState.Connecting) {
-                        output.leave(false)
-                    }
-                    engine.pause()
-                    model.bookmark(model.positionMs)
+                if (event == Lifecycle.Event.ON_START && !leaving && remote == null) model.startWindow()
+                if (event == Lifecycle.Event.ON_STOP && !leaving) {
+                    val rebuilding = activity?.isChangingConfigurations == true
+                    val asleep =
+                        canListen && activity != null && !activity.isFinishing && !rebuilding &&
+                            !activity.getSystemService(PowerManager::class.java).isInteractive
+                    model.stopWindow(pip?.ownsPlaybackOnStop == true, asleep, preference?.enabled, rebuilding)
                 }
             }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
+    if (activity != null && remote == null) {
+        LaunchedEffect(activity, lifecycle, engine, title, pip) {
+            fun enabled() =
+                !leaving && !activity.isFinishing && model.controlsLocal() &&
+                    (
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || pip?.ownsPlaybackOnStop == true ||
+                            model.listening
+                    )
+
+            // A dismissed PiP window may never draw another frame. Don't wait for recomposition to unbind.
+            combine(lifecycle.currentStateFlow, model.state, snapshotFlow { leaving to model.cast?.state }) { _, _, _ ->
+                enabled()
+            }.distinctUntilChanged().collectLatest { active ->
+                if (active) {
+                    SystemPlayback(activity, engine, title, SKIP_MS, ::enabled, model::seek, dismiss).use {
+                        awaitCancellation()
+                    }
+                }
+            }
+        }
+    }
     var next by remember(engine) { mutableStateOf<NextEpisode?>(null) }
     var findingNext by remember(engine) { mutableStateOf(loadNext != null) }
-    var cue by remember(engine) { mutableStateOf<Cue?>(null) }
-    var dismissedSkip by remember(engine) { mutableStateOf<Marker?>(null) }
+    var cue by remember(engine, markers) { mutableStateOf<Cue?>(null) }
+    var dismissedSkip by remember(engine, markers) { mutableStateOf<Marker?>(null) }
     val playing = state == PlaybackState.Playing
     val ended = state == PlaybackState.Ended
     val sleepTimer by model.sleepTimer.collectAsState()
-    val seconds = cues.autoplay.seconds.takeIf { sleepTimer == SleepTimer.Off && !model.finalCreditsSkipped }
+    val accessibility = LocalAccessibilityManager.current
+    val seconds =
+        remember(accessibility, cues.autoplay) {
+            accessibility.autoplaySeconds(cues.autoplay.seconds)
+        }.takeIf { sleepTimer == SleepTimer.Off && !model.finalCreditsSkipped }
     var countdown by remember(engine, seconds) {
         mutableStateOf(
             seconds?.let {
@@ -418,13 +522,7 @@ fun PlayerRoute(
     }
     val load by rememberUpdatedState(loadNext)
     val handOver by rememberUpdatedState(onNext)
-    // Paused first, so this episode stays quiet while the next one fades in over it.
-    val playNext = { episode: NextEpisode ->
-        leave {
-            engine.pause()
-            handOver(episode)
-        }
-    }
+    val playNext = { episode: NextEpisode -> leave { handOver(episode) } }
     // Looked up once the film plays, so it never competes with playback start.
     LaunchedEffect(engine) {
         val loader = load ?: return@LaunchedEffect
@@ -467,12 +565,12 @@ fun PlayerRoute(
     }
     val shownCue =
         when {
-            videoOnly || controls != Controls.Hidden || leaving -> null
+            !visible || videoOnly || controls != Controls.Hidden || leaving -> null
             ended -> if (offerNext) Cue.UpNext() else null
             cue is Cue.UpNext -> cue.takeIf { offerNext }
             else -> cue.takeUnless { it is Cue.Skip && it.marker == dismissedSkip }
         }
-    val tickingSeconds = seconds.takeIf { shownCue is Cue.UpNext && (playing || ended) }
+    val tickingSeconds = seconds.takeIf { shownCue is Cue.UpNext && !model.touchLocked && local && (playing || ended) }
     LaunchedEffect(engine, tickingSeconds, next) {
         if (tickingSeconds == null) return@LaunchedEffect
         val episode = next ?: return@LaunchedEffect
@@ -486,8 +584,9 @@ fun PlayerRoute(
                 delay((left - 1) % 1_000 + 1)
             }
             // The engine or timer can change just before Compose cancels this effect.
-            if (pip?.videoOnly == true || controls != Controls.Hidden || model.nextCancelled ||
-                model.finalCreditsSkipped || model.sleepTimer.value != SleepTimer.Off
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                pip?.videoOnly == true || controls != Controls.Hidden || model.nextCancelled ||
+                model.touchLocked || model.finalCreditsSkipped || model.sleepTimer.value != SleepTimer.Off
             ) {
                 return@LaunchedEffect
             }
@@ -510,8 +609,8 @@ fun PlayerRoute(
     }
     val pinned = dockPinned()
     // Keep the PiP window on the film instead of replacing it with Details or an autoplay transition.
-    LaunchedEffect(ended, findingNext, offerNext, videoOnly) {
-        if (!ended || findingNext || leaving || videoOnly) return@LaunchedEffect
+    LaunchedEffect(ended, findingNext, offerNext, videoOnly, visible) {
+        if (!ended || findingNext || leaving || videoOnly || !visible) return@LaunchedEffect
         if (offerNext) {
             controls = Controls.Hidden
         } else {
@@ -530,7 +629,7 @@ fun PlayerRoute(
         CastRemote(sender, casting, title.name, title.durationMs, modifier)
         return
     }
-    val onCast = if (sender != null && !videoOnly && !model.switching) castPicker(sender) else null
+    val onCast = if (sender != null && !videoOnly && !model.switching) castPicker(sender, model::prepareCast) else null
     LaunchedEffect(controls, pinned, videoOnly) {
         if (videoOnly) return@LaunchedEffect
         if (controls != Controls.Hidden || pinned) {
@@ -596,6 +695,15 @@ fun PlayerRoute(
         PlayerScreen(
             state = state,
             controls = controls,
+            qualityNotice = model.qualityNotice,
+            conversionPending = offer != null || model.savingConsent || model.switching,
+            conversionFailure =
+                when {
+                    state.incompatibleOriginal == null -> null
+                    model.consentSaveFailed -> "Couldn’t save your choice. Original is still selected."
+                    model.switchFailed -> "Couldn’t start the converted stream."
+                    else -> model.conversionBlock()
+                },
             showStats = showStats,
             toggleStats = { showStats = !showStats },
             stats = {
@@ -641,6 +749,11 @@ fun PlayerRoute(
             facts = remember(replacement, facts) { replacement?.let { it.details.facts(it.part) } ?: facts },
             videoOnly = videoOnly,
             onSwipeDown = pip?.let { it::enter },
+            onPictureInPicture =
+                pip
+                    ?.takeIf {
+                        canFloat && (state == PlaybackState.Playing || state == PlaybackState.Paused)
+                    }?.let { it::enter },
             mobileBack = mobileBack,
             show = {
                 if (it != Controls.Hidden) mobileBack?.cancel()
@@ -708,17 +821,19 @@ fun PlayerRoute(
                     null -> Unit
                 }
             },
-            still = { episode ->
-                val still = episode.still
-                if (server != null && still != null) {
-                    AsyncImage(
-                        server.artworkUrl(still, 288, 162).toString(),
-                        null,
-                        Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-            },
+            still =
+                if (server != null) {
+                    { still ->
+                        AsyncImage(
+                            server.artworkUrl(still, 288, 162).toString(),
+                            null,
+                            Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                } else {
+                    null
+                },
             video = video,
         )
     }
@@ -765,13 +880,17 @@ private fun PlayerScreen(
     skip: (Marker) -> Unit = {},
     playNext: () -> Unit = {},
     dismissCue: () -> Unit = {},
-    still: @Composable (Title) -> Unit = {},
+    still: (@Composable (Artwork) -> Unit)? = null,
     videoOnly: Boolean = false,
     onSwipeDown: (() -> Unit)? = null,
+    onPictureInPicture: (() -> Unit)? = null,
     mobileBack: MobileBack? = null,
     touchLocked: Boolean = false,
     onTouchLockChange: (Boolean) -> Unit = {},
     onCast: (() -> Unit)? = null,
+    qualityNotice: QualityNotice? = null,
+    conversionPending: Boolean = false,
+    conversionFailure: String? = null,
     video: @Composable () -> Unit,
 ) {
     val terminal = state is PlaybackState.Failed || state == PlaybackState.CannotShowHdrCorrectly
@@ -784,13 +903,16 @@ private fun PlayerScreen(
     var touched by remember { mutableIntStateOf(0) }
     var timelineFocused by remember { mutableStateOf(false) }
     val focus = remember(controls, terminal) { FocusRequester() }
-    val nextFocus = remember { FocusRequester() }
-    val skipCreditsFocus = remember { FocusRequester() }
-    var skipCreditsFocused by remember { mutableStateOf(false) }
     val targets = remember { Target.entries.associateWith { FocusRequester() } }
     val currentPosition by rememberUpdatedState(position)
     val dock = { to: Target ->
-        target = to
+        // Tapping a track or opening it with a remote shortcut doesn't focus the button first.
+        target =
+            when (controls) {
+                Controls.Audio -> Target.Audio
+                Controls.Subtitles -> Target.Subtitles
+                else -> to
+            }
         show(Controls.Dock)
     }
 
@@ -799,6 +921,16 @@ private fun PlayerScreen(
         preview = null
         scrubFrom = null
         gestureKey++
+    }
+
+    val skips = remember { SkipSignal() }
+    val skipBy = { forward: Boolean ->
+        if (!terminal) {
+            seek((now() + if (forward) SKIP_MS else -SKIP_MS).coerceIn(0, title.durationMs))
+            skips.show(forward)
+            // Keep the dock up while the viewer is still using it.
+            touched++
+        }
     }
 
     // Only while the dock is hidden; the up-next card waits for its episode.
@@ -831,15 +963,7 @@ private fun PlayerScreen(
     val currentShow by rememberUpdatedState(show)
     LaunchedEffect(controls, touched, playing, preview, videoOnly, accessibility) {
         if (!videoOnly && controls == Controls.Dock && playing && preview == null) {
-            delay(
-                accessibility?.calculateRecommendedTimeoutMillis(
-                    6000L,
-                    containsIcons = true,
-                    containsText = true,
-                    containsControls = true,
-                )
-                    ?: 6000L,
-            )
+            delay(accessibility.actionTimeout(6000L))
             currentShow(Controls.Hidden)
         }
     }
@@ -849,12 +973,12 @@ private fun PlayerScreen(
             if (it.key != Key.Back && it.key != Key.Escape) mobileBack?.cancel()
             touched++
             if (touchLocked || terminal || controls != Controls.Hidden) return@onPreviewKeyEvent false
+            if (shownCue is Cue.UpNext) return@onPreviewKeyEvent false
             val key = it.key
             val down = it.type == KeyEventType.KeyDown
             when (key) {
-                // Left or Right starts scrubbing straight away, unless they move along the up-next card.
+                // Left or Right starts scrubbing straight away.
                 Key.DirectionLeft, Key.DirectionRight -> {
-                    if (shownCue is Cue.UpNext) return@onPreviewKeyEvent false
                     if (down) {
                         val step = if (key == Key.DirectionLeft) -10_000 else 10_000
                         preview = (now() + step).coerceIn(0, title.durationMs)
@@ -862,7 +986,7 @@ private fun PlayerScreen(
                     }
                 }
 
-                // A shown skip button or up-next card takes OK itself.
+                // A shown skip button takes OK itself.
                 Key.DirectionCenter, Key.Enter -> {
                     if (shownCue != null) return@onPreviewKeyEvent false
                     if (!down) dock(Target.Play)
@@ -870,25 +994,11 @@ private fun PlayerScreen(
 
                 // On release, so the press does not reach the control that takes focus.
                 Key.DirectionUp -> {
-                    if (!down) {
-                        if (shownCue is Cue.UpNext &&
-                            skipCreditsFocused
-                        ) {
-                            nextFocus.requestFocus()
-                        } else {
-                            dock(Target.Play)
-                        }
-                    }
+                    if (!down) dock(Target.Play)
                 }
 
                 Key.DirectionDown -> {
-                    if (!down) {
-                        if (shownCue is Cue.UpNext && shownCue.skipCredits != null) {
-                            skipCreditsFocus.requestFocus()
-                        } else {
-                            show(Controls.Shelf)
-                        }
-                    }
+                    if (!down) show(Controls.Shelf)
                 }
 
                 else -> {
@@ -921,14 +1031,14 @@ private fun PlayerScreen(
         val chapter = chapters.at(shown)
         // Why playback stopped and what to do about it, over the film and clear of a tabletop's dock.
         val notice: (@Composable () -> Unit)? =
-            if (terminal) {
+            if (terminal && !conversionPending) {
                 {
                     Panel(over = PanelOver.Video, shape = PanelShape.Floating) {
                         Column(
                             Modifier.panelScroll().padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            val cannotShow = state == PlaybackState.CannotShowHdrCorrectly
+                            val incompatibility = state.incompatibleOriginal
                             val failure = state as? PlaybackState.Failed
                             val stoppedAt = remember(state) { now() }
                             val action =
@@ -937,7 +1047,7 @@ private fun PlayerScreen(
                                         ButtonAction("Retry original", retry, PlayerIcons.Refresh, primary = true)
                                     }
 
-                                    cannotShow || failure?.recovery == Recovery.ChooseVersion ||
+                                    incompatibility != null || failure?.recovery == Recovery.ChooseVersion ||
                                         failure?.recovery == Recovery.MissingOriginal -> {
                                         otherVersion?.let { ButtonAction("Play another version", it, primary = true) }
                                     }
@@ -947,8 +1057,7 @@ private fun PlayerScreen(
                                     }
                                 }
                             PlayerText(
-                                when {
-                                    cannotShow -> "This version can’t be shown correctly on this screen"
+                                incompatibility?.description ?: when {
                                     failure?.recovery == Recovery.RetryOriginal -> "Lost connection to the server"
                                     failure?.recovery == Recovery.MissingOriginal -> "Plex can’t find this file"
                                     failure?.recovery == Recovery.ChooseVersion -> "This version couldn’t be decoded"
@@ -956,6 +1065,7 @@ private fun PlayerScreen(
                                 },
                                 style = PlayerTheme.type.headline,
                             )
+                            if (conversionFailure != null) PlayerText(conversionFailure)
                             if (stoppedAt > 0) {
                                 PlayerText("${title.name} · ${time(stoppedAt)}", style = PlayerTheme.type.title)
                             }
@@ -980,6 +1090,7 @@ private fun PlayerScreen(
             overlay =
                 when {
                     videoOnly || terminal -> null
+                    qualityNotice != null && sheet == null -> ({ QualityMessage(qualityNotice) })
                     showStats && controls == Controls.Hidden && !touchLocked -> stats
                     mobileBack != null -> ({ mobileBack.Overlay(touchLocked) })
                     else -> null
@@ -990,6 +1101,25 @@ private fun PlayerScreen(
             notice = notice,
             onTouchClose = exit,
             onCast = onCast,
+            onPictureInPicture = onPictureInPicture,
+            hiddenControls =
+                if (!videoOnly && !terminal && controls == Controls.Hidden) {
+                    {
+                        Box(
+                            Modifier.fillMaxSize().focusRequester(focus).focusable().semantics {
+                                if (!touchLocked) {
+                                    contentDescription = "Show playback controls"
+                                    onClick {
+                                        dock(Target.Play)
+                                        true
+                                    }
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    null
+                },
             touchLocked = touchLocked && !terminal,
             onTouchLockChange = { locked ->
                 mobileBack?.cancel()
@@ -1001,13 +1131,12 @@ private fun PlayerScreen(
                 PlayerGestures(
                     onSwipeDown = onSwipeDown.takeIf { sheet == null },
                     gestureKey = gestureKey,
+                    skips = skips,
                     onTapRelease = { mobileBack?.cancel() },
                     onTap = {
                         if (!terminal) show(if (controls == Controls.Hidden) Controls.Dock else Controls.Hidden)
                     },
-                    onSkip = { forward ->
-                        if (!terminal) seek((now() + if (forward) SKIP_MS else -SKIP_MS).coerceIn(0, title.durationMs))
-                    },
+                    onSkip = skipBy,
                     onScrub = { fraction ->
                         if (!terminal) {
                             val from = scrubFrom ?: now().also { scrubFrom = it }
@@ -1027,10 +1156,7 @@ private fun PlayerScreen(
                 if (shownCue != null) last = shownCue
                 AnimatedVisibility(
                     shownCue != null,
-                    enter =
-                        fadeIn(
-                            PlayerTheme.effects(),
-                        ) + slideInHorizontally(PlayerTheme.defaultSpatial()) { it / 3 },
+                    enter = fadeInFocused() + slideInHorizontally(PlayerTheme.defaultSpatial()) { it / 3 },
                     exit = fadeOut(PlayerTheme.effects()),
                 ) {
                     when (val showing = last) {
@@ -1043,13 +1169,13 @@ private fun PlayerScreen(
                                 UpNextCard(
                                     next,
                                     countdown,
-                                    { still(next) },
+                                    still,
                                     playNext,
                                     dismissCue,
                                     showing.skipCredits?.let { { skip(it) } },
-                                    nextFocus,
-                                    skipCreditsFocus,
-                                ) { skipCreditsFocused = it }
+                                    onUp = { dock(Target.Play) },
+                                    onDown = { show(Controls.Shelf) },
+                                )
                             }
                         }
 
@@ -1059,6 +1185,8 @@ private fun PlayerScreen(
             },
             dock = {
                 val browsing = controls == Controls.Shelf
+                // TV can focus the timeline as the sheet leaves, before the toolbar is measured.
+                val restore = remember(controls) { target }
                 Column(if (browsing && touch()) Modifier.panelScroll() else Modifier) {
                     if (!browsing) {
                         val header by animateFloatAsState(
@@ -1186,7 +1314,12 @@ private fun PlayerScreen(
                                 toggleStats()
                                 show(Controls.Hidden)
                             },
-                            seek,
+                            {
+                                seek(it)
+                                // Keep the dock up while the viewer is still using it.
+                                touched++
+                            },
+                            skipBy,
                             exit,
                         ) {
                             currentPosition
@@ -1207,24 +1340,18 @@ private fun PlayerScreen(
                         }) { dock(target) }
                     }
                 }
-                LaunchedEffect(controls) { if (controls == Controls.Dock) targets.getValue(target).requestFocus() }
+                LaunchedEffect(controls) {
+                    if (controls == Controls.Dock) {
+                        val button = targets.getValue(restore)
+                        if (restore == Target.Timeline) button.requestFocus() else button.requestAnnouncedFocus()
+                    }
+                }
             },
         )
         if (videoOnly) return@Box
         if (terminal) {
-            LaunchedEffect(Unit) { focus.requestFocus() }
+            if (conversionPending) Loading() else LaunchedEffect(focus) { focus.requestFocus() }
         } else if (controls == Controls.Hidden) {
-            Box(
-                Modifier.fillMaxSize().focusRequester(focus).focusable().semantics {
-                    if (!touchLocked) {
-                        contentDescription = "Show playback controls"
-                        onClick {
-                            dock(Target.Play)
-                            true
-                        }
-                    }
-                },
-            )
             if (state == PlaybackState.Loading) Loading()
             // Takes focus back whenever no cue holds it.
             LaunchedEffect(shownCue == null) { if (shownCue == null) focus.requestFocus() }
@@ -1239,75 +1366,136 @@ private fun SkipButton(
     skip: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
+    val label =
+        when (marker) {
+            is Marker.Intro -> "Skip intro"
+            is Marker.Credits -> "Skip credits"
+            is Marker.Commercial -> "Skip adverts"
+        }
     PlayerButton(
-        ButtonAction(if (marker is Marker.Intro) "Skip intro" else "Skip credits", skip, PlayerIcons.SkipNext),
+        ButtonAction(label, skip, PlayerIcons.SkipNext),
         Modifier.focusRequester(focus),
     )
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { focus.requestAnnouncedFocus() }
 }
 
-/** The next episode with its frame, counting down to play it. Play now takes focus, so OK plays it. */
+/** The frame is optional. Play now and Cancel must fit without scrolling sideways. */
 @Composable
 private fun UpNextCard(
     episode: Title,
     countdown: Countdown?,
-    still: @Composable () -> Unit,
+    still: (@Composable (Artwork) -> Unit)?,
     play: () -> Unit,
     cancel: () -> Unit,
     skipCredits: (() -> Unit)?,
-    focus: FocusRequester,
-    skipFocus: FocusRequester,
-    onSkipFocus: (Boolean) -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
 ) {
-    val large = LocalDensity.current.fontScale > 1.3f
+    val number =
+        (episode.kind as? TitleKind.Episode)?.let { kind ->
+            listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
+        }
+    val title = listOfNotNull(number, episode.name).joinToString(" · ")
+    // Keep the live region stable while the visible clock and progress wave change every second.
+    val announcement =
+        remember(title, countdown?.total) {
+            val whenToPlay = countdown?.let { "Plays in ${it.remaining} seconds." } ?: "Play when ready."
+            "Next episode: $title. $whenToPlay"
+        }
+    val density = LocalDensity.current
+    val large = density.fontScale > 1.3f
+    val actions =
+        listOf(
+            ButtonAction("Play now", play, PlayerIcons.Play, primary = true),
+            ButtonAction("Cancel", cancel),
+        )
+    val measurer = rememberTextMeasurer()
+    val label = PlayerTheme.type.label
+    val labels = remember(measurer, label) { actions.sumOf { measurer.measure(it.label, label).size.width } }
+    // Two sets of button padding, the play icon and its spacing, and the connected gap.
+    val rowWidth = 128.dp + with(density) { labels.toDp() }
+    val focus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
     Panel(Modifier.width(if (large) 520.dp else 470.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
-        Row(
-            Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (!large) Box(Modifier.width(144.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) { still() }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PlayerText(
-                    countdown?.let { "Next episode in ${it.remaining} s" } ?: "Next episode",
-                    style = PlayerTheme.type.readout,
-                    color = PlayerTheme.colors.onSurfaceVariant,
-                )
-                val number =
-                    (episode.kind as? TitleKind.Episode)?.let { kind ->
-                        listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" })
-                            .joinToString(" ")
-                            .ifEmpty { null }
+        BoxWithConstraints(Modifier.panelScroll().padding(16.dp)) {
+            val stacked = maxWidth < rowWidth
+            val frame = episode.still?.takeIf { !large && maxWidth >= rowWidth + 160.dp }
+            val aboveSkip = if (stacked) cancelFocus else focus
+
+            // Move only on key release, including when Skip credits returns to the row above it.
+            fun target(button: FocusRequester) =
+                Modifier
+                    .focusRequester(button)
+                    .focusProperties {
+                        if (stacked && button == focus) right = cancelFocus
+                        if (stacked && button == cancelFocus) left = focus
+                    }.onPreviewKeyEvent { event ->
+                        val up = event.key == Key.DirectionUp
+                        if (!up && event.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyUp) {
+                            if (up) {
+                                when {
+                                    button == skipFocus -> aboveSkip.requestFocus()
+                                    stacked && button == cancelFocus -> focus.requestFocus()
+                                    else -> onUp()
+                                }
+                            } else {
+                                when {
+                                    stacked && button == focus -> cancelFocus.requestFocus()
+                                    skipCredits != null -> skipFocus.requestFocus()
+                                    else -> onDown()
+                                }
+                            }
+                        }
+                        true
                     }
-                PlayerText(
-                    listOfNotNull(number, episode.name).joinToString(" · "),
-                    style = PlayerTheme.type.title,
-                    maxLines = 1,
-                )
-                if (countdown != null) {
-                    MediaProgress(
-                        countdown.remaining.toFloat() / countdown.total,
-                        Modifier.padding(top = 4.dp),
-                        active = true,
-                    )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (frame != null && still != null) {
+                    Box(Modifier.width(144.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) { still(frame) }
                 }
-                ButtonGroup(
-                    listOf(
-                        ButtonAction("Play now", play, PlayerIcons.Play, primary = true),
-                        ButtonAction("Cancel", cancel),
-                    ),
-                    Modifier.padding(top = 8.dp).focusRequester(focus),
-                )
-                if (skipCredits != null) {
-                    PlayerButton(
-                        ButtonAction("Skip credits", skipCredits, PlayerIcons.SkipNext),
-                        Modifier.focusRequester(skipFocus).onFocusChanged { onSkipFocus(it.isFocused) },
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PlayerText(
+                        countdown?.let { "Next episode in ${it.remaining} s" } ?: "Next episode",
+                        Modifier.clearAndSetSemantics {},
+                        style = PlayerTheme.type.readout,
+                        color = PlayerTheme.colors.onSurfaceVariant,
                     )
+                    PlayerText(
+                        title,
+                        Modifier.clearAndSetSemantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = announcement
+                        },
+                        style = PlayerTheme.type.title,
+                        maxLines = if (stacked) 2 else 1,
+                    )
+                    if (countdown != null) {
+                        MediaProgress(
+                            countdown.remaining.toFloat() / countdown.total,
+                            Modifier.padding(top = 4.dp).clearAndSetSemantics {},
+                            active = true,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (stacked) {
+                        PlayerButton(actions.first(), target(focus).fillMaxWidth())
+                        PlayerButton(actions.last(), target(cancelFocus).fillMaxWidth())
+                    } else {
+                        ButtonGroup(actions) { target(if (it == 0) focus else cancelFocus) }
+                    }
+                    if (skipCredits != null) {
+                        PlayerButton(
+                            ButtonAction("Skip credits", skipCredits, PlayerIcons.SkipNext),
+                            target(skipFocus).then(if (stacked) Modifier.fillMaxWidth() else Modifier),
+                        )
+                    }
                 }
             }
+            LaunchedEffect(stacked) { focus.requestAnnouncedFocus() }
         }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 private fun endsAt(remainingMs: Long): String =
@@ -1334,12 +1522,15 @@ private fun DockToolbar(
     showStats: Boolean,
     toggleStats: () -> Unit,
     seek: (Long) -> Unit,
+    skip: (forward: Boolean) -> Unit,
     exit: () -> Unit,
     position: () -> Long,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // Reserve the icon buttons first, including Close on TV, even for long track names.
-        val trackSpace = maxWidth - (if (touch()) 360.dp else 412.dp) + if (chapters.isEmpty()) 104.dp else 0.dp
+        val trackSpace = maxWidth - (if (touch()) 464.dp else 412.dp) + if (chapters.isEmpty()) 104.dp else 0.dp
+        // Five 48 dp buttons still fit a 320 dp phone when Play gives up its extra width.
+        val playWidth = if (touch() && maxWidth < 288.dp) 48.dp else 64.dp
         val fontScale = LocalDensity.current.fontScale
         val languageWidth = 64.dp + 60.dp * fontScale
         val compact = trackSpace < maxOf(300.dp, languageWidth * 2)
@@ -1374,7 +1565,9 @@ private fun DockToolbar(
                     )
                 })
             }
-            PlayToggle(playing, toggle, mark(Target.Play).size(width = 64.dp, height = 48.dp))
+            if (touch()) ToolbarButton(PlayerIcons.Back10, null, { skip(false) })
+            PlayToggle(playing, toggle, mark(Target.Play).size(width = playWidth, height = 48.dp))
+            if (touch()) ToolbarButton(PlayerIcons.Forward10, null, { skip(true) })
             if (chapters.isNotEmpty()) {
                 ToolbarButton(PlayerIcons.SkipNext, null, {
                     chapters.getOrNull(chapter + 1)?.let { seek(it.startMs) }
@@ -1382,19 +1575,22 @@ private fun DockToolbar(
             }
         }
         val actions: @Composable () -> Unit = {
-            val audio = tracks.filter { it.audio }
-            val subtitles = tracks.filter { !it.audio }
+            val audio = tracks.firstOrNull { it.audio && it.selected }
+            val subtitles = tracks.firstOrNull { !it.audio && it.selected }?.name() ?: "Off"
+            val audioName = audio?.let { listOfNotNull(it.name(), it.format()).joinToString(" · ") }
             ToolbarButton(
                 PlayerIcons.Audio,
-                if (compact) null else audio.firstOrNull { it.selected }?.audioLabel(showFormat) ?: "Audio",
+                if (compact) null else audio?.audioLabel(showFormat) ?: "Audio",
                 { show(Controls.Audio) },
                 mark(Target.Audio).widthIn(max = audioWidth),
+                contentDescription = "Audio, ${audioName ?: "No track selected"}",
             )
             ToolbarButton(
                 PlayerIcons.Subtitles,
-                if (compact) null else subtitles.firstOrNull { it.selected }?.name() ?: "Off",
+                if (compact) null else subtitles,
                 { show(Controls.Subtitles) },
                 mark(Target.Subtitles).widthIn(max = (trackSpace - audioWidth).coerceIn(48.dp, 200.dp)),
+                contentDescription = "Subtitles, $subtitles",
             )
             ToolbarButton(PlayerIcons.Chapters, null, {
                 show(if (controls == Controls.Shelf) Controls.Dock else Controls.Shelf)
@@ -1502,6 +1698,18 @@ internal fun SeriesAudioPrompt(engine: OriginalPlayback) {
             Locale.forLanguageTag(offer.code).displayLanguage,
             engine.seriesName,
             engine::answerSeriesAudio,
+        )
+    }
+}
+
+@Composable
+private fun ScreenOffQuestion(answer: (Boolean) -> Unit) {
+    DialogPanel("When the screen turns off, what should Shelfskip do?", Modifier.widthIn(max = 400.dp)) {
+        Actions(
+            listOf(
+                ButtonAction("Pause video", { answer(false) }, primary = true),
+                ButtonAction("Keep playing audio", { answer(true) }),
+            ),
         )
     }
 }
@@ -1676,17 +1884,17 @@ private val PlaybackTrack.audio get() = mime?.startsWith("audio/") == true
 
 private fun exampleQualities(): List<StreamQuality> {
     val video = Track.Video(1, null, null, "h264", VideoFormat(1920, 1080, 8, DynamicRange.Sdr))
-    val file = MediaPart("1", "", null, listOf(video), bitrateKbps = 6200)
+    val file = MediaPart("1", "", null, listOf(video), bitrateKbps = 12000)
     return listOf(StreamQuality(file), StreamQuality(file, StreamLimit.HD), StreamQuality(file, StreamLimit.SD))
 }
 
-@Preview(widthDp = 360, heightDp = 420)
+@Preview(widthDp = 360, heightDp = 560)
 @Composable
 private fun QualityPicker() =
     DialogPreview(input = Input.Touch) {
         val choices = exampleQualities()
         PlayerPanel("Quality", {}, action = PanelAction.BackToPlayback) {
-            StreamChoices(choices, choices.first(), remember { FocusRequester() }) {}
+            StreamChoices(choices, choices[1], remember { FocusRequester() }, SLOW_EXAMPLE) {}
         }
     }
 
@@ -1695,8 +1903,74 @@ private fun QualityPicker() =
 private fun QualityFailure() =
     DialogPreview(input = Input.Touch) {
         val choices = exampleQualities()
-        OptionsSheet(Options(), {}, true, {}, choices.first(), choices, failed = true)
+        OptionsSheet(Options(), {}, true, {}, choices[1], choices, failure = "Plex couldn’t open Original (503).")
     }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun ConversionPrompt(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = PlayerTheme(scene.profile, scene.layout) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Example(PlaybackState.Playing, Controls.Hidden, scene.profile, scene.layout)
+        ConversionQuestion(ConversionRule.Compatibility, Incompatibility.Video.description, "Plex") {}
+    }
+}
+
+private const val SLOW_EXAMPLE = "The stream delivered 5 Mbps. Original averages 12 Mbps."
+
+@Preview(widthDp = 360, heightDp = 640)
+@Preview(widthDp = 360, heightDp = 540, fontScale = 1.6f)
+@Preview(widthDp = 915, heightDp = 412)
+@Composable
+private fun AutoQualityPrompt() =
+    DialogPreview(input = Input.Touch) {
+        ConversionQuestion(ConversionRule.AutoQuality, SLOW_EXAMPLE, "Jellyfin") {}
+    }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun ConversionNotice(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = Example(
+    PlaybackState.Playing,
+    Controls.Hidden,
+    scene.profile,
+    scene.layout,
+    qualityNotice = QualityNotice("Up to 720p · Stereo", SLOW_EXAMPLE),
+)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun DirectStreamNotice(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = Example(
+    PlaybackState.Playing,
+    Controls.Hidden,
+    scene.profile,
+    scene.layout,
+    qualityNotice = QualityNotice("Original video and audio", Incompatibility.Container.description),
+)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun AudioConversionNotice() =
+    Example(
+        PlaybackState.Playing,
+        Controls.Hidden,
+        input = Input.Touch,
+        qualityNotice = QualityNotice("Original video · Stereo", Incompatibility.Audio.description),
+    )
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun OriginalNotice() =
+    Example(
+        PlaybackState.Playing,
+        Controls.Hidden,
+        input = Input.Touch,
+        qualityNotice = QualityNotice("Back to Original", "The stream can keep up again."),
+    )
 
 @Composable
 private fun Example(
@@ -1713,6 +1987,11 @@ private fun Example(
     countdown: Countdown? = Countdown(7, 10),
     touchLocked: Boolean = false,
     stats: PlaybackStats? = null,
+    qualityNotice: QualityNotice? = null,
+    conversionFailure: String? = null,
+    subtitles: Boolean = true,
+    chapters: Boolean = true,
+    pip: Boolean = true,
 ) = PlayerTheme(profile, layout, input = input) {
     val scene = @Composable { hue: Float ->
         Box(
@@ -1729,11 +2008,15 @@ private fun Example(
     PlayerScreen(
         state = state,
         controls = controls,
+        qualityNotice = qualityNotice,
+        conversionFailure = conversionFailure,
         showStats = stats != null,
         toggleStats = {},
         stats = { stats?.let { StatsPanel(it, false, 7_800_000_000L, 6240000) } },
         mobileBack = if (input == Input.Touch) remember { MobileBack() } else null,
         onCast = if (input == Input.Touch) ({}) else null,
+        onSwipeDown = if (input == Input.Touch && pip) ({}) else null,
+        onPictureInPicture = if (input == Input.Touch && pip) ({}) else null,
         options = { close ->
             val choices = exampleQualities()
             OptionsSheet(options, {}, input == Input.Touch, close, choices.first(), choices)
@@ -1752,31 +2035,33 @@ private fun Example(
                 PlaybackTrack(0, 0, "audio/true-hd", "en", "Dolby Atmos", true, channels = 8),
                 PlaybackTrack(0, 1, "audio/ac3", "en", null, false, channels = 6),
                 PlaybackTrack(1, 0, "audio/ac3", "en", null, false, channels = 2, commentary = true),
-                PlaybackTrack(2, 0, "application/x-subrip", "en", null, true),
+                PlaybackTrack(2, 0, "application/x-subrip", "en", null, subtitles),
                 PlaybackTrack(3, 0, "application/x-subrip", "en", "SDH", false, sdh = true),
                 PlaybackTrack(4, 0, "application/pgs", "en", null, false, forced = true),
             ),
         chapters =
-            listOf(0, 370, 872, 1385, 1900, 2412, 2935, 3450, 3962, 4518, 5080, 5710).mapIndexed { i, s ->
-                Chapter(
-                    s * 1000L,
-                    listOf(
-                        "Opening",
-                        "The harbour",
-                        "Night ferry",
-                        "Customs",
-                        "The lighthouse",
-                        "Fog",
-                        "Crossing",
-                        "Engine trouble",
-                        "The island",
-                        "The storm",
-                        "Landfall",
-                        "End credits",
-                    )[i],
-                    Artwork("/$i"),
-                )
-            },
+            listOf(0, 370, 872, 1385, 1900, 2412, 2935, 3450, 3962, 4518, 5080, 5710)
+                .mapIndexed { i, s ->
+                    Chapter(
+                        s * 1000L,
+                        listOf(
+                            "Opening",
+                            "The harbour",
+                            "Night ferry",
+                            "Customs",
+                            "The lighthouse",
+                            "Fog",
+                            "Crossing",
+                            "Engine trouble",
+                            "The island",
+                            "The storm",
+                            "Landfall",
+                            "End credits",
+                        )[i],
+                        Artwork("/$i"),
+                    )
+                }.takeIf { chapters }
+                .orEmpty(),
         facts = listOf("2024", "M", "4K", "Dolby Vision Profile 8", "Dolby Atmos"),
         show = {},
         toggle = {},
@@ -1798,6 +2083,7 @@ private fun Example(
                 2580000,
                 0,
                 TitleKind.Episode("Southern Passage", 1, 9),
+                still = Artwork("/next"),
             ),
         countdown = countdown,
         still = { scene(30f) },
@@ -1900,6 +2186,16 @@ private fun PhoneDock() = Example(PlaybackState.Playing, input = Input.Touch)
 @Composable
 private fun NarrowDock() = Example(PlaybackState.Playing, input = Input.Touch)
 
+@Preview(widthDp = 320, heightDp = 568, fontScale = 2f)
+@Preview(widthDp = 640, heightDp = 320)
+@Composable
+private fun DockWithoutChapters() = Example(PlaybackState.Paused, input = Input.Touch, chapters = false, pip = false)
+
+@Preview(widthDp = 320, heightDp = 400)
+@Preview(widthDp = 915, heightDp = 412)
+@Composable
+private fun DockSubtitlesOff() = Example(PlaybackState.Playing, input = Input.Touch, subtitles = false)
+
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable
 private fun PhoneScrubbing() = Example(PlaybackState.Playing, input = Input.Touch, preview = 2_590_000)
@@ -1987,6 +2283,11 @@ private fun SeriesPromptPhone() =
         SeriesAudioQuestion("Japanese", "Harbour Lights") {}
     }
 
+@Preview(widthDp = 360, heightDp = 480, fontScale = 1.6f)
+@Preview(widthDp = 915, heightDp = 412)
+@Composable
+private fun ScreenOffPrompt() = DialogPreview(input = Input.Touch) { ScreenOffQuestion {} }
+
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Tracks(
@@ -2013,6 +2314,18 @@ private fun SkipIntro(
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
+private fun SkipAdverts(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = Example(
+    PlaybackState.Playing,
+    Controls.Hidden,
+    scene.profile,
+    scene.layout,
+    cue = Cue.Skip(Marker.Commercial(570_000, 660_000)),
+)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
 private fun UpNext(
     @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
 ) = Example(
@@ -2030,6 +2343,10 @@ private fun ManualNext(
 ) = Example(PlaybackState.Ended, Controls.Hidden, scene.profile, scene.layout, cue = Cue.UpNext(), countdown = null)
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
+@Preview(widthDp = 320, heightDp = 568)
+@Preview(widthDp = 320, heightDp = 568, fontScale = 2f)
+@Preview(widthDp = 412, heightDp = 915)
+@Preview(widthDp = 640, heightDp = 320, fontScale = 2f)
 @Composable
 private fun TouchNext() =
     Example(
@@ -2038,6 +2355,11 @@ private fun TouchNext() =
         cue = Cue.UpNext(Marker.Credits(6_000_000, 6_240_000, true)),
         input = Input.Touch,
     )
+
+@Preview(widthDp = 320, heightDp = 568, fontScale = 2f)
+@Composable
+private fun TouchManualNext() =
+    Example(PlaybackState.Ended, Controls.Hidden, cue = Cue.UpNext(), input = Input.Touch, countdown = null)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
@@ -2067,10 +2389,19 @@ private fun PhoneMissingOriginal() =
 private fun Failed(
     @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
 ) = Example(
-    PlaybackState.Failed("Decoder unavailable", Recovery.ChooseVersion),
+    PlaybackState.Failed("Decoder unavailable", Recovery.ChooseVersion, Incompatibility.Video),
+    conversionFailure = "Converting would remove your selected subtitles.",
     profile = scene.profile,
     layout = scene.layout,
 )
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun UnsupportedContainer() =
+    Example(
+        PlaybackState.Failed("Unsupported container", Recovery.None, Incompatibility.Container),
+        input = Input.Touch,
+    )
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

@@ -61,6 +61,8 @@ import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.model.ConversionPermission
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
@@ -102,12 +104,14 @@ internal fun SettingsScreen(
     onProfile: (ProfileSetting) -> Unit,
     onPlayback: (PlaybackOutput) -> Unit,
     onQuality: (PlaybackQuality) -> Unit,
+    onConversion: ((ConversionRule, ConversionPermission) -> Unit)?,
     onDownloadQuality: (DownloadQuality) -> Unit,
     userName: String,
     askAtLaunch: Boolean?,
     onAskAtLaunch: () -> Unit,
     onSwitchUser: () -> Unit,
     modifier: Modifier = Modifier,
+    conversionSaveFailed: ConversionRule? = null,
     plex: Boolean = true,
     languages: LanguageDefaults = LanguageDefaults(),
     onLanguages: (LanguageDefaults) -> Unit = {},
@@ -117,6 +121,7 @@ internal fun SettingsScreen(
     onParty: (() -> Unit)? = null,
     onParties: (Boolean) -> Unit = {},
     onAirPlay: ((Boolean) -> Unit)? = null,
+    onPlayWithScreenOff: ((Boolean) -> Unit)? = null,
     onAutoplay: (EpisodeAutoplay) -> Unit = {},
     onIntroSkip: (MarkerSkip) -> Unit = {},
     onCreditsSkip: (MarkerSkip) -> Unit = {},
@@ -166,7 +171,15 @@ internal fun SettingsScreen(
                                     onQuality,
                                     languages,
                                     onLanguages,
+                                    settings.conversion,
+                                    onConversion,
+                                    conversionSaveFailed,
                                 )
+                                if (onPlayWithScreenOff != null) {
+                                    ToggleRow("Play with screen off", settings.playWithScreenOff == true, {
+                                        onPlayWithScreenOff(settings.playWithScreenOff != true)
+                                    })
+                                }
                                 if (onAirPlay != null) {
                                     ToggleRow("AirPlay (experimental)", settings.airPlay, {
                                         onAirPlay(!settings.airPlay)

@@ -2,14 +2,19 @@ package com.sammykins.player.plex
 
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
-import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LibraryChoice
+import com.sammykins.player.model.LibraryFilter
+import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.SavedFile
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.StreamLimit
+import com.sammykins.player.model.StreamProfile
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
@@ -113,7 +118,7 @@ data class HomeUser(
     val updatedAt: Long = 0,
 ) {
     init {
-        require(uuid.matches(Regex("[a-zA-Z0-9_-]{1,64}")) && title.isNotBlank())
+        require(uuid.matches(PlexScope.memberId) && title.isNotBlank())
     }
 }
 
@@ -247,17 +252,22 @@ class PlexAccount internal constructor(
             .decodeFromJsonElement<List<Resource>>(
                 device.call("resources?includeHttps=1&includeRelay=1&includeIPv6=1", token = token),
             ).filter {
-                "server" in
-                    it.provides.split(',')
-            }.map {
+                "server" in it.provides.split(',') && PlexScope.validMachine(it.clientIdentifier)
+            }.groupBy(Resource::clientIdentifier)
+            .map { (machine, resources) ->
+                val first = resources.first()
                 ServerChoice(
-                    it.name,
-                    it.clientIdentifier,
-                    it.connections,
+                    first.name.lines().joinToString(" "),
+                    machine,
+                    resources
+                        .filter {
+                            it.accessToken == first.accessToken
+                        }.flatMap { it.connections }
+                        .distinctBy { it.uri },
                     device,
-                    ServerAccess(it.accessToken ?: token),
+                    ServerAccess(first.accessToken ?: token),
                     this,
-                    refreshAccess = { renewServerAccess(it.clientIdentifier) },
+                    refreshAccess = { renewServerAccess(machine) },
                 )
             }
 }
@@ -278,8 +288,15 @@ class ServerChoice internal constructor(
     private val account: PlexAccount,
     private val refreshAccess: () -> ServerAccess,
 ) {
-    fun connect(storageId: String = identifier): PlexServer {
+    fun connect(storageId: String = identifier): PlexServer = reconnect(storageId, null)
+
+    internal fun reconnect(
+        storageId: String,
+        previous: PlexServer?,
+    ): PlexServer {
+        require(PlexScope.read(storageId)?.machine == identifier)
         val url = reachableAddress()
+        if (previous?.storageId == storageId && previous.base == url) return previous
         return PlexServer(url, device, access, identifier, storageId, account, refreshAccess)
     }
 
@@ -387,7 +404,7 @@ private fun HttpUrl.Builder.titleFields(includeMedia: Boolean = false) =
         .addQueryParameter("excludeElements", if (includeMedia) LIBRARY_EXCLUDES else "Media,$LIBRARY_EXCLUDES")
 
 class PlexServer internal constructor(
-    private val base: HttpUrl,
+    internal val base: HttpUrl,
     private val device: PlexDevice,
     access: ServerAccess,
     val identifier: String,
@@ -470,6 +487,8 @@ class PlexServer internal constructor(
 
     // A cold seek into a converted film can take longer than a normal metadata request.
     val convertedCalls: Call.Factory by lazy { http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build() }
+
+    val liveTv by lazy { PlexLiveTv(base, storageId, convertedCalls) }
 
     /** Preview JPEG from the original's BIF index, when the server generated one. */
     fun frameUrl(
@@ -716,6 +735,12 @@ class PlexServer internal constructor(
                 .rows("Stream")
                 .mapNotNull { row ->
                     val track = row.sidecar() ?: return@mapNotNull null
+                    // An online result replaces text cues in place, outside the native sidecar renderer.
+                    if (track.format != Sidecar.Format.Srt &&
+                        track.format != Sidecar.Format.WebVtt
+                    ) {
+                        return@mapNotNull null
+                    }
                     SubtitleMatch(track, row.text("providerTitle")) {
                         withContext(Dispatchers.IO) {
                             val url = endpoint.newBuilder().addQueryParameter("key", row.text("key")).build()
@@ -740,11 +765,10 @@ class PlexServer internal constructor(
     fun subtitles(part: MediaPart): List<SubtitleSource> = part.sidecars.map(::subtitle)
 
     private fun subtitle(track: Sidecar): SubtitleSource {
-        val extension = if (track.format == Sidecar.Format.Srt) "srt" else "vtt"
         val url =
             base
                 .newBuilder()
-                .encodedPath("/library/streams/${track.id}.$extension")
+                .encodedPath("/library/streams/${track.id}.${track.format.extension}")
                 .addQueryParameter("encoding", "utf-8")
                 .build()
         return SubtitleSource(track) {
@@ -759,42 +783,110 @@ class PlexServer internal constructor(
         }
     }
 
-    fun castConversion(
-        part: MediaPart,
-        quality: DownloadQuality,
-    ): CastConversion {
-        require(quality != DownloadQuality.Original)
-        return CastConversion(http, conversion(part, quality.width, quality.height, quality.kbps, null))
-    }
-
     fun canConvert(
         part: MediaPart,
         limit: StreamLimit,
         audio: Long,
-    ): Boolean = conversion(part, limit.width, limit.height, limit.kbps, audio).accepts(http)
+    ): Boolean = conversion(part, limit, audio).accepts(http)
 
     fun convert(
         part: MediaPart,
-        limit: StreamLimit,
+        profile: StreamProfile,
         audio: Long,
-    ): CastConversion = CastConversion(http, conversion(part, limit.width, limit.height, limit.kbps, audio))
+    ): CastConversion = CastConversion(http, conversion(part, profile, audio))
+
+    private val casting = Any()
+
+    /** Only after Cast is confirmed. PMS ignores IDs in the decision URL in favour of the user's part selection. */
+    fun castConversion(
+        part: MediaPart,
+        profile: StreamProfile,
+        audio: Long,
+        subtitle: Long?,
+    ): CastConversion =
+        synchronized(casting) {
+            val source = conversionSource(part)
+            val request = conversion(part, profile, audio, subtitle, source.index)
+            val before = source.value.selectedTracks()
+            val wanted = PartTracks(audio, subtitle)
+            if (before == wanted) return@synchronized CastConversion(http, request)
+
+            var stream: CastConversion? = null
+            try {
+                selectTracks(part, before, wanted)
+                CastConversion(http, request).also { stream = it }
+            } finally {
+                // The playlist now owns its tracks. Don't undo a later selection made by another client.
+                try {
+                    val current = conversionSource(part).value.selectedTracks()
+                    val restore =
+                        PartTracks(
+                            if (current.audio == wanted.audio) before.audio else current.audio,
+                            if (current.subtitle == wanted.subtitle) before.subtitle else current.subtitle,
+                        )
+                    if (restore != current) selectTracks(part, current, restore)
+                } catch (e: Exception) {
+                    stream?.close()
+                    throw e
+                }
+            }
+        }
+
+    private data class PartTracks(
+        val audio: Long,
+        val subtitle: Long?,
+    )
+
+    private fun JsonObject.selectedTracks(): PartTracks {
+        val streams = rows("Stream").filter { it.text("selected") in setOf("true", "1") }
+        val audio = streams.singleOrNull { it.text("streamType") == "2" } ?: throw ConversionRefused()
+        val subtitles = streams.filter { it.text("streamType") == "3" }
+        if (subtitles.size > 1) throw ConversionRefused()
+
+        fun JsonObject.id() = text("id")?.toLongOrNull() ?: throw ConversionRefused()
+        return PartTracks(audio.id(), subtitles.singleOrNull()?.id())
+    }
+
+    private fun selectTracks(
+        part: MediaPart,
+        from: PartTracks,
+        to: PartTracks,
+    ) {
+        val url =
+            base
+                .newBuilder()
+                .addPathSegments("library/parts")
+                .addPathSegment(part.id)
+                .addQueryParameter("allParts", "0")
+        if (from.audio != to.audio) url.addQueryParameter("audioStreamID", to.audio.toString())
+        if (from.subtitle != to.subtitle) url.addQueryParameter("subtitleStreamID", (to.subtitle ?: 0L).toString())
+        val request =
+            Request
+                .Builder()
+                .url(url.build())
+                .put(ByteArray(0).toRequestBody())
+                .build()
+        http.newCall(request).execute().use { if (!it.isSuccessful) throw ConversionRefused() }
+    }
 
     /** Resolve the server's media index again: the details screen merges and sorts copies. */
+    private fun conversionSource(part: MediaPart): IndexedValue<JsonObject> {
+        val id = part.titleId ?: throw ConversionRefused()
+        val versions = metadata(id).singleOrNull()?.rows("Media").orEmpty()
+        return versions
+            .mapIndexedNotNull { index, version ->
+                val file = version.rows("Part").singleOrNull() ?: return@mapIndexedNotNull null
+                if (file.text("id") == part.id) IndexedValue(index, file) else null
+            }.singleOrNull() ?: throw ConversionRefused()
+    }
+
     private fun conversion(
         part: MediaPart,
-        width: Int,
-        height: Int,
-        kbps: Int,
-        audio: Long?,
-    ): HlsRequest {
-        val id = part.titleId ?: throw ConversionRefused()
-        val index =
-            metadata(id).singleOrNull()?.rows("Media").orEmpty().indexOfFirst {
-                it.rows("Part").singleOrNull()?.text("id") == part.id
-            }
-        if (index < 0) throw ConversionRefused()
-        return HlsRequest(base, device.identifier, id, index, width, height, kbps, audio)
-    }
+        profile: StreamProfile,
+        audio: Long,
+        subtitle: Long? = null,
+        index: Int = conversionSource(part).index,
+    ) = HlsRequest(base, device.identifier, requireNotNull(part.titleId), index, profile, audio, subtitle)
 
     fun partUrl(
         part: MediaPart,
@@ -813,7 +905,7 @@ class PlexServer internal constructor(
         return response?.get("MediaContainer") as? JsonObject ?: throw IOException("Missing Plex media container")
     }
 
-    private fun continueWatchingRows(): List<JsonObject> {
+    private fun continueWatchingCards(): List<JsonObject> {
         val page =
             container(
                 base
@@ -822,7 +914,16 @@ class PlexServer internal constructor(
                     .titleFields(includeMedia = true)
                     .build(),
             )
-        return page.rows("Metadata") + page.rows("Hub").flatMap { it.rows("Metadata") }
+        val rows = page.rows("Metadata") + page.rows("Hub").flatMap { it.rows("Metadata") }
+        val copies =
+            try {
+                rows.numberedCopies { copyIndex("show") }
+            } catch (error: IOException) {
+                if (error is PlexSignInRequired) throw error
+                // An unavailable library index must not hide an otherwise usable shelf.
+                emptyMap()
+            }
+        return rows.map { HomeSnapshot.resumeCard(it, copies[it.text("ratingKey")]) }
     }
 
     fun watchlistTitles(): List<Title> =
@@ -834,7 +935,7 @@ class PlexServer internal constructor(
             ) { addQueryParameter("guid", guids.joinToString(",")) }
         }
 
-    fun continueWatching(): List<Title> = continueWatchingRows().copyGroups().map { it.mergedTitle() }
+    fun continueWatching(): List<Title> = HomeSnapshot.continuingTitles(continueWatchingCards())
 
     /** Fetch a complete snapshot, reporting Continue Watching before fetching the promoted hubs. */
     suspend fun homeSnapshot(
@@ -843,13 +944,8 @@ class PlexServer internal constructor(
     ): HomeSnapshot {
         val (continuing, hub) =
             withContext(Dispatchers.IO) {
-                val rows = continueWatchingRows()
-                rows to
-                    Hub(
-                        "continueWatching",
-                        "Continue Watching",
-                        HomeSnapshot.continuingTitles(rows.map(HomeSnapshot::resumeCard)),
-                    )
+                val cards = continueWatchingCards()
+                cards to Hub("continueWatching", "Continue Watching", HomeSnapshot.continuingTitles(cards))
             }
         onContinueWatching(hub)
         return withContext(Dispatchers.IO) {
@@ -861,7 +957,7 @@ class PlexServer internal constructor(
                 ) {
                     throw error
                 }
-                previous.withContinuing(continuing.map(HomeSnapshot::resumeCard))
+                previous.withContinuing(continuing)
             }
         }
     }
@@ -1086,13 +1182,16 @@ class PlexServer internal constructor(
             )
         }
 
+    private val favourites = LibraryFavourites { account.favouriteLibraries(device, identifier) }
+
     /** Plex favourites first, then combined movie and TV views, Collections and Playlists. */
     fun browseSections(): List<LibrarySection> =
         runBlocking(Dispatchers.IO) {
-            val favourites = async { account.favouriteLibraries(device, identifier) }
+            val refresh = favourites.refresh()
             val playlists = async { playlists().isNotEmpty() }
             // sections() invalidates a stale collection listing before we decide whether to show it.
-            sections().inBrowseOrder(favourites.await()) +
+            val available = sections()
+            val extras =
                 listOfNotNull(
                     LibrarySection(
                         COLLECTIONS,
@@ -1101,6 +1200,7 @@ class PlexServer internal constructor(
                     ).takeIf { collections().isNotEmpty() },
                     LibrarySection(PLAYLISTS, "Playlists", SectionKind.Playlists).takeIf { playlists.await() },
                 )
+            available.inBrowseOrder(favourites.order(refresh)) + extras
         }
 
     private data class Listing(
@@ -1388,13 +1488,69 @@ class PlexServer internal constructor(
 
     /**
      * The episode after [id] in its show: the next in its season, else the first of the next season.
+     * After a file that spans several episodes, that is the one after its last.
      * Specials follow only specials. Null for the last episode or a title that is not an episode.
+     *
+     * Plex can also list one file under each episode it holds. With [played], episodes for which [select] picks
+     * that same whole file are passed over, and so are those listing exactly the files [id] does, whichever copy
+     * plays. One with a [place] to resume, another file or no clear choice is not.
      */
-    fun nextEpisode(id: String): Title? {
+    fun nextEpisode(
+        id: String,
+        played: MediaPart? = null,
+        place: (TitleDetails) -> Long = { it.title.offsetMs },
+        select: (TitleDetails) -> MediaPart? = TitleDetails::onlyPart,
+    ): Title? {
+        var next = episodeAfter(id)
+        while (next != null && played?.wholeFile != null) {
+            val details = details(next.id)
+            val placeMs = place(details)
+            val repeats =
+                select(details)?.repeats(played, placeMs) == true ||
+                    (placeMs <= 0 && details.versions.size > 1 && details.sameFiles(details(id)))
+            if (!repeats) break
+            next = episodeAfter(next.id)
+        }
+        return next
+    }
+
+    /**
+     * Whether [next] would play again the file that [finished] just played. Plex doesn't say which version was
+     * watched, so both must list exactly the same files. False when the server can't be asked.
+     */
+    fun repeats(
+        finished: Title,
+        next: Title,
+    ): Boolean {
+        // One file has one length, so most episodes need no further request.
+        if (!finished.watched || finished.durationMs != next.durationMs) return false
+        return try {
+            val details = details(next.id)
+            details.title.offsetMs <= 0 && details.sameFiles(details(finished.id))
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    /** What to keep with [partId] of [titleId], saved earlier. Null when the server refuses or no longer lists it. */
+    fun savedFile(
+        titleId: String,
+        partId: String,
+    ): SavedFile? {
+        try {
+            val details = details(titleId)
+            val part = details.versions.mapNotNull { it.parts.singleOrNull() }.find { it.id == partId } ?: return null
+            return SavedFile(details.owner(part), part, details.wholeFiles, nextEpisode(titleId, part))
+        } catch (_: PlexHttpException) {
+            return null
+        }
+    }
+
+    private fun episodeAfter(id: String): Title? {
         val episode = metadata(id).single()
         if (episode.text("type") != "episode") return null
         val season = episode.text("parentRatingKey") ?: return null
-        val index = episode.text("index")?.toIntOrNull() ?: return null
+        val index = (episode.title().kind as TitleKind.Episode).let { it.episodeEnd ?: it.episode } ?: return null
         children(season).firstOrNull { ((it.kind as? TitleKind.Episode)?.episode ?: -1) > index }?.let { return it }
         val seasonIndex = episode.text("parentIndex")?.toIntOrNull() ?: return null
         val show = episode.text("grandparentRatingKey") ?: return null
@@ -1559,15 +1715,16 @@ class PlexServer internal constructor(
             try {
                 val url = requireNotNull(base.resolve("/:/prefs/get")).newBuilder().addQueryParameter("id", id).build()
                 val call = http.newCall(Request.Builder().url(url).build())
-                call.timeout().timeout(2, TimeUnit.SECONDS)
+                call.timeout().timeout(4, TimeUnit.SECONDS)
                 call
                     .container()
                     .rows("Setting")
                     .singleOrNull { it.text("id") == id }
                     ?.text("value")
                     ?.toIntOrNull()
-            } catch (_: IOException) {
+            } catch (error: PlexHttpException) {
                 // A shared viewer may not have permission to read preferences.
+                if (error.status != 403 && error.status != 404) throw error
                 null
             } catch (_: IllegalArgumentException) {
                 null
@@ -1581,7 +1738,14 @@ class PlexServer internal constructor(
             val row = records.singleOrNull() ?: throw PlexHttpException(404, conflictingTitle = records.isNotEmpty())
             val key = row.text("ratingKey") ?: throw IOException("Missing Plex title identifier")
             if (key != id) throw PlexHttpException(404, conflictingTitle = true)
-            return row.details(currentCopies(row), completion)
+            val settings =
+                try {
+                    completion
+                } catch (_: IOException) {
+                    // Keep the place without guessing a finish. A failed lazy read retries on the next details call.
+                    null
+                }
+            return row.details(currentCopies(row), settings)
         } catch (_: IllegalArgumentException) {
             // Missing fields and invalid numbers in a successful response are server failures too.
             throw IOException("Invalid Plex title metadata")
@@ -1634,6 +1798,8 @@ class PlexServer internal constructor(
     /**
      * Updates [title] and its copies in other libraries, which also clears their bookmarks. Plex ignores
      * a session's first timeline past 90%, which is what a bookmark synced after being offline sends.
+     *
+     * Copies with one GUID share a play count, so writing through each of them would count one viewing twice.
      */
     fun setWatched(
         title: Title,
@@ -1645,11 +1811,14 @@ class PlexServer internal constructor(
         ) {
             throw IOException("Title changed before updating watched state")
         }
-        val keys = currentCopies(row).map { requireNotNull(it.text("ratingKey")) }
-        val affected =
-            when (title.kind) {
-                is TitleKind.Show, is TitleKind.Season -> {
-                    keys.flatMap { key ->
+        val affected = mutableListOf<String>()
+        val keys = mutableListOf<String>()
+        val shared = mutableSetOf<String>()
+        for (copy in currentCopies(row)) {
+            val key = requireNotNull(copy.text("ratingKey"))
+            val leaves =
+                when (title.kind) {
+                    is TitleKind.Show, is TitleKind.Season -> {
                         val children = if (title.kind is TitleKind.Show) "allLeaves" else "children"
                         val url =
                             base
@@ -1660,14 +1829,22 @@ class PlexServer internal constructor(
                                     children,
                                 ).addQueryParameter("excludeElements", "Media,Image,Role,Genre,Rating")
                                 .build()
-                        container(url).rows("Metadata").map { requireNotNull(it.text("ratingKey")) }
+                        container(url).rows("Metadata")
                     }
-                }
 
-                else -> {
-                    keys
+                    else -> {
+                        listOf(copy)
+                    }
+                }.associate {
+                    val id = requireNotNull(it.text("ratingKey"))
+                    id to (it.text("guid") ?: id)
                 }
-            }
+            affected += leaves.keys
+            // A library can hold episodes the others lack. Write the whole copy only if it repeats none.
+            val fresh = leaves.filterValues { it !in shared }
+            keys += if (fresh.size == leaves.size) listOf(key) else fresh.keys
+            shared += leaves.values
+        }
         val path = if (watched) "/:/scrobble" else "/:/unscrobble"
         for (key in keys) {
             val url =

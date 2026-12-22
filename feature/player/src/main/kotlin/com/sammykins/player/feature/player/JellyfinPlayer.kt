@@ -78,10 +78,13 @@ fun JellyfinPlayer(
     cues: PlaybackCues,
     downloads: Downloads,
     onNext: (NextEpisode) -> Unit,
+    conversion: ConversionControls,
+    screenOff: ScreenOffPlayback,
     modifier: Modifier = Modifier,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
     onOtherVersion: (() -> Unit)? = null,
+    onQueueEnd: (() -> Unit)? = null,
     exit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
@@ -135,6 +138,7 @@ fun JellyfinPlayer(
                             video,
                             saved.stereoHint(),
                             current.originalLanguage,
+                            current.hasAudio,
                         )
                     } else {
                         Original.Stream(
@@ -144,6 +148,7 @@ fun JellyfinPlayer(
                             session.subtitles,
                             video,
                             current.originalLanguage,
+                            hasAudio = current.hasAudio,
                         )
                     }
                 SourceState.Ready(details.copy(title = owner), session, start, original)
@@ -176,13 +181,15 @@ fun JellyfinPlayer(
                     null,
                     part.id,
                     exit,
+                    onEnd = onQueueEnd ?: exit,
                     output = output,
                     pip = pip,
+                    screenOff = screenOff,
                     chapters = version.chapters,
                     facts = state.details.facts(part),
                     cues = cues,
                     loadNext =
-                        if (state.details.title.kind is TitleKind.Episode) {
+                        if (onQueueEnd == null && state.details.title.kind is TitleKind.Episode) {
                             {
                                 withContext(Dispatchers.IO) {
                                     val episode = server.nextEpisode(state.details.title) ?: return@withContext null
@@ -198,17 +205,10 @@ fun JellyfinPlayer(
                     keepsPlace = false,
                     streamPart = part.takeIf { state.original is Original.Stream },
                     streamDetails = state.details.takeIf { state.original is Original.Stream },
+                    conversion = conversion.takeIf { state.original is Original.Stream },
                     onOtherVersion = onOtherVersion.takeIf { state.details.versions.size > 1 },
                     jellyfin = source,
                     cast = cast,
-                    qualities =
-                        if (cast != null &&
-                            state.original is Original.Stream
-                        ) {
-                            server.castQualities(state.details, part)
-                        } else {
-                            emptyList()
-                        },
                 )
             }
         }

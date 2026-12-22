@@ -27,6 +27,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.security.MessageDigest
 
 internal fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
 
@@ -65,14 +66,16 @@ internal fun JsonObject.title(): Title {
 
                 "episode" -> {
                     val showTitleId = text("grandparentRatingKey")?.takeIf(String::isNotBlank)
+                    val start = number("index")
                     TitleKind.Episode(
                         text("grandparentTitle").orEmpty(),
                         number("parentIndex"),
-                        number("index"),
+                        start,
                         // Matched copies in different libraries share the show's Plex GUID.
                         text("grandparentGuid")?.takeIf { it.startsWith("plex://show/") && it.length > 12 }
                             ?: showTitleId,
                         showTitleId = showTitleId,
+                        episodeEnd = number("indexEnd")?.takeIf { start != null && start >= 0 && it > start },
                     )
                 }
 
@@ -127,12 +130,12 @@ internal fun JsonObject.extra() =
 
 internal fun JsonObject.details(
     copies: List<JsonObject>,
-    completion: VideoCompletion,
+    completion: VideoCompletion?,
 ): TitleDetails {
     val titles =
         copies.map { row ->
             val title = row.title()
-            title.copy(completionMs = completion.position(title.durationMs, row.serverMarkers()))
+            title.copy(completionMs = completion?.position(title.durationMs, row.serverMarkers()))
         }
     return TitleDetails(
         title = titles.mergedTitle { it },
@@ -206,6 +209,7 @@ private fun JsonObject.serverMarkers(): List<Marker> =
         when (marker.text("type")) {
             "intro" -> Marker.Intro(start, end)
             "credits" -> Marker.Credits(start, end, marker.flag("final"))
+            "commercial" -> Marker.Commercial(start, end)
             else -> null
         }
     }
@@ -236,6 +240,20 @@ private fun JsonObject.markers(): List<Marker> {
             ?.let { (index, span) -> Marker.Credits(span.first, span.second, final = index == chapters.lastIndex) }
             .takeIf { marked.none { it is Marker.Credits } }
     return (marked + listOfNotNull(intro, credits)).sortedBy { it.startMs }
+}
+
+/**
+ * Plex gives a file listed under two episodes two part IDs, so compare its full path on the server, the time in
+ * its part key, its size and its length. Null for a file split into parts, or when any of them is missing.
+ */
+private fun JsonObject.wholeFile(part: JsonObject): String? {
+    val path = part.text("file")?.takeIf { it.contains('/') || it.contains('\\') } ?: return null
+    val revision = Regex("/library/parts/[^/]+/([0-9]+)/.+").matchEntire(part.text("key").orEmpty())
+    val size = part.text("size")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+    val length = part.text("duration")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+    if (revision == null || rows("Part").size != 1 || text("duration")?.toLongOrNull() != length) return null
+    val identity = listOf(path, revision.groupValues[1], size, length).joinToString("\u0000")
+    return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).toHexString()
 }
 
 private fun JsonObject.version(
@@ -277,6 +295,7 @@ private fun JsonObject.version(
                 durationMs = part.text("duration")?.toLongOrNull() ?: text("duration")?.toLongOrNull(),
                 bitrateKbps = number("bitrate")?.takeIf { it > 0 },
                 sidecars = streams.mapNotNull { it.sidecar() }.distinctBy { it.id },
+                wholeFile = wholeFile(part),
             )
         }
     return MediaVersion(required("id").toLong(), text("container"), parts, library, chapters, markers)
@@ -287,22 +306,13 @@ internal fun JsonObject.sidecar(): Sidecar? {
     val id = text("id")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
     val path = "/library/streams/$id"
     val key = text("key") ?: return null
-    val format =
-        when (text("codec")?.lowercase()) {
-            "srt", "subrip" -> {
-                Sidecar.Format.Srt.takeIf { key == path || key == "$path.srt" }
-            }
-
-            "vtt", "webvtt" -> {
-                Sidecar.Format.WebVtt.takeIf {
-                    key == path || key == "$path.vtt" || key == "$path.webvtt"
-                }
-            }
-
-            else -> {
-                null
-            }
-        } ?: return null
+    val format = Sidecar.Format.fromCodec(text("codec")) ?: return null
+    if (key != path && key != "$path.${format.extension}" &&
+        !(format == Sidecar.Format.WebVtt && key == "$path.webvtt") &&
+        !(format == Sidecar.Format.Smi && key == "$path.sami")
+    ) {
+        return null
+    }
     return Sidecar(
         id,
         format,

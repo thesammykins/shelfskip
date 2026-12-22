@@ -35,6 +35,7 @@ dependencies {
     implementation(projects.feature.details)
     implementation(projects.feature.player)
     implementation(projects.feature.library)
+    implementation(projects.feature.livetv)
     implementation(projects.feature.search)
     implementation(projects.feature.collection)
     implementation(projects.feature.person)

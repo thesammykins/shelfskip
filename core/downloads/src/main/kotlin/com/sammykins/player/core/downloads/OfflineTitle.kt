@@ -3,8 +3,10 @@ package com.sammykins.player.core.downloads
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.SavedFile
 import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
@@ -24,19 +26,30 @@ data class OfflineTitle(
     /** Whether Plex counted it watched when it was saved. */
     val watched: Boolean,
     val episode: OfflineEpisode?,
-    /** The saved version's intro and credits. Empty when it has none or was saved before markers were kept. */
+    /** Empty when the saved version has no markers or was saved before markers were kept. */
     val markers: List<Marker>,
     val completionMs: Long? = null,
-)
+    /** See [MediaPart.wholeFile]. Null when it was saved before this was kept. */
+    val wholeFile: String? = null,
+    /** See [TitleDetails.wholeFiles]. Null unless the title had several. */
+    val files: Set<String>? = null,
+) {
+    /** Whether [other] is this file again, or another copy of a file that both episodes list. */
+    internal fun sameFile(other: OfflineTitle) =
+        (wholeFile != null && wholeFile == other.wholeFile) || (files != null && files == other.files)
+}
 
 data class OfflineEpisode(
     val showId: String,
+    /** Verified copies share a heading, not track preferences or a playback identity. */
+    val groupId: String,
     val show: String,
     val season: Int?,
     /** Null when it was saved before episode numbers were kept. */
     val episode: Int?,
     /** The episode Plex put after this one when it was saved. Null for a last episode or an older download. */
     val next: EpisodeRef?,
+    val episodeEnd: Int? = null,
 )
 
 /** An episode by its title ID and numbers, so a merged copy in another library still matches. */
@@ -48,7 +61,7 @@ data class EpisodeRef(
 
 /**
  * The snapshot metadata for [title], whose part belongs to [titleId]. It must hold no credentials.
- * [next] is the episode after it in its show, and [markers] the saved version's.
+ * [next] is the episode after it in its show, [markers] the saved version's and [files] every version's.
  */
 fun offlineMetadata(
     title: Title,
@@ -56,9 +69,9 @@ fun offlineMetadata(
     markers: List<Marker>,
     next: Title?,
     part: MediaPart,
+    files: Set<String>? = null,
 ): String {
     val episode = title.kind as? TitleKind.Episode
-    val following = (next?.kind as? TitleKind.Episode)
     return JSONObject()
         .put("titleId", titleId)
         .put("guid", title.guid)
@@ -73,6 +86,9 @@ fun offlineMetadata(
                 ?.stereo
                 ?.name,
         ).put("source", part.sourceStamp())
+        .put("audio", part.hasAudio)
+        .put("wholeFile", part.wholeFile)
+        .put("files", files?.stored())
         .put("durationMs", title.durationMs)
         .put("completionMs", title.completionMs)
         .put("offsetMs", title.offsetMs)
@@ -81,6 +97,7 @@ fun offlineMetadata(
         .put("show", episode?.show)
         .put("season", episode?.season)
         .put("episode", episode?.episode)
+        .put("episodeEnd", episode?.episodeEnd)
         .put(
             "roles",
             JSONArray(
@@ -97,21 +114,32 @@ fun offlineMetadata(
             ),
         ).put(
             "next",
-            next?.takeIf { episode != null }?.let {
-                JSONObject().put("titleId", it.id).put("season", following?.season).put("episode", following?.episode)
-            },
+            next?.takeIf { episode != null }?.reference(),
         ).put(
             "markers",
             JSONArray(
                 markers.map { marker ->
+                    val kind =
+                        when (marker) {
+                            is Marker.Intro -> "intro"
+                            is Marker.Credits -> "credits"
+                            is Marker.Commercial -> "commercial"
+                        }
                     JSONObject()
-                        .put("kind", if (marker is Marker.Intro) "intro" else "credits")
+                        .put("kind", kind)
                         .put("startMs", marker.startMs)
                         .put("endMs", marker.endMs)
                         .put("final", (marker as? Marker.Credits)?.final == true)
                 },
             ),
         ).toString()
+}
+
+private fun Set<String>.stored() = takeIf { it.size > 1 }?.let { JSONArray(it.sorted()) }
+
+private fun Title.reference(): JSONObject {
+    val episode = kind as? TitleKind.Episode
+    return JSONObject().put("titleId", id).put("season", episode?.season).put("episode", episode?.episode)
 }
 
 fun MediaPart.sourceStamp(): String =
@@ -126,6 +154,47 @@ private fun OfflineSnapshot.metadata() =
     } catch (_: JSONException) {
         JSONObject()
     }
+
+internal fun OfflineSnapshot.withSeries(ids: List<String>?): String? {
+    val json = metadata()
+    val group = ids?.let { JSONArray(it.sorted()) }
+    if (json.optJSONArray("seriesIds")?.toString() == group?.toString()) return null
+    return json.put("seriesIds", group).toString()
+}
+
+/** Saved before [MediaPart.wholeFile] was kept, or from a file Plex can't identify. */
+internal val Download.lacksFile get() = offlineTitle().run { episode != null && wholeFile == null }
+
+/**
+ * The metadata with [current]'s file, range and next episode, or null when nothing is learned. Only for the very
+ * file that was saved: a replaced file, a rematched title or a renumbered episode keeps what it has.
+ */
+internal fun Download.withFile(current: SavedFile): String? {
+    val json = snapshot.metadata()
+    val episode = current.title.kind as? TitleKind.Episode ?: return null
+    // A conversion's size isn't its source's. The stamp covers the source either way.
+    if (current.part.wholeFile == null ||
+        (part.quality == DownloadQuality.Original && current.part.size != part.size) ||
+        json.opt("source") != current.part.sourceStamp() || json.opt("guid") != current.title.guid ||
+        json.opt("showId") !in listOf(episode.showId, episode.showTitleId) || json.opt("season") != episode.season ||
+        json.opt("episode") != episode.episode
+    ) {
+        return null
+    }
+    return json
+        .put("wholeFile", current.part.wholeFile)
+        .put("files", current.files?.stored())
+        .put("episodeEnd", episode.episodeEnd)
+        .put("next", current.next?.reference())
+        .toString()
+}
+
+private fun JSONObject.groupId(showId: String): String {
+    val ids = optJSONArray("seriesIds") ?: return showId
+    val members = (0 until ids.length()).map { (ids.opt(it) as? String)?.takeIf(String::isNotBlank) ?: return showId }
+    if (showId !in members || members.size < 2 || members.distinct().sorted() != members) return showId
+    return ids.toString()
+}
 
 /** Part IDs can survive a rewrite. Bookmarks and cues, on the other hand, may change between saves. */
 internal fun OfflineSnapshot.sameVersion(
@@ -162,6 +231,9 @@ fun Download.resumableBytes(
 }
 
 fun Download.originalLanguage() = audioLanguage(snapshot.metadata().opt("originalLanguage") as? String)
+
+/** False for a silent film, and for a download saved before this was kept. */
+fun Download.hasAudio() = part.quality == DownloadQuality.Original && snapshot.metadata().opt("audio") == true
 
 fun Download.stereoHint(): StereoLayout? {
     if (part.quality != DownloadQuality.Original) return null
@@ -205,12 +277,14 @@ fun Download.offlineTitle(): OfflineTitle {
         json.text("showId")?.let { showId ->
             OfflineEpisode(
                 showId,
+                json.groupId(showId),
                 json.optString("show"),
                 json.int("season"),
                 json.int("episode"),
                 json.optJSONObject("next")?.let { next ->
                     next.text("titleId")?.let { EpisodeRef(it, next.int("season"), next.int("episode")) }
                 },
+                json.int("episodeEnd")?.takeIf { it > (json.int("episode") ?: Int.MAX_VALUE) },
             )
         }
     val markers = json.optJSONArray("markers") ?: JSONArray()
@@ -222,6 +296,11 @@ fun Download.offlineTitle(): OfflineTitle {
         offsetMs = json.optLong("offsetMs"),
         watched = json.optBoolean("watched"),
         episode = episode,
+        wholeFile = json.text("wholeFile"),
+        files =
+            json.optJSONArray("files")?.let { files ->
+                (0 until files.length()).mapTo(mutableSetOf(), files::optString)
+            },
         markers =
             (0 until markers.length()).mapNotNull { index ->
                 val row = markers.optJSONObject(index) ?: return@mapNotNull null
@@ -231,6 +310,7 @@ fun Download.offlineTitle(): OfflineTitle {
                 when (row.optString("kind")) {
                     "intro" -> Marker.Intro(start, end)
                     "credits" -> Marker.Credits(start, end, row.optBoolean("final"))
+                    "commercial" -> Marker.Commercial(start, end)
                     else -> null
                 }
             },
@@ -240,11 +320,28 @@ fun Download.offlineTitle(): OfflineTitle {
 /**
  * Prefer the consecutive episode if it filled a gap in the snapshot, otherwise the one the snapshot named.
  * A missing episode in between gives null, so a series never skips ahead. The same quality comes first,
- * then the original, then any other conversion.
+ * then the original, then any other conversion. An episode saved from the same whole file is passed over unless
+ * [startMs] says one of its copies has a place to resume. That copy then comes next.
  */
-fun List<Download>.nextEpisode(current: Download): Download? {
-    val episode = current.offlineTitle().episode ?: return null
-    val next = episode.next ?: return null
+fun List<Download>.nextEpisode(
+    current: Download,
+    startMs: (Download) -> Long = { it.offlineTitle().offsetMs },
+): Download? {
+    val played = current.offlineTitle()
+    val passed = mutableSetOf(current.id)
+    var copies = after(current)
+    while (copies.isNotEmpty() && copies.first().offlineTitle().sameFile(played)) {
+        copies.firstOrNull { startMs(it) > 0 }?.let { return it }
+        if (!passed.add(copies.first().id)) return null
+        copies = after(copies.first())
+    }
+    return copies.firstOrNull()
+}
+
+/** The ready copies of the episode after [current], best first. */
+private fun List<Download>.after(current: Download): List<Download> {
+    val episode = current.offlineTitle().episode ?: return emptyList()
+    val next = episode.next
     val ready =
         filter { row ->
             row.id != current.id &&
@@ -259,24 +356,27 @@ fun List<Download>.nextEpisode(current: Download): Download? {
                 else -> 2
             }
         }
-    val consecutive = episode.episode?.plus(1)
+    val consecutive = (episode.episodeEnd ?: episode.episode)?.plus(1)
     if (episode.season != null && consecutive != null &&
-        (next.season != episode.season || (next.episode != null && next.episode > consecutive))
+        // Without a next episode this was the newest when it was saved, so a later save can follow it.
+        (next == null || next.season != episode.season || (next.episode != null && next.episode > consecutive))
     ) {
         ready
             .filter {
                 val saved = it.offlineTitle().episode
-                saved?.showId == episode.showId && saved.season == episode.season && saved.episode == consecutive
-            }.minWithOrNull(quality)
+                saved?.groupId == episode.groupId && saved.season == episode.season && saved.episode == consecutive
+            }.sortedWith(quality)
+            .takeIf { it.isNotEmpty() }
             ?.let { return it }
     }
+    if (next == null) return emptyList()
     return ready
         .filter {
             val saved = it.offlineTitle()
             saved.titleId == next.titleId ||
                 (
-                    next.episode != null && saved.episode?.showId == episode.showId &&
+                    next.episode != null && saved.episode?.groupId == episode.groupId &&
                         saved.episode.season == next.season && saved.episode.episode == next.episode
                 )
-        }.minWithOrNull(quality)
+        }.sortedWith(quality)
 }

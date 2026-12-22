@@ -109,6 +109,7 @@ import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
+import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.DownloadVolume
@@ -192,9 +193,10 @@ internal class DetailsModel(
         if (starting) return
         starting = true
         downloadError = false
+        val details = (state as? DetailsState.Ready)?.details?.takeIf { it.title == title }
         viewModelScope.launch {
             try {
-                downloads.start(request(title, part, quality), snapshot(title, part))
+                downloads.start(request(title, part, quality), snapshot(title, part, details))
             } catch (
                 e: CancellationException,
             ) {
@@ -232,12 +234,16 @@ internal class DetailsModel(
         val (resolved, following) =
             withContext(Dispatchers.IO) {
                 val resolved = details ?: optional { server.details(titleId) }
-                val following = next ?: if (episode) optional { server.nextEpisode(titleId) } else null
+                val following = next ?: if (episode) optional { server.nextEpisode(titleId, part) } else null
                 resolved to following
             }
         val version = resolved?.versions?.firstOrNull { version -> version.parts.any { it.id == part.id } }
         val owner = resolved?.owner(part) ?: title
-        val metadata = offlineMetadata(owner, titleId, version?.markers.orEmpty(), following, part)
+        // Resume follows the latest viewing across copies. Identity and completion belong to the selected file.
+        val viewing = resolved?.title ?: title
+        val saved = owner.copy(offsetMs = viewing.offsetMs.coerceAtMost(owner.durationMs), watched = viewing.watched)
+        val metadata =
+            offlineMetadata(saved, titleId, version?.markers.orEmpty(), following, part, resolved?.wholeFiles)
         return OfflineSnapshot(title.name, metadata, poster)
     }
 
@@ -289,16 +295,15 @@ internal class DetailsModel(
                         seasonSave = SeasonSave.Checking(name, 0, episodes.size)
                         // The same details and version policy Play uses, a few episodes at a time.
                         val calls = Semaphore(4)
-                        val known = mutableMapOf<String, Pair<TitleDetails, Title?>>()
+                        val known = mutableMapOf<String, TitleDetails>()
                         val parts =
                             episodes
-                                .mapIndexed { index, episode ->
+                                .map { episode ->
                                     async {
                                         calls
                                             .withPermit {
                                                 val details = withContext(Dispatchers.IO) { server.details(episode.id) }
-                                                // The list is in Plex's order, so the next row is the next episode.
-                                                known[details.title.id] = details to episodes.getOrNull(index + 1)
+                                                known[details.title.id] = details
                                                 details.title to quality.preferred(details.versions)
                                             }.also { seasonSave = SeasonSave.Checking(name, ++checked, episodes.size) }
                                     }
@@ -318,7 +323,11 @@ internal class DetailsModel(
                                     )
                                 }
                             }
-                        saving = known
+                        saving =
+                            parts.indices.associate { index ->
+                                val title = parts[index].first
+                                title.id to (known.getValue(title.id) to parts.following(index))
+                            }
                         plans.getValue(downloadQuality)
                     } catch (e: CancellationException) {
                         throw e
@@ -512,8 +521,9 @@ internal class DetailsModel(
     /**
      * The episode a show offers, like Plex's On Deck: the one most recently viewed while it is still in
      * progress, else the first unwatched regular episode numbered after it, crossing into the next unfinished
-     * season. Specials come up only when one is in progress. A show never started, or finished, offers its
-     * first regular episode. Reads the last viewed episode and at most two seasons, never the whole series.
+     * season, and past an episode that is the file just finished. Specials come up only when one is in progress.
+     * A show never started, or finished, offers its first regular episode. Reads the last viewed episode and at
+     * most two seasons, never the whole series.
      * Plex's own On Deck is not used: it drops shows untouched for a few weeks, which Bobaflix showed.
      */
     private suspend fun upNext(
@@ -538,11 +548,12 @@ internal class DetailsModel(
                 }
                 val from = lastSeason.takeIf { last != null && it in regular } ?: first
                 val episodes = server.children(seasons[from].id)
-                val after = lastKind?.episode?.takeIf { from == lastSeason } ?: Int.MIN_VALUE
+                val after =
+                    lastKind?.let { it.episodeEnd ?: it.episode }?.takeIf { from == lastSeason } ?: Int.MIN_VALUE
                 episodes
                     .firstOrNull {
                         (it.kind as? TitleKind.Episode)?.episode.let { n -> n != null && n > after } &&
-                            !it.watched
+                            !it.watched && (last == null || !server.repeats(last, it))
                     }?.let { return@withContext UpNext(from, episodes, it) }
                 if (last == null) return@withContext UpNext(from, episodes, episodes.firstOrNull())
                 // The rest of this season is watched or missing: the next season not yet finished.
@@ -774,14 +785,7 @@ fun DetailsRoute(
         Box(modifier) {
             var marking by remember(titleId) { mutableStateOf<Title?>(null) }
             marking?.let { target ->
-                val kind = target.kind
-                WatchedDialog(
-                    if (kind is TitleKind.Season) "${kind.show} · ${target.name}" else target.name,
-                    target.watched,
-                    kind is TitleKind.Show || kind is TitleKind.Season,
-                    { marking = null },
-                    { onWatchChange(target, it) },
-                )
+                MarkTitle(target, onWatchChange) { marking = null }
             }
             DetailsScreen(
                 model.state,
@@ -920,7 +924,7 @@ internal fun DetailsScreen(
     onBack: () -> Unit = {},
     watchlist: ButtonAction? = null,
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
-    onMark: ((Title) -> Unit)? = {},
+    onMark: (Title) -> Unit = {},
     allowDownload: Boolean = true,
     originalOnly: MediaPart? = null,
     restoringExtra: Boolean = false,
@@ -1009,11 +1013,7 @@ internal fun DetailsScreen(
                                     add(ButtonAction("Start over", restart, PlayerIcons.StartOver))
                                 }
                                 val mark = if (title.watched) "Mark unwatched" else "Mark watched"
-                                if (onMark !=
-                                    null
-                                ) {
-                                    add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
-                                }
+                                add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
                                 add(refresh)
                             }
                         TitleActions(title, serverId, choices) { more = false }
@@ -1328,7 +1328,7 @@ private fun TitleActions(
                 picking = false
             }
         } else {
-            MoreActions(title.name, choices, selected, { picking = true }, close)
+            MoreActions(title.name, choices, selected, { picking = true }, close = close)
         }
     }
 }
@@ -1357,8 +1357,9 @@ private fun SeriesLanguageMenu(
 private fun MoreActions(
     name: String,
     choices: List<ButtonAction>,
-    audio: SeriesAudio?,
-    pickAudio: () -> Unit,
+    audio: SeriesAudio? = null,
+    pickAudio: () -> Unit = {},
+    dismissLabel: String = "Back",
     close: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
@@ -1375,8 +1376,10 @@ private fun MoreActions(
                 if (audio == null && i == 0) Modifier.focusRequester(first) else Modifier,
             )
         }
-        PlayerButton(ButtonAction("Back", close, cue = Cue.Back))
-        LaunchedEffect(Unit) { first.requestFocus() }
+        PlayerButton(ButtonAction(dismissLabel, close, cue = Cue.Back))
+        // In touch mode a forced focus leaves a ripple under the first label without the keyboard highlight.
+        val focusOnOpen = showsFocus()
+        LaunchedEffect(Unit) { if (focusOnOpen) first.requestFocus() }
     }
 }
 
@@ -1506,7 +1509,43 @@ private fun TouchSeasons(
     actions: Episodes,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SeasonRow(state, actions)
+        val season = state.seasons.getOrNull(state.season)
+        if (season == null || (actions.mark == null && actions.save == null)) {
+            SeasonRow(state, actions)
+        } else {
+            val button = remember { FocusRequester() }
+            var menu by rememberSaveable(season.id) { mutableStateOf(false) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Leave room for the selected chip and a glimpse of the next, even with large text.
+                val menuWidth = if (state.seasons.size > 1) (maxWidth - 88.dp).coerceAtLeast(48.dp) else maxWidth
+                val compact = maxWidth < 280.dp * LocalDensity.current.fontScale
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.seasons.size > 1) SeasonRow(state, actions, Modifier.weight(1f), compact = compact)
+                    ToolbarButton(
+                        PlayerIcons.More,
+                        season.name,
+                        { menu = true },
+                        Modifier
+                            .focusRequester(button)
+                            .widthIn(max = menuWidth)
+                            .background(PlayerTheme.colors.secondaryContainer, RoundedCornerShape(50)),
+                        contentDescription = "${season.name} actions",
+                    )
+                }
+            }
+            if (menu) {
+                val close: () -> Unit = {
+                    menu = false
+                    button.requestFocus()
+                }
+                PlayerDialog(onDismissRequest = close) {
+                    SeasonActions(state.details.title.name, season, actions, close)
+                }
+            }
+        }
         when {
             state.episodes == null -> Loading()
             state.episodes.isEmpty() -> PlayerText("No episodes")
@@ -1514,19 +1553,50 @@ private fun TouchSeasons(
     }
 }
 
+@Composable
+private fun SeasonActions(
+    show: String,
+    season: Title,
+    actions: Episodes,
+    close: () -> Unit,
+) {
+    val choices =
+        buildList {
+            actions.mark?.let { mark ->
+                val status = if (season.watched) "unwatched" else "watched"
+                add(ButtonAction("Mark ${season.name} $status", { mark(season) }, season.watchIcon, cue = Cue.Open))
+            }
+            actions.save?.let { save ->
+                add(ButtonAction("Download ${season.name}", { save(false) }, PlayerIcons.Download, cue = Cue.Open))
+            }
+        }
+    MoreActions("$show · ${season.name}", choices, dismissLabel = "Cancel", close = close)
+}
+
 /** When the chosen season is empty, the remote returns to its chip or the lone season's download button. */
 @Composable
 private fun SeasonRow(
     state: DetailsState.Ready,
     actions: Episodes,
+    modifier: Modifier = Modifier,
     fallback: FocusRequester? = null,
+    compact: Boolean = false,
 ) {
     if (state.seasons.isEmpty()) return
     // Leave the previous season in sight and the selected chip clear of the edge fade.
-    val row = rememberLazyListState(initialFirstVisibleItemIndex = (state.season - 1).coerceAtLeast(0))
+    val peek = with(LocalDensity.current) { (if (compact) 8.dp else 12.dp).roundToPx() }
+    val row =
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = if (fallback == null) state.season else (state.season - 1).coerceAtLeast(0),
+            initialFirstVisibleItemScrollOffset = if (fallback == null && state.season > 0) -peek else 0,
+        )
+    if (fallback == null) {
+        // Selecting Season 10 widens both the chip and the menu. Scroll against their new widths.
+        LaunchedEffect(state.season, compact) { row.scrollToItem(state.season, -peek) }
+    }
     val focus = if (fallback != null) Modifier.focusRequester(fallback) else Modifier
     LazyRow(
-        modifier = Modifier.frostedEdges(row),
+        modifier = if (compact) modifier else modifier.frostedEdges(row),
         state = row,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1535,11 +1605,25 @@ private fun SeasonRow(
         if (state.seasons.size > 1 || actions.save == null) {
             itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
                 val selected = index == state.season
-                FilterChip(season.name, selected, { actions.select(index) }, if (selected) focus else Modifier)
+                val number = (season.kind as? TitleKind.Season)?.index
+                FilterChip(
+                    label =
+                        if (compact && number != null &&
+                            season.name == "Season $number"
+                        ) {
+                            "$number"
+                        } else {
+                            season.name
+                        },
+                    spokenLabel = season.name,
+                    selected = selected,
+                    onClick = { actions.select(index) },
+                    modifier = if (selected) focus else Modifier,
+                    horizontalPadding = if (compact) 8.dp else 16.dp,
+                )
             }
-        } else if (fallback == null) {
-            item(key = "name") { PlayerText(state.seasons.single().name, style = PlayerTheme.type.headline) }
         }
+        if (fallback == null) return@LazyRow
         if (actions.mark != null) item(key = "mark") { SeasonWatchButton(state, actions) }
         if (actions.save != null) {
             item(key = "download") {
@@ -1610,6 +1694,22 @@ private fun SeasonWatchButton(
     ToolbarButton(season.watchIcon, if (season.watched) "Mark season unwatched" else "Mark season watched", {
         actions.mark?.invoke(season)
     })
+}
+
+@Composable
+internal fun MarkTitle(
+    target: Title,
+    onChange: suspend (Title, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val kind = target.kind
+    WatchedDialog(
+        if (kind is TitleKind.Season) "${kind.show} · ${target.name}" else target.name,
+        target.watched,
+        kind is TitleKind.Show || kind is TitleKind.Season,
+        onDismiss,
+        { onChange(target, it) },
+    )
 }
 
 /** What the show page does with its seasons and episodes. OK opens an episode; holding OK plays it. */
@@ -1891,7 +1991,7 @@ private fun EpisodePicker(
     var focused by remember { mutableStateOf<Title?>(null) }
     var placed by remember { mutableStateOf(restoringExtra) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SeasonRow(state, actions, fallback)
+        SeasonRow(state, actions, fallback = fallback)
         when (val episodes = state.episodes) {
             null -> {
                 Loading()
@@ -2274,6 +2374,37 @@ private fun DetailsFoldOpen() = Example(movieExample, input = Input.Touch)
 @Preview(device = "id:pixel_9")
 @Composable
 private fun DetailsShowPhone() = Example(showExample, input = Input.Touch, membership = Membership.Listed)
+
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
+@Preview(widthDp = 411, heightDp = 480)
+@Composable
+private fun SeasonMenuPhone() =
+    DialogPreview(input = Input.Touch) {
+        SeasonActions("Harbour Lights", showExample.seasons[1], Episodes()) {}
+    }
+
+private val tenSeasons =
+    (1..10).map { Title("s$it", "Season $it", 0, 0, TitleKind.Season("Harbour Lights", it, "show")) }
+
+@Preview(widthDp = 320, heightDp = 300)
+@Preview(widthDp = 320, heightDp = 300, fontScale = 2f)
+@Composable
+private fun SeasonControlsPhone() =
+    PlayerTheme(input = Input.Touch) {
+        PlayerBackground {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                TouchSeasons(showExample, Episodes())
+                TouchSeasons(showExample.copy(seasons = tenSeasons, season = 9), Episodes())
+                TouchSeasons(showExample.copy(seasons = showExample.seasons.take(1), season = 0), Episodes())
+                TouchSeasons(showExample, Episodes(mark = null, save = null))
+            }
+        }
+    }
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun DetailsTenSeasonsPhone() =
+    Example(showExample.copy(seasons = tenSeasons), input = Input.Touch, membership = Membership.Listed)
 
 @Preview(device = "id:tv_1080p")
 @Composable

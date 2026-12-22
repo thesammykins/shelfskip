@@ -16,11 +16,18 @@ internal const val SIDECAR_PREFIX = "sidecar:"
 
 private val Sidecar.uri get() = Uri.parse("$SIDECAR_PREFIX$id")
 
+private val Sidecar.mime get() =
+    when (format) {
+        Sidecar.Format.Ass, Sidecar.Format.Ssa -> MimeTypes.TEXT_SSA
+        Sidecar.Format.Srt -> MimeTypes.APPLICATION_SUBRIP
+        Sidecar.Format.WebVtt, Sidecar.Format.Smi -> MimeTypes.TEXT_VTT
+    }
+
 internal fun Sidecar.configuration(): MediaItem.SubtitleConfiguration =
     MediaItem.SubtitleConfiguration
         .Builder(uri)
         .setId(uri.toString())
-        .setMimeType(if (format == Sidecar.Format.Srt) MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT)
+        .setMimeType(mime)
         .setLabel(label)
         .setLanguage(language)
         .setSelectionFlags(if (forced) C.SELECTION_FLAG_FORCED else 0)
@@ -42,7 +49,12 @@ internal fun DataSource.Factory.withSidecars(subtitles: List<SubtitleSource>): D
                     if (subtitle == null) {
                         video
                     } else {
-                        val empty = if (subtitle.track.format == Sidecar.Format.WebVtt) "WEBVTT\n\n" else "\n"
+                        val empty =
+                            when (subtitle.track.mime) {
+                                MimeTypes.TEXT_SSA -> "[Script Info]\nScriptType: v4.00+\n[Events]\n"
+                                MimeTypes.TEXT_VTT -> "WEBVTT\n\n"
+                                else -> "\n"
+                            }
                         ByteArrayDataSource(subtitle.read() ?: empty.toByteArray())
                     }
                 return current.open(dataSpec)

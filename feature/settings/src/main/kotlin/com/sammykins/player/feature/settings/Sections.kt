@@ -40,11 +40,14 @@ import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.model.ConversionPermission
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.StreamConversion
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.PlaybackOutput
@@ -63,6 +66,9 @@ internal fun PlaybackSection(
     onQuality: (PlaybackQuality) -> Unit,
     languages: LanguageDefaults,
     onLanguages: (LanguageDefaults) -> Unit,
+    conversion: StreamConversion,
+    onConversion: ((ConversionRule, ConversionPermission) -> Unit)?,
+    saveFailed: ConversionRule? = null,
 ) {
     val options = { listOf(Resolution.SD, Resolution.HD, Resolution.FULL_HD, Resolution.UHD) }
     Picker("Highest quality", quality.highest, options, ::qualityLabel) {
@@ -70,6 +76,19 @@ internal fun PlaybackSection(
     }
     Picker("Lowest quality", quality.lowest, options, ::qualityLabel) {
         onQuality(PlaybackQuality(it, minOf(it, quality.highest)))
+    }
+    if (onConversion != null) {
+        for (rule in ConversionRule.entries) {
+            val title =
+                when (rule) {
+                    ConversionRule.Compatibility -> "Convert if Original fails"
+                    ConversionRule.AutoQuality -> "Auto quality"
+                }
+            Picker(title, conversion[rule], { ConversionPermission.entries }, {
+                if (it == ConversionPermission.Ask) "Ask first" else it.name
+            }) { onConversion(rule, it) }
+            if (saveFailed == rule) PlayerText("Couldn’t save this choice. Try again.")
+        }
     }
     Picker("Speed", playback.speed, { PlaybackSpeed.entries }, { "${it.rate.toString().removeSuffix(".0")}×" }) {
         onPlayback(playback.copy(speed = it))

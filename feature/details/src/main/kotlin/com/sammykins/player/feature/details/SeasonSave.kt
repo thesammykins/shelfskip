@@ -7,6 +7,7 @@ import com.sammykins.player.core.downloads.resumableBytes
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleKind
 
 /** Saving the chosen season or the whole show: what it would queue, worked out before anything starts. */
 internal sealed interface SeasonSave {
@@ -57,6 +58,20 @@ internal sealed interface SeasonSave {
             }
         }
     }
+}
+
+/** What to play after row [index] of a list in viewing order, past any episodes that row's file already plays. */
+internal fun List<Pair<Title, MediaPart?>>.following(index: Int): Title? {
+    val (title, file) = this[index]
+    val current = title.kind as? TitleKind.Episode
+    val end = current?.episodeEnd
+    return drop(index + 1)
+        .firstOrNull { (next, part) ->
+            val later = next.kind as? TitleKind.Episode
+            val number = later?.episode
+            val covered = end != null && number != null && later.season == current.season && number <= end
+            !covered && part?.repeats(file, next.offsetMs) != true
+        }?.first
 }
 
 /**

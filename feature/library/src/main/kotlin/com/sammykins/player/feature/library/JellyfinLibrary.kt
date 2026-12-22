@@ -1,47 +1,64 @@
 package com.sammykins.player.feature.library
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.NavDestination
-import com.sammykins.player.core.designsystem.PlayerIcons
+import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.feature.library.LibraryState.Browse
 import com.sammykins.player.feature.library.LibraryState.More
 import com.sammykins.player.feature.library.LibraryState.Page
 import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.LibraryListing
+import com.sammykins.player.jellyfin.browseSections
+import com.sammykins.player.jellyfin.groupSize
+import com.sammykins.player.jellyfin.libraryChoices
+import com.sammykins.player.jellyfin.liveChannels
+import com.sammykins.player.jellyfin.watchSeasons
+import com.sammykins.player.model.Destination
+import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.destination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 
-private class JellyfinLibraryModel(
+internal class JellyfinLibraryModel(
     private val server: Jellyfin,
+    context: Context,
 ) : ViewModel() {
+    private val preferences = context.getSharedPreferences("library-${server.storageId}", Context.MODE_PRIVATE)
     var state by mutableStateOf<LibraryState>(LibraryState.Loading)
+        private set
     var restore: String? = null
+    val sizes = GroupSizes(server::groupSize)
     private var request: Job? = null
+    private var fetchAhead = FetchAhead()
+    private lateinit var listing: LibraryListing
+    private var lastPage = 0
 
-    init {
-        refresh()
-    }
-
-    fun refresh() {
-        val selected = (state as? Browse)?.section?.id
+    fun refresh(): Job {
+        val previous = state as? Browse
         request?.cancel()
-        state = LibraryState.Loading
-        request =
-            viewModelScope.launch {
-                val sections = withContext(Dispatchers.IO) { runCatching { server.libraries() }.getOrNull() }
+        if (previous == null) state = LibraryState.Loading
+        return viewModelScope
+            .launch {
+                val sections = withContext(Dispatchers.IO) { runCatching { server.browseSections() }.getOrNull() }
                 when {
                     sections == null -> {
                         state = LibraryState.Error
@@ -52,73 +69,114 @@ private class JellyfinLibraryModel(
                     }
 
                     else -> {
-                        val current = sections.find { it.id == selected } ?: sections.first()
-                        load(Browse(sections, current, Page.Loading))
+                        val id = previous?.section?.id ?: preferences.all["lastSection"]
+                        val section = sections.find { it.id == id } ?: sections.first()
+                        val same = previous?.takeIf { it.section == section }
+                        if (same == null) restore = null
+                        val query = preferences.query(section.id)
+                        val browse = Browse(sections, section, same?.page ?: Page.Loading, query)
+                        load(browse, through = if (same == null) 0 else lastPage)
                     }
                 }
-            }
+            }.also { request = it }
     }
 
     fun select(section: LibrarySection) {
         val browse = state as? Browse ?: return
+        if (section == browse.section || section !in browse.sections) return
+        preferences.edit { putString("lastSection", section.id) }
+        open(browse.copy(section = section, query = preferences.query(section.id)))
+    }
+
+    fun applyQuery(query: LibraryQuery) {
+        val browse = state as? Browse ?: return
+        if (browse.query == query) return
+        preferences.save(browse.section.id, query)
+        open(browse.copy(query = query))
+    }
+
+    private fun open(browse: Browse) {
         request?.cancel()
         restore = null
-        request = viewModelScope.launch { load(browse.copy(section = section, page = Page.Loading)) }
+        request = viewModelScope.launch { load(browse.copy(page = Page.Loading)) }
     }
 
-    suspend fun refreshOpenedTitle() {
-        val id = restore ?: return
-        val title = withContext(Dispatchers.IO) { runCatching { server.details(id).title }.getOrNull() } ?: return
-        val browse = state as? Browse ?: return
-        val page = browse.page as? Page.Titles ?: return
-        if (restore ==
-            id
-        ) {
-            state = browse.copy(page = page.copy(items = page.items.map { if (it.id == id) title else it }))
-        }
+    fun onViewport(
+        last: Int,
+        columns: Int,
+    ) {
+        val page = (state as? Browse)?.page as? Page.Titles ?: return
+        if (page.more is More.Available && fetchAhead.approaching(last, columns, page.items.lastIndex)) more()
     }
 
-    fun more(last: Int? = null) {
+    fun more() {
+        if (request?.isActive == true) return
         val browse = state as? Browse ?: return
-        if (last == null && browse.page == Page.Error) {
-            select(browse.section)
+        if (browse.page == Page.Error) {
+            open(browse)
             return
         }
         val page = browse.page as? Page.Titles ?: return
         val offset =
             when (val more = page.more) {
                 is More.Available -> more.offset
-                is More.Error -> if (last == null) more.offset else return
+                is More.Error -> more.offset
                 else -> return
             }
-        if (last == null || last >= page.items.size - 16) request = viewModelScope.launch { load(browse, offset) }
+        request = viewModelScope.launch { load(browse, offset) }
     }
 
     private suspend fun load(
         browse: Browse,
         start: Int = 0,
+        through: Int = 0,
     ) {
-        val current = browse.page as? Page.Titles
-        state = browse.copy(page = current?.copy(more = More.Loading(start)) ?: Page.Loading)
-        val result = withContext(Dispatchers.IO) { runCatching { server.browse(browse.section, start) }.getOrNull() }
-        val previous = (state as Browse).page as? Page.Titles
+        val previous = (browse.page as? Page.Titles).takeIf { start > 0 }
+        if (start == 0) {
+            sizes.clear()
+            fetchAhead = FetchAhead()
+            listing = LibraryListing(server, browse.section, browse.query)
+            lastPage = 0
+        }
+        state = browse.copy(page = previous?.copy(more = More.Loading(start)) ?: browse.page)
+        val current = listing
+        val started = TimeSource.Monotonic.markNow()
+        var offset = start
         val page =
-            when {
-                result == null -> {
+            try {
+                withContext(Dispatchers.IO) {
+                    // A watched change can reorder or remove a title on any page, not just the one we left.
+                    val titles = previous?.items.orEmpty().toMutableList()
+                    var result = current.page(offset)
+                    titles.addAll(result.titles)
+                    while ((result.nextIndex ?: Int.MAX_VALUE) <= through) {
+                        ensureActive()
+                        offset = requireNotNull(result.nextIndex)
+                        result = current.page(offset)
+                        titles.addAll(result.titles)
+                    }
+                    if (titles.isEmpty()) {
+                        Page.Empty
+                    } else {
+                        Page.Titles(
+                            titles.distinctBy { it.id },
+                            result.nextIndex?.let { More.Available(it) } ?: More.End,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is JellyfinError && e.status in 400..499) {
+                    Page.Error
+                } else {
                     previous?.copy(more = More.Error(start)) ?: Page.Error
                 }
-
-                previous == null && result.titles.isEmpty() -> {
-                    Page.Empty
-                }
-
-                else -> {
-                    Page.Titles(
-                        (previous?.items.orEmpty() + result.titles).distinctBy { it.id },
-                        result.nextIndex?.let { More.Available(it) } ?: More.End,
-                    )
-                }
             }
+        if (page is Page.Titles && page.more !is More.Error) {
+            fetchAhead.loaded(started.elapsedNow())
+            lastPage = offset
+        }
         state = browse.copy(page = page)
     }
 }
@@ -128,29 +186,39 @@ fun JellyfinLibrary(
     server: Jellyfin,
     destinations: List<NavDestination>,
     onSelect: (Int) -> Unit,
-    open: (String) -> Unit,
+    open: (Destination) -> Unit,
+    playbackRevision: Int,
+    onWatchChange: suspend (Title, Boolean) -> Unit,
+    onLiveTv: () -> Unit,
 ) {
-    val model = viewModel { JellyfinLibraryModel(server) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.refreshOpenedTitle() }
-    }
+    val context = LocalContext.current.applicationContext
+    val model = viewModel(key = server.storageId) { JellyfinLibraryModel(server, context) }
+    LaunchedEffect(model, playbackRevision) { model.refresh() }
+    val restore = remember(model) { model.restore }
+    var held by remember(model) { mutableStateOf<Title?>(null) }
+    held?.let { LibraryWatched(server::watchSeasons, it, onWatchChange) { held = null } }
     LibraryScreen(
         model.state,
         destinations,
         1,
         onSelect,
         model::select,
-        { last, _ -> model.more(last) },
-        { model.more() },
-        model::refresh,
-        model.restore,
+        model::onViewport,
+        model::more,
+        { model.refresh() },
+        restore,
         { art, w, h -> server.artworkUrl(art, w, h).toString() },
-        refresh = ButtonAction("Refresh library", model::refresh, PlayerIcons.Refresh, iconOnly = true),
-        onApply = null,
-        onHold = null,
-    ) {
-        model.restore = it.id
-        open(it.id)
+        groupSize = { model.sizes.get(it.id) },
+        countsRevision = model.sizes.revision,
+        refresh = refreshAction("library") { model.refresh().join() },
+        onApply = model::applyQuery,
+        onHold = { held = it },
+        onLiveTv = liveEntry(server, onLiveTv) { server.liveChannels().isNotEmpty() },
+        choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
+    ) { title ->
+        title.destination?.let {
+            model.restore = title.id
+            open(it)
+        }
     }
 }

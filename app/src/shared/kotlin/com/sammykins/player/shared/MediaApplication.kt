@@ -78,7 +78,7 @@ abstract class MediaApplication :
     override fun newImageLoader(context: Context): ImageLoader {
         val calls =
             Call.Factory { request ->
-                artworkServer?.takeIf { it.ownsArtwork(request.url) }?.calls?.newCall(request)
+                artworkServer?.let { session.directory?.artworkServer(request.url) }?.calls?.newCall(request)
                     ?: jellyfinArtwork?.takeIf { it.ownsArtwork(request.url) }?.calls?.newCall(request)
                     ?: throw IOException("Artwork server is not connected")
             }
@@ -242,7 +242,10 @@ abstract class MediaApplication :
             if (target != original || saved.optString("source") != part.sourceStamp() ||
                 failedKey != null
             ) {
-                val fresh = JSONObject(offlineMetadata(title, title.id, version.markers, null, part))
+                val fresh =
+                    JSONObject(
+                        offlineMetadata(title, title.id, version.markers, null, part, found.details.wholeFiles),
+                    )
                 fresh.put("next", saved.optJSONObject("next"))
                 Replacement(target, snapshot.copy(title = title.name, metadataJson = fresh.toString()))
             } else {

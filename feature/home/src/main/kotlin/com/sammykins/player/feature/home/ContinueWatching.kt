@@ -167,7 +167,7 @@ internal fun ContinueWatching(
     requestFocus: (() -> Unit)? = null,
 ) {
     var picked by rememberSaveable { mutableStateOf(restore?.titleId) }
-    val index = titles.indexOfFirst { it.id == picked }.takeIf { it >= 0 } ?: restore?.indexIn(titles) ?: 0
+    val index = titles.indexOfFirst { it.cardId == picked }.takeIf { it >= 0 } ?: restore?.indexIn(titles) ?: 0
     val isTouch = touch()
     val density = LocalDensity.current
     val large = density.fontScale > 1.3f
@@ -190,7 +190,7 @@ internal fun ContinueWatching(
                 modifier = Modifier.fillMaxWidth().height(height),
                 contentPadding = PaddingValues(end = peek),
                 pageSpacing = 8.dp,
-                key = { titles[it].id },
+                key = { titles[it].cardId },
                 flingBehavior =
                     PagerDefaults.flingBehavior(
                         pager,
@@ -205,15 +205,15 @@ internal fun ContinueWatching(
                     derivedStateOf { !pager.isScrollInProgress && pager.settledPage == page }
                 }
                 if (selected) {
-                    LaunchedEffect(title.id, source, active, page) {
+                    LaunchedEffect(title.cardId, source, active, page) {
                         if (pager.currentPage != page) return@LaunchedEffect
-                        if (picked != title.id) {
-                            if (picked != null || active) select(title.id, null)
-                            picked = title.id
+                        if (picked != title.cardId) {
+                            if (picked != null || active) select(title.cardId, null)
+                            picked = title.cardId
                         }
                         if (active) {
                             snapshotFlow { bitmap }.collect {
-                                if (pager.currentPage == page) select(title.id, it)
+                                if (pager.currentPage == page) select(title.cardId, it)
                             }
                         }
                     }
@@ -225,7 +225,11 @@ internal fun ContinueWatching(
                     CatalogThumbnail(
                         source,
                         { bitmap = it },
-                        Modifier.openingArtwork(firstFrame.takeIf { selected }, title.id, expanded = true) { bitmap },
+                        Modifier.openingArtwork(
+                            firstFrame.takeIf { selected },
+                            title.cardId,
+                            expanded = true,
+                        ) { bitmap },
                         cacheOnly = cacheOnly,
                     )
                     ContinueOverlay(
@@ -260,7 +264,7 @@ internal fun ContinueWatching(
         var infoFocused by remember { mutableStateOf(false) }
         // The TV pivot follows the button on Down. Reveal the same full card as on Back.
         LaunchedEffect(focused, infoFocused, window) { if (focused) reveal.bringIntoView() }
-        LaunchedEffect(focused, current.id) {
+        LaunchedEffect(focused, current.cardId) {
             if (focused) {
                 val tag = "PlayerFocus"
                 if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "home")
@@ -271,8 +275,8 @@ internal fun ContinueWatching(
             title: Title,
             image: ImageBitmap? = null,
         ) {
-            picked = title.id
-            select(title.id, image)
+            picked = title.cardId
+            select(title.cardId, image)
         }
 
         fun neighbour(direction: Int) = titles[(index + direction + titles.size) % titles.size]
@@ -298,7 +302,7 @@ internal fun ContinueWatching(
         val queue = remember(titles, index) { titles.drop(index + 1) + titles.take(index) }
         LaunchedEffect(requestFocus != null, window) {
             val markPlaced = placed ?: return@LaunchedEffect
-            val target = if (playable && returnToInfo == current.id) info else play
+            val target = if (playable && returnToInfo == current.cardId) info else play
             // Try immediately, but don't spend the entry request before the window owns focus.
             val granted = target.requestFocus()
             if (!granted || !owner.isWindowFocused) {
@@ -355,13 +359,13 @@ internal fun ContinueWatching(
             } else {
                 val size = with(density) { IntSize(maxOf(width, cardWidth).roundToPx(), height.roundToPx()) }
                 pool.associate { title ->
-                    key(title.id) {
+                    key(title.cardId) {
                         val source = remember(title, artwork) { title.thumbnail(true, artwork) }
-                        title.id to rememberCatalogStill(source, size, cacheOnly)
+                        title.cardId to rememberCatalogStill(source, size, cacheOnly)
                     }
                 }
             }
-        val hero = stills[current.id]
+        val hero = stills[current.cardId]
         Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier
@@ -385,7 +389,7 @@ internal fun ContinueWatching(
                         if (queue.isEmpty() || (step < 0 && index == 0)) return@onPreviewKeyEvent false
                         if (it.type == KeyEventType.KeyDown) {
                             val title = neighbour(step)
-                            choose(title, stills[title.id]?.image)
+                            choose(title, stills[title.cardId]?.image)
                             feedback.move(it)
                         }
                         true
@@ -394,13 +398,13 @@ internal fun ContinueWatching(
             ) {
                 if (hero != null) {
                     if (active || focused) {
-                        LaunchedEffect(current.id, hero) {
-                            snapshotFlow { hero.image }.collect { select(current.id, it) }
+                        LaunchedEffect(current.cardId, hero) {
+                            snapshotFlow { hero.image }.collect { select(current.cardId, it) }
                         }
                     }
                     CatalogThumbnail(
                         hero,
-                        Modifier.openingArtwork(firstFrame, current.id, expanded = true) { hero.image },
+                        Modifier.openingArtwork(firstFrame, current.cardId, expanded = true) { hero.image },
                     )
                 } else {
                     val url = remember(current, artwork) { current.thumbnail(true, artwork) }
@@ -409,15 +413,15 @@ internal fun ContinueWatching(
                         var image by remember(source) { mutableStateOf<ImageBitmap?>(null) }
                         val selected = source == url
                         if (selected && (active || focused)) {
-                            LaunchedEffect(current.id, source) {
-                                snapshotFlow { image }.collect { select(current.id, it) }
+                            LaunchedEffect(current.cardId, source) {
+                                snapshotFlow { image }.collect { select(current.cardId, it) }
                             }
                         }
                         val frame = if (selected) firstFrame else null
                         CatalogThumbnail(
                             source,
                             { image = it },
-                            Modifier.openingArtwork(frame, current.id, expanded = true) { image },
+                            Modifier.openingArtwork(frame, current.cardId, expanded = true) { image },
                             cacheOnly = cacheOnly,
                         )
                     }
@@ -433,7 +437,7 @@ internal fun ContinueWatching(
                     }
                 }
                 ContinueOverlay(current, width, height, onOpen, onResume, onInfo = { title ->
-                    returnToInfo = title.id
+                    returnToInfo = title.cardId
                     onOpen(title)
                 }) { primary ->
                     if (primary) {
@@ -456,8 +460,8 @@ internal fun ContinueWatching(
                     state = list,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(titles, key = Title::id) { title ->
-                        val here = title.id == current.id
+                    items(titles, key = Title::cardId) { title ->
+                        val here = title.cardId == current.cardId
                         val ring =
                             if (here) {
                                 Modifier.border(2.dp, PlayerTheme.colors.primary, RoundedCornerShape(16.dp))
@@ -501,14 +505,14 @@ internal fun ContinueWatching(
                 }
                 if (isTouch) {
                     val row = rememberLazyListState()
-                    LaunchedEffect(current.id) { row.scrollToItem(0) }
+                    LaunchedEffect(current.cardId) { row.scrollToItem(0) }
                     if (!cacheOnly) PrefetchArtwork(row) { queue.getOrNull(it)?.thumbnail(true, artwork) }
                     LazyRow(
                         Modifier.weight(1f).frostedEdges(row),
                         state = row,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(queue, key = Title::id) { title ->
+                        items(queue, key = Title::cardId) { title ->
                             MediaCard(
                                 onClick = { choose(title) },
                                 modifier = Modifier.width(cardWidth),
@@ -531,8 +535,8 @@ internal fun ContinueWatching(
                                 .then(crop),
                         content = {
                             previews.forEach { title ->
-                                key(title.id) {
-                                    val still = stills[title.id]
+                                key(title.cardId) {
+                                    val still = stills[title.cardId]
                                     Box(
                                         Modifier
                                             .width(cardWidth)
@@ -660,7 +664,7 @@ private fun QueueLabel(
             if (title.offsetMs in
                 1 until title.durationMs
             ) {
-                "${time(title.timeLeft + 999)} left"
+                title.caption("${time(title.timeLeft + 999)} left")
             } else {
                 title.meta()
             }

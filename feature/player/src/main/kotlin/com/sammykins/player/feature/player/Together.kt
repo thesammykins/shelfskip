@@ -1,9 +1,10 @@
 package com.sammykins.player.feature.player
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -15,7 +16,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -24,10 +27,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.CheckRow
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
@@ -217,18 +222,33 @@ internal fun InviteFriends(
     back: () -> Unit,
 ) {
     var selected by remember(page) { mutableStateOf(emptySet<Long>()) }
+    val actions = remember { FocusRequester() }
     PartyPanel {
         Heading("Invite Plex friends")
         PlayerText(page.title)
         if (page.friends.isEmpty()) PlayerText("No other Plex friends to invite")
-        Actions(
-            page.friends.map { friend ->
-                val checked = friend.id in selected
-                ButtonAction(friend.name, {
-                    selected = if (checked) selected - friend.id else selected + friend.id
-                }, if (checked) PlayerIcons.Check else PlayerIcons.Account, primary = checked)
-            },
-        )
+        if (page.friends.isNotEmpty()) {
+            val first = remember { FocusRequester() }
+            // Below a centred row, Back is nearer than Invite. Leaving would drop the ticked friends.
+            Column(
+                Modifier
+                    .focusProperties {
+                        onExit = { if (requestedFocusDirection == FocusDirection.Down) actions.requestFocus() }
+                    }.focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                page.friends.forEachIndexed { index, friend ->
+                    val checked = friend.id in selected
+                    CheckRow(
+                        friend.name,
+                        checked,
+                        { selected = if (checked) selected - friend.id else selected + friend.id },
+                        if (index == 0) Modifier.focusRequester(first) else Modifier,
+                    )
+                }
+            }
+            if (!touch()) LaunchedEffect(Unit) { first.requestFocus() }
+        }
         Actions(
             buildList {
                 if (selected.isNotEmpty()) {
@@ -236,7 +256,8 @@ internal fun InviteFriends(
                 }
                 add(ButtonAction("Back", back))
             },
-            focus = page.friends.isEmpty(),
+            focus = !touch() && page.friends.isEmpty(),
+            first = actions,
         )
     }
 }
@@ -315,18 +336,7 @@ private fun TogetherVideo(
             }, title = "Your tracks") { tracks = false }
             BackHandler { tracks = false }
         } else if (hidden && !playback.paused) {
-            val focus = remember { FocusRequester() }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .focusRequester(focus)
-                    .onPreviewKeyEvent {
-                        if (it.type == KeyEventType.KeyUp) hidden = false
-                        true
-                    }.clickable { hidden = false }
-                    .focusable(),
-            )
-            if (!touch()) LaunchedEffect(Unit) { focus.requestFocus() }
+            HiddenControls { hidden = false }
         } else {
             val duration = (engine.durationMs ?: page.original.details.title.durationMs).coerceAtLeast(1)
             var position by remember { mutableLongStateOf(playback.positionMs) }
@@ -404,6 +414,7 @@ internal fun TogetherControls(
                 ButtonAction("Audio & subtitles", tracks, PlayerIcons.Audio),
                 leave,
             ),
+            focus = true,
         )
     }
 }

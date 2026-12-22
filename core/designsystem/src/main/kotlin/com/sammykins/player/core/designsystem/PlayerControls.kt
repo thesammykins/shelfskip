@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,9 +49,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.focused
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.requestFocus
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -88,17 +97,23 @@ fun Timeline(
     val pick by rememberUpdatedState(onPick)
     val cancelPick by rememberUpdatedState(onCancelPick)
     val at = shown.coerceIn(0f, 1f)
+    val slider: SemanticsPropertyReceiver.() -> Unit = {
+        contentDescription = "Playback position"
+        progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
+        if (onPick != null) {
+            setProgress { fraction ->
+                pick?.invoke(fraction.coerceIn(0f, 1f), true)
+                true
+            }
+        }
+    }
+    val focused by interaction.collectIsFocusedAsState()
+    val requester = remember { FocusRequester() }
     val touchPick =
         if (touch() && onPick != null) {
             Modifier
-                .clearAndSetSemantics {
-                    contentDescription = "Playback position"
-                    progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
-                    setProgress { fraction ->
-                        pick?.invoke(fraction.coerceIn(0f, 1f), true)
-                        true
-                    }
-                }.pointerInput(Unit) {
+                .clearAndSetSemantics(slider)
+                .pointerInput(Unit) {
                     detectTapGestures { pick?.invoke((it.x / size.width).coerceIn(0f, 1f), true) }
                 }.pointerInput(scrubKey) {
                     var at = 0f
@@ -116,9 +131,18 @@ fun Timeline(
                     }
                 }
         } else {
-            Modifier
+            // TV Material's surface holds an empty node. Compose would then move the name to a node that can't take
+            // focus, so state everything a remote needs on this one.
+            Modifier.focusRequester(requester).clearAndSetSemantics {
+                slider()
+                this.focused = focused
+                requestFocus { requester.requestFocus() }
+                onClick {
+                    onClick()
+                    true
+                }
+            }
         }
-    val focused by interaction.collectIsFocusedAsState()
     val active = focused || preview != null
     val width by animateDpAsState(if (active) 6.dp else 4.dp, PlayerTheme.fastSpatial(), label = "stroke")
     val knob by animateFloatAsState(if (active) 1f else 0f, PlayerTheme.fastSpatial(), label = "knob")
@@ -143,7 +167,12 @@ fun Timeline(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     LinearWavyProgressIndicator(
                         progress = { at },
-                        modifier = Modifier.fillMaxWidth().height(TimelineHeight).align(Alignment.Center),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(TimelineHeight)
+                                .align(Alignment.Center)
+                                .clearAndSetSemantics {},
                         color = colors.primary,
                         trackColor = Color.Transparent,
                         stroke = stroke,
@@ -318,7 +347,8 @@ fun ToolbarButton(
     ClickSurface(
         onClick = onClick,
         cue = Cue.Open,
-        modifier = if (label == null) modifier.size(48.dp) else modifier.height(48.dp),
+        modifier =
+            (if (label == null) modifier.size(48.dp) else modifier.height(48.dp)).semantics { role = Role.Button },
         shape = ClickableSurfaceDefaults.shape(shape = Pill),
         colors =
             clickColors(
@@ -337,7 +367,15 @@ fun ToolbarButton(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(icon, contentDescription, Modifier.size(22.dp))
-                if (label != null) PlayerText(label, style = PlayerTheme.type.label, maxLines = 1)
+                if (label != null) {
+                    // A full spoken name replaces the short visual label, including when the label is ellipsized.
+                    PlayerText(
+                        label,
+                        if (contentDescription != null) Modifier.clearAndSetSemantics {} else Modifier,
+                        style = PlayerTheme.type.label,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

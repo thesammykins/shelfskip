@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -57,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogGrid
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
 import com.sammykins.player.core.designsystem.Cue
@@ -68,22 +67,24 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
+import com.sammykins.player.model.LibraryChoice
+import com.sammykins.player.model.LibraryFilter
+import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
-import com.sammykins.player.plex.LibraryChoice
-import com.sammykins.player.plex.LibraryFilter
-import com.sammykins.player.plex.LibraryPage
-import com.sammykins.player.plex.LibraryQuery
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexShelf
+import com.sammykins.player.plex.ShelfLibrary
+import com.sammykins.player.plex.ShelfPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,6 +97,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.math.ceil
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -146,7 +148,7 @@ internal sealed interface LibraryState {
 }
 
 /** One estimate per section and query. Measure row crossings, not pixels or remote key repeats. */
-private class FetchAhead {
+internal class FetchAhead {
     private var pageTime = Duration.ZERO
     private var rowTime = Duration.ZERO
     private var lastMove = TimeSource.Monotonic.markNow()
@@ -190,22 +192,46 @@ private class FetchAhead {
     }
 }
 
+/** Only composed cards request a count. Never share a count between viewers or refreshes. */
+internal class GroupSizes(
+    private val read: (String) -> Int,
+) {
+    private val requests = Semaphore(2)
+    private val sizes = mutableMapOf<String, Int>()
+    var revision by mutableIntStateOf(0)
+        private set
+
+    fun clear() {
+        sizes.clear()
+        revision++
+    }
+
+    suspend fun get(id: String): Int? =
+        requests.withPermit {
+            val version = revision
+            sizes[id] ?: try {
+                withContext(Dispatchers.IO) { read(id) }.also { if (revision == version) sizes[id] = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+}
+
 private class LibraryViewModel(
-    private val server: PlexServer,
+    val server: ShelfLibrary,
     private val preferences: SharedPreferences,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LibraryState>(LibraryState.Loading)
     val state = mutableState.asStateFlow()
     var returnTo: String? = null
     private var request: Job? = null
-    private var loadedPage: LibraryPage? = null
+    private var loadedPage: ShelfPage? = null
     private var fetchAhead = FetchAhead()
-    private val collectionSizes = mutableMapOf<String, Int>()
-    private val countRequests = Semaphore(2)
+    val sizes = GroupSizes(server::collectionSize)
     private var revision = server.libraryRevision
     private var loadedAt = System.nanoTime()
-    var countsRevision by mutableIntStateOf(0)
-        private set
 
     suspend fun check(manual: Boolean = false) {
         val before = mutableState.value as? LibraryState.Browse ?: return
@@ -224,8 +250,7 @@ private class LibraryViewModel(
             } ?: return
         val current = mutableState.value as? LibraryState.Browse ?: return
         if (current.section != before.section) return
-        collectionSizes.clear()
-        countsRevision++
+        sizes.clear()
         val section = sections.firstOrNull { it.id == current.section.id }
         when {
             sections.isEmpty() -> {
@@ -295,7 +320,7 @@ private class LibraryViewModel(
         section: LibrarySection,
     ) {
         returnTo = null
-        collectionSizes.clear()
+        sizes.clear()
         loadPage(LibraryState.Browse(sections, section, LibraryState.Page.Loading, preferences.query(section.id)), 0)
     }
 
@@ -306,17 +331,6 @@ private class LibraryViewModel(
         returnTo = null
         loadPage(current.copy(query = query), 0)
     }
-
-    suspend fun collectionSize(id: String): Int? =
-        countRequests.withPermit {
-            collectionSizes[id] ?: try {
-                withContext(Dispatchers.IO) { server.collectionSize(id) }.also { collectionSizes[id] = it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        }
 
     fun onViewport(
         lastVisible: Int,
@@ -461,13 +475,37 @@ fun LibraryRoute(
     onSelect: (Int) -> Unit,
     onOpen: (Destination) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
+) = LibraryRoute(
+    PlexShelf(server),
+    destinations,
+    selected,
+    onSelect,
+    { _, destination -> onOpen(destination) },
+) { _, title, watched ->
+    onWatchChange(title, watched)
+}
+
+@Composable
+fun LibraryRoute(
+    shelf: PlexShelf,
+    destinations: List<NavDestination>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onOpen: (PlexServer, Destination) -> Unit,
+    servers: ServerFilter? = null,
+    onLiveTv: ((PlexServer) -> Unit)? = null,
+    onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val connections = shelf.sources.joinToString(":") { "${it.server.storageId}:${System.identityHashCode(it.server)}" }
     val model =
-        viewModel(key = "library:${System.identityHashCode(server)}") {
-            LibraryViewModel(server, context.getSharedPreferences("library-${server.storageId}", Context.MODE_PRIVATE))
+        viewModel(key = "library:$connections") {
+            // Keep existing single-server preferences. A list of machine IDs can exceed the filename limit.
+            val ids = shelf.sources.map { it.server.storageId }.sorted()
+            val id = ids.singleOrNull() ?: "all:${UUID.nameUUIDFromBytes(ids.joinToString(":").toByteArray())}"
+            LibraryViewModel(ShelfLibrary(shelf), context.getSharedPreferences("library-$id", Context.MODE_PRIVATE))
         }
-    val state by model.state.collectAsStateWithLifecycle()
+    val state by key(model) { model.state.collectAsStateWithLifecycle() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -477,9 +515,16 @@ fun LibraryRoute(
             }
         }
     }
-    val restore = remember { model.returnTo }
-    var held by remember { mutableStateOf<Title?>(null) }
-    held?.let { LibraryWatched(server, it, onWatchChange) { held = null } }
+    val restore = remember(model) { model.returnTo }
+    var held by remember(model) { mutableStateOf<Title?>(null) }
+    held?.let { title ->
+        val source = shelf.server(title.source?.storageId) ?: return@let
+        LibraryWatched(
+            { show -> source.children(show.id) },
+            title,
+            { target, watched -> onWatchChange(source, target, watched) },
+        ) { held = null }
+    }
     LibraryScreen(
         state,
         destinations,
@@ -490,19 +535,46 @@ fun LibraryRoute(
         model::more,
         model::loadSections,
         restore,
-        artwork = { art, width, height -> server.artworkUrl(art, width, height).toString() },
-        collectionSize = model::collectionSize,
-        countsRevision = model.countsRevision,
+        artwork = shelf::artwork,
+        groupSize = { (it.kind as? TitleKind.Playlist)?.size ?: model.sizes.get(it.cardId) },
+        countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.check(manual = true) },
         onApply = model::applyQuery,
         onHold = { held = it },
-        choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
+        choices = model.server::libraryChoices,
+        servers = servers,
+        onLiveTv =
+            shelf.sources.singleOrNull()?.server?.let { server ->
+                liveEntry(server, onLiveTv?.let { open -> { open(server) } }) { server.liveTv.channels().isNotEmpty() }
+            },
     ) { title ->
         title.destination?.let {
-            model.returnTo = title.id
-            onOpen(it)
+            val source = shelf.server(title.source?.storageId) ?: return@let
+            model.returnTo = title.cardId
+            onOpen(source, it)
         }
     }
+}
+
+@Composable
+internal fun liveEntry(
+    server: Any,
+    open: (() -> Unit)?,
+    available: () -> Boolean,
+): (() -> Unit)? {
+    if (open == null) return null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val probe by rememberUpdatedState(available)
+    var visible by remember(server) { mutableStateOf(false) }
+    LaunchedEffect(server, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                visible = withContext(Dispatchers.IO) { runCatching(probe).getOrDefault(false) }
+                delay(60_000)
+            }
+        }
+    }
+    return open.takeIf { visible }
 }
 
 @Composable
@@ -517,12 +589,14 @@ internal fun LibraryScreen(
     onRetry: () -> Unit,
     restore: String?,
     artwork: (Artwork, Int, Int) -> String? = { _, _, _ -> null },
-    collectionSize: suspend (String) -> Int? = { null },
+    groupSize: suspend (Title) -> Int? = { null },
     countsRevision: Int = 0,
     refresh: ButtonAction = ButtonAction("Refresh library", {}, PlayerIcons.Refresh, iconOnly = true),
-    onApply: ((LibraryQuery) -> Unit)? = {},
-    onHold: ((Title) -> Unit)? = {},
+    onApply: (LibraryQuery) -> Unit = {},
+    onHold: (Title) -> Unit = {},
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
+    servers: ServerFilter? = null,
+    onLiveTv: (() -> Unit)? = null,
     onOpenTitle: (Title) -> Unit,
 ) {
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
@@ -531,25 +605,26 @@ internal fun LibraryScreen(
     val focusedIndex by remember(titles) {
         derivedStateOf {
             focused?.let { (position, id) ->
-                if (titles.getOrNull(position)?.id == id) position else titles.indexOfFirst { it.id == id }
+                if (titles.getOrNull(position)?.cardId == id) position else titles.indexOfFirst { it.cardId == id }
             } ?: -1
         }
     }
     var bitmap by remember(titles.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
-    val readCollectionSize by rememberUpdatedState(collectionSize)
+    val readGroupSize by rememberUpdatedState(groupSize)
     CatalogFrame(
         destinations,
         selected,
         onSelect,
         bitmap,
+        servers = servers,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!touch() || state !is LibraryState.Browse || onApply == null) {
+                if (!touch() || state !is LibraryState.Browse) {
                     PlayerText("Library", Modifier.weight(1f), style = PlayerTheme.type.headline, maxLines = 1)
                 }
-                if (onApply != null && state is LibraryState.Browse &&
-                    (state.section.kind == SectionKind.Movies || state.section.kind == SectionKind.Shows)
+                if (state is LibraryState.Browse &&
+                    state.section.kind != SectionKind.Collections && state.section.kind != SectionKind.Playlists
                 ) {
                     val section = state.section
                     // Measure Refresh before the controls on a narrow screen.
@@ -565,7 +640,13 @@ internal fun LibraryScreen(
                 }
 
                 LibraryState.NoLibraries -> {
-                    CatalogMessage("No movie or TV libraries on this server.")
+                    if (onLiveTv == null) {
+                        CatalogMessage("No movie or TV libraries on this server.")
+                    } else {
+                        val first = remember { FocusRequester() }
+                        PlayerButton(ButtonAction("Live TV", onLiveTv, primary = true), Modifier.focusRequester(first))
+                        LaunchedEffect(Unit) { first.requestFocus() }
+                    }
                 }
 
                 LibraryState.Error -> {
@@ -577,11 +658,20 @@ internal fun LibraryScreen(
                     val sectionIndex = state.sections.indexOf(state.section)
                     val restoreIndex =
                         remember(titles, restore) {
-                            if (restore == null) -1 else titles.indexOfFirst { it.id == restore }
+                            if (restore == null) -1 else titles.indexOfFirst { it.cardId == restore }
                         }
-                    val restoreId = titles.getOrNull(restoreIndex)?.id
+                    val restoreId = titles.getOrNull(restoreIndex)?.cardId
                     var initialFocusSet by remember { mutableStateOf(false) }
                     val sections = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex)
+                    val live = onLiveTv != null
+                    LaunchedEffect(live) {
+                        // The async probe inserts a chip before the keyed section anchored at the start.
+                        if (live && sectionIndex == 0 && sections.firstVisibleItemIndex <= 1 &&
+                            sections.firstVisibleItemScrollOffset == 0 && !sections.isScrollInProgress
+                        ) {
+                            sections.scrollToItem(0)
+                        }
+                    }
                     val page = state.page
                     val feedback = PlayerTheme.feedback
                     LazyRow(
@@ -591,6 +681,9 @@ internal fun LibraryScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                         modifier = Modifier.frostedEdges(sections).focusGroup(),
                     ) {
+                        if (onLiveTv != null) {
+                            item { FilterChip("Live TV", selected = false, onClick = onLiveTv) }
+                        }
                         items(state.sections, key = { it.id }) { section ->
                             FilterChip(
                                 section.name,
@@ -622,14 +715,14 @@ internal fun LibraryScreen(
                             }
                         }
                     }
-                    key(state.section.id, state.query) {
+                    key(servers?.selected, state.section.id, state.query) {
                         when (page) {
                             LibraryState.Page.Loading -> {
                                 Loading(Modifier.padding(top = 16.dp))
                             }
 
                             LibraryState.Page.Empty -> {
-                                if (state.query.filterCount == 0 || onApply == null) {
+                                if (state.query.filterCount == 0) {
                                     CatalogMessage("No titles in this library.")
                                 } else {
                                     PlayerText("No matching titles.")
@@ -667,18 +760,11 @@ internal fun LibraryScreen(
                                         }.filterNotNull().collect { (index, columns) -> onViewport(index, columns) }
                                     }
                                 }
-                                LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(posterWidth),
-                                    state = grid,
-                                    modifier = Modifier.frostedEdges(grid, vertical = true),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                                ) {
-                                    itemsIndexed(page.items, key = { _, item -> item.id }) { position, item ->
+                                CatalogGrid(grid, horizontalPadding = 10.dp) { rows ->
+                                    itemsIndexed(page.items, key = { _, item -> item.cardId }) { position, item ->
                                         var image by remember { mutableStateOf<ImageBitmap?>(null) }
                                         val requester =
-                                            if (item.id ==
+                                            if (item.cardId ==
                                                 restoreId
                                             ) {
                                                 previous
@@ -691,40 +777,42 @@ internal fun LibraryScreen(
                                         }
                                         CatalogPoster(
                                             title = item.name,
+                                            asRow = rows,
                                             subtitle =
-                                                when (val kind = item.kind) {
-                                                    is TitleKind.Movie -> {
-                                                        item.yearLabel(kind.year)
-                                                    }
+                                                item
+                                                    .caption(
+                                                        when (val kind = item.kind) {
+                                                            is TitleKind.Movie -> {
+                                                                item.yearLabel(kind.year)
+                                                            }
 
-                                                    is TitleKind.Show -> {
-                                                        item.yearLabel(kind.year)
-                                                    }
+                                                            is TitleKind.Show -> {
+                                                                item.yearLabel(kind.year)
+                                                            }
 
-                                                    is TitleKind.Collection -> {
-                                                        // Load only composed cards; scrolling and poster focus never wait on Plex.
-                                                        val size by produceState<Int?>(null, item.id, countsRevision) {
-                                                            value =
-                                                                readCollectionSize(item.id)
-                                                        }
-                                                        size?.let(::count).orEmpty()
-                                                    }
+                                                            is TitleKind.Collection, is TitleKind.Playlist -> {
+                                                                val size by produceState<Int?>(
+                                                                    null,
+                                                                    item,
+                                                                    countsRevision,
+                                                                ) {
+                                                                    value = readGroupSize(item)
+                                                                }
+                                                                size?.let(::count).orEmpty()
+                                                            }
 
-                                                    is TitleKind.Playlist -> {
-                                                        count(kind.size)
-                                                    }
-
-                                                    else -> {
-                                                        null
-                                                    }
-                                                },
+                                                            else -> {
+                                                                null
+                                                            }
+                                                        },
+                                                    ).ifEmpty { null },
                                             url = remember(item.poster, poster) { poster(item) },
                                             onClick = { onOpenTitle(item) },
                                             onLongClick =
                                                 if (item.kind is TitleKind.Movie ||
                                                     item.kind is TitleKind.Show
                                                 ) {
-                                                    onHold?.let { hold -> { hold(item) } }
+                                                    { onHold(item) }
                                                 } else {
                                                     null
                                                 },
@@ -794,7 +882,7 @@ internal fun LibraryScreen(
                                                         if (it.isFocused) {
                                                             val tag = "PlayerFocus"
                                                             if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, "library")
-                                                            focused = position to item.id
+                                                            focused = position to item.cardId
                                                             bitmap = image
                                                         }
                                                     },
@@ -805,7 +893,7 @@ internal fun LibraryScreen(
                                                 }
                                             },
                                         )
-                                        if (item.id == restoreId) {
+                                        if (item.cardId == restoreId) {
                                             LaunchedEffect(Unit) { if (!restored) restored = previous.requestFocus() }
                                         }
                                     }

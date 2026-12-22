@@ -16,6 +16,8 @@ import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ServerFilter
+import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
@@ -93,6 +95,7 @@ private fun HomePreview(
     layout: Layout = Layout.Backdrop,
     restore: ShelfPosition? = null,
     input: Input = Input.Remote,
+    servers: ServerFilter? = null,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
         HomeScreen(
@@ -102,12 +105,48 @@ private fun HomePreview(
             onSelect = {},
             onRetry = {},
             restore = restore,
+            servers = servers,
             artwork = { _, _, _ -> null },
             onOpenTitle = { _, _ -> },
             onResume = { _, _ -> },
         )
     }
 }
+
+private val machines = mapOf("a" to "Studio", "b" to "Loft")
+private val sharedHome =
+    HomeState.Hubs(
+        sampleHubs.map { hub ->
+            val title = hub.titles.first()
+            hub.copy(
+                titles =
+                    machines.map { (id, name) ->
+                        val offset = if (id == "a") title.offsetMs else title.offsetMs / 2
+                        title.copy(source = CatalogSource(id, name), offsetMs = offset)
+                    },
+            )
+        },
+    )
+private val allServers = ServerFilter(machines, null, {}, emptyList(), {}, true, false)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun SharedHomePreview(
+    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+) = HomePreview(sharedHome, scene.profile, scene.layout, servers = allServers)
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun SharedPhonePreview() = HomePreview(sharedHome, input = Input.Touch, servers = allServers)
+
+@Preview(widthDp = 360, heightDp = 740)
+@Composable
+private fun OfflineSelectionPreview() =
+    HomePreview(
+        HomeState.Empty,
+        input = Input.Touch,
+        servers = ServerFilter(machines, "a", {}, listOf("Studio is offline"), {}, false, false),
+    )
 
 @Preview(device = "id:tv_1080p")
 @Composable

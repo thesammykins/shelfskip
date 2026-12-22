@@ -6,6 +6,7 @@ import com.sammykins.player.model.Hub
 import com.sammykins.player.model.ResumePart
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.copyGroups
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -126,7 +127,7 @@ class HomeSnapshot private constructor(
             promoted: List<JsonObject>,
         ): HomeSnapshot {
             val shelves =
-                listOf(Row("continueWatching", "Continue Watching", continuing.map(::resumeCard))) +
+                listOf(Row("continueWatching", "Continue Watching", continuing)) +
                     promoted.mapNotNull {
                         val id = it.text("hubIdentifier") ?: it.text("key").orEmpty()
                         if ("continue" in id.lowercase() || "ondeck" in id.lowercase()) {
@@ -186,8 +187,12 @@ class HomeSnapshot private constructor(
         private fun cardFields(row: JsonObject): JsonObject = JsonObject(row.filterKeys { it in fields })
 
         /** Strip the part URL before either publishing the early shelf or persisting it. */
-        internal fun resumeCard(row: JsonObject): JsonObject {
-            val card = cardFields(row)
+        internal fun resumeCard(
+            row: JsonObject,
+            copyOf: String?,
+        ): JsonObject {
+            val fields = cardFields(row)
+            val card = if (copyOf == null) fields else JsonObject(fields + ("copyOf" to JsonPrimitive(copyOf)))
             val media = (row["Media"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return card
             val part = (media["Part"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return card
             val key = part.text("key")?.takeIf { it.isNotBlank() } ?: return card
@@ -207,7 +212,11 @@ class HomeSnapshot private constructor(
         internal fun continuingTitles(cards: List<JsonObject>): List<Title> {
             // copyGroups coalesces repeated keys, even if those rows list different parts.
             val counts = cards.groupingBy { it.text("ratingKey") }.eachCount()
-            return cards.copyGroups().map { group ->
+            val groups =
+                cards.copyGroups({ requireNotNull(it.text("ratingKey")) }, {
+                    it.identities() + "home:${it.text("copyOf") ?: it.text("ratingKey")}"
+                })
+            return groups.map { group ->
                 val title = group.mergedTitle()
                 if (counts[title.id] != 1) return@map title
                 val card = group.singleOrNull() ?: return@map title

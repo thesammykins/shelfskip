@@ -281,7 +281,7 @@ open class LibraryActivity : ComponentActivity() {
             if (server == null && back.last() == Downloads) {
                 if (index != 3) back.removeAt(back.lastIndex)
             } else {
-                actions.whenConnected(server) {
+                actions.whenConnected(server, cached) {
                     while (back.size > 1) back.removeAt(back.lastIndex)
                     when (index) {
                         1 -> {
@@ -403,7 +403,13 @@ open class LibraryActivity : ComponentActivity() {
                                         storageId = active.storageId
                                         app.artworkServer = active
                                         connected = active
-                                        lifecycleScope.launch { syncBookmarks(applicationContext, active) }
+                                        lifecycleScope.launch {
+                                            syncBookmarks(applicationContext, active)
+                                            app.downloads(active.storageId).refreshFiles(
+                                                active.storageId,
+                                                active::savedFile,
+                                            )
+                                        }
                                         actions.finish(active)
                                         cached = null
                                     },
@@ -428,7 +434,7 @@ open class LibraryActivity : ComponentActivity() {
                                 0,
                                 select,
                                 arrival = arrival,
-                                onOpen = { destination -> actions.whenConnected(server) { open(destination) } },
+                                onOpen = { destination -> actions.whenConnected(server, cached) { open(destination) } },
                                 onResume = { title ->
                                     actions.resume(server, cached, title) { active, request ->
                                         if (activeParty != null) {

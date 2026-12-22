@@ -11,6 +11,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.destination
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +42,7 @@ internal data class ShelfPosition(
     val index: Int,
 ) {
     fun indexIn(titles: List<Title>): Int =
-        titles.indexOfFirst { it.id == titleId }.takeIf { it >= 0 } ?: index.coerceAtMost(titles.lastIndex)
+        titles.indexOfFirst { it.cardId == titleId }.takeIf { it >= 0 } ?: index.coerceAtMost(titles.lastIndex)
 }
 
 /**
@@ -92,9 +93,10 @@ internal class HomeViewModel(
 
     fun load(
         server: PlexServer,
+        source: PlexSource? = null,
         save: (PlexServer, HomeSnapshot) -> Unit,
     ) {
-        pendingRefresh = { refresh(server, save) }
+        pendingRefresh = { refresh(server, source, save) }
         if (job?.isActive == true) return
         if (mutableState.value !is HomeState.Hubs) mutableState.value = HomeState.Loading
         job =
@@ -109,6 +111,7 @@ internal class HomeViewModel(
 
     private suspend fun refresh(
         server: PlexServer,
+        source: PlexSource?,
         save: (PlexServer, HomeSnapshot) -> Unit,
     ) {
         var refreshed: List<Hub> = emptyList()
@@ -121,7 +124,8 @@ internal class HomeViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                source?.failed(error)
                 if (previous?.usable == false) {
                     latest = refreshed
                     mutableState.value = if (refreshed.isEmpty()) HomeState.Error else HomeState.Hubs(refreshed)

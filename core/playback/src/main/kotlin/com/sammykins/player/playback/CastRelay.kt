@@ -62,6 +62,7 @@ class CastRelay private constructor(
     private val requests = ConcurrentHashMap.newKeySet<Call>()
     private val listener: ServerSocket
     val url: String
+    val fragmentedMp4 = "init.mp4" in files
 
     @Volatile var served = false
         private set
@@ -160,7 +161,12 @@ class CastRelay private constructor(
             if (method == "GET") output.write(playlist)
             return
         }
-        val type = if (playlist == null) contentType else "video/mp2t"
+        val type =
+            when {
+                playlist == null -> contentType
+                fragmentedMp4 -> "video/mp4"
+                else -> "video/mp2t"
+            }
         val request = Request.Builder().url(files.getValue(file)).method(method, null)
         if (range != null) request.header("Range", range)
         val call = calls.newCall(request.build())

@@ -182,6 +182,7 @@ class Profiles internal constructor(
     }
 
     private fun select(server: Jellyfin?) {
+        if (server != null) plex.replaceDirectory(null)
         store.edit { putString("active", server?.storageId) }
         active = server
         choosing = false

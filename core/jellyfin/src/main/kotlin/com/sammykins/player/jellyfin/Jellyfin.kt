@@ -14,15 +14,21 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.Dns
+import okhttp3.EventListener
 import okhttp3.HttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -32,6 +38,11 @@ class JellyfinError(
     val status: Int,
     val authentication: Boolean,
 ) : IOException("Jellyfin returned HTTP $status")
+
+/** The request never left this device, so sending it again can't repeat its effect. */
+internal class NotSent(
+    cause: IOException,
+) : IOException(cause)
 
 data class TitlePage(
     val titles: List<Title>,
@@ -95,11 +106,65 @@ private class Connection(
     ): JsonObject {
         val request = Request.Builder().url(url)
         if (body != null) request.post(body.toString().toRequestBody("application/json".toMediaType()))
-        return calls.newCall(request.build()).execute().use {
-            if (!it.isSuccessful) throw JellyfinError(it.code, url.encodedPath.endsWith("/Users/AuthenticateByName"))
-            if (it.code == 204) JsonObject(emptyMap()) else Json.parseToJsonElement(it.body.string()).jsonObject
+        return request(request.build())
+    }
+
+    /**
+     * Post at most once, for a request that must not take effect twice. A new connection has to reach the server
+     * first, so losing the network beforehand gives [NotSent]. Any other failure may have come after it arrived.
+     */
+    fun postOnce(url: HttpUrl) {
+        var sending = false
+        val body =
+            object : RequestBody() {
+                override fun contentType(): MediaType = "application/json".toMediaType()
+
+                override fun isOneShot() = true
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.writeUtf8("{}")
+                }
+            }
+        val client =
+            (calls as OkHttpClient)
+                .newBuilder()
+                .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
+                .eventListener(
+                    object : EventListener() {
+                        override fun requestHeadersStart(call: Call) {
+                            sending = true
+                        }
+                    },
+                ).build()
+        try {
+            client
+                .newCall(
+                    Request
+                        .Builder()
+                        .url(url)
+                        .post(body)
+                        .build(),
+                ).execute()
+                .use {
+                    if (!it.isSuccessful) throw JellyfinError(it.code, false)
+                }
+        } catch (e: JellyfinError) {
+            throw e
+        } catch (e: IOException) {
+            throw if (sending) e else NotSent(e)
         }
     }
+
+    fun request(request: Request): JsonObject =
+        calls.newCall(request).execute().use {
+            if (!it.isSuccessful) {
+                throw JellyfinError(
+                    it.code,
+                    request.url.encodedPath.endsWith("/Users/AuthenticateByName"),
+                )
+            }
+            if (it.code == 204) JsonObject(emptyMap()) else Json.parseToJsonElement(it.body.string()).jsonObject
+        }
 }
 
 /** A saved login is an authenticated, encrypted blob. No token goes into a route, cache key or stream URL. */
@@ -110,10 +175,13 @@ class Jellyfin private constructor(
     private val connection =
         Connection(ServerAddress(login.required("address")), login.required("device"), login.required("token"), network)
     private val user = login.required("user")
-    val storageId = "jellyfin_${login.required("server")}_$user"
+    internal val serverId = login.required("server")
+    val storageId = "jellyfin_${serverId}_$user"
     val serverName = login.required("serverName")
     val userName = login.required("name")
     val calls get() = connection.calls
+    internal val tunerReleases =
+        TunerReleases { connection.postOnce(connection.url("LiveStreams/Close", "liveStreamId" to it)) }
 
     class SignIn(
         address: String,
@@ -206,61 +274,55 @@ class Jellyfin private constructor(
     internal fun post(
         path: String,
         body: JsonObject,
-    ) = connection.request(connection.url(path), body)
+        vararg query: Pair<String, String>,
+    ) = connection.request(connection.url(path, *query), body)
 
     internal fun url(
         path: String,
         vararg query: Pair<String, String?>,
     ) = connection.url(path, *query)
 
-    private fun get(
+    internal fun get(
         path: String,
         vararg query: Pair<String, String?>,
     ) = connection.request(url(path, "userId" to user, *query))
 
+    internal fun markPlayed(
+        id: String,
+        watched: Boolean,
+    ) {
+        val target = url("UserPlayedItems", "userId" to user).newBuilder().addPathSegment(id).build()
+        val request = Request.Builder().url(target)
+        if (watched) request.post(ByteArray(0).toRequestBody()) else request.delete()
+        val result = connection.request(request.build())
+        check(result.text("Played") == watched.toString())
+    }
+
+    // Home opens individual titles. Only Library offers the group destinations.
     fun libraries(): List<LibrarySection> =
-        get("UserViews")
-            .rows("Items")
-            .mapNotNull {
-                val kind =
-                    when (it.text("CollectionType")) {
-                        "movies" -> SectionKind.Movies
-                        "tvshows" -> SectionKind.Shows
-                        null, "mixed", "homevideos" -> SectionKind.Other
-                        else -> return@mapNotNull null
-                    }
-                LibrarySection(it.required("Id"), it.required("Name"), kind)
-            }
+        browseSections().filterNot { it.kind == SectionKind.Collections || it.kind == SectionKind.Playlists }
 
     fun browse(
         library: LibrarySection,
         start: Int = 0,
-    ) = page(library.id, null, start)
+    ) = LibraryListing(this, library).page(start)
 
     fun search(
         query: String,
         start: Int = 0,
-    ) = page(null, query.trim(), start)
-
-    private fun page(
-        parent: String?,
-        search: String?,
-        start: Int,
     ): TitlePage {
         val result =
             get(
                 "Items",
-                "parentId" to parent,
-                "searchTerm" to search,
+                "searchTerm" to query.trim(),
                 "recursive" to "true",
-                "includeItemTypes" to if (search == null) "Movie,Series,Video" else "Movie,Series,Episode,Video",
+                "includeItemTypes" to "Movie,Series,Episode,Video",
                 "fields" to "Overview,ProviderIds",
-                "sortBy" to if (search == null) "SortName" else null,
                 "startIndex" to start.toString(),
                 "limit" to "60",
             )
         val rows = result.rows("Items")
-        val items = groupedTitles(rows, search != null)
+        val items = groupedTitles(rows, search = true)
         val next = start + rows.size
         return TitlePage(
             items,
@@ -268,17 +330,39 @@ class Jellyfin private constructor(
         )
     }
 
-    fun resume() =
-        groupedTitles(
+    fun resume(): List<Title> {
+        val rows =
             get(
                 "UserItems/Resume",
                 "mediaTypes" to "Video",
                 "fields" to "Overview,ProviderIds",
                 "limit" to "30",
-            ).rows("Items"),
-        )
+            ).rows("Items")
+        val episodes = rows.filter { it.text("Type") == "Episode" }
+        if (episodes.isEmpty()) return groupedTitles(rows)
 
-    private fun groupedTitles(
+        // Resume omits finished copies. Read each matching sibling season once, without
+        // adding cards for episodes Jellyfin didn't put on this viewer's shelf.
+        val index = currentSeries(episodes.mapNotNull { it.text("SeriesId") })
+        val seasons =
+            episodes.flatMap { row ->
+                val show = row.text("SeriesId") ?: return@flatMap emptyList()
+                val season = row.text("ParentIndexNumber") ?: return@flatMap emptyList()
+                index[show].orEmpty().filter { it != show }.map { it to season }
+            }
+        val siblings =
+            seasons.distinct().flatMap { (show, season) ->
+                optionalCopy { episodeRows(show, season) }.orEmpty()
+            }
+        val cards = rows.mapTo(mutableSetOf()) { it.required("Id") }
+        return (rows + siblings)
+            .episodeGroups(index)
+            .filter { it.first().required("Id") in cards }
+            .map { it.mergedTitle(JsonObject::title) }
+            .filterNot { it.kind is TitleKind.Episode && it.watched && it.offsetMs == 0L }
+    }
+
+    internal fun groupedTitles(
         rows: List<JsonObject>,
         search: Boolean = false,
     ): List<Title> {
@@ -349,25 +433,36 @@ class Jellyfin private constructor(
 
     // A rescan may have rematched a series since search. Check the small candidate set before
     // using season and episode numbers to associate files from different libraries.
-    private fun currentSeries(show: String): Map<String, List<String>> {
-        val ids = seriesIndex()[show] ?: return emptyMap()
-        val page = optionalCopy { get("Items", "ids" to ids.joinToString(","), "fields" to "ProviderIds") }
-        return page
-            ?.rows("Items")
-            .orEmpty()
-            .filter { it.text("Type") == "Series" && it.text("Id") in ids }
-            .seriesCopies()
+    internal fun currentSeries(shows: List<String>): Map<String, List<String>> {
+        val index = seriesIndex()
+        val ids = shows.flatMapTo(mutableSetOf()) { index[it].orEmpty() }
+        if (ids.isEmpty()) return emptyMap()
+        return optionalCopy { seriesLinks(ids) }.orEmpty()
     }
+
+    /** Check current links across the whole set, even if a conflicting series is in a later batch. */
+    fun seriesLinks(ids: Set<String>): Map<String, List<String>> =
+        ids
+            .chunked(60)
+            .flatMap { batch ->
+                get("Items", "ids" to batch.joinToString(","), "fields" to "ProviderIds")
+                    .rows("Items")
+                    .filter { it.text("Type") == "Series" && it.text("Id") in batch }
+            }.groupBy { it.required("Id") }
+            .values
+            .mapNotNull { it.singleOrNull() }
+            .seriesCopies()
 
     private fun episodeRows(
         show: String,
         season: String? = null,
     ) = get("Shows/$show/Episodes", "fields" to "Overview,ProviderIds", "isMissing" to "false", "season" to season)
         .rows("Items")
-        .filter { it.text("SeriesId") == show && it.text("Type") == "Episode" }
+        // Jellyfin can group folders under one card while retaining each folder's SeriesId.
+        .filter { it.text("Type") == "Episode" }
 
     fun episodes(seriesId: String): List<Title> {
-        val index = currentSeries(seriesId)
+        val index = currentSeries(listOf(seriesId))
         val rows = episodeRows(seriesId)
         val others = index[seriesId] ?: return rows.map { it.title() }
         return (rows + others.filter { it != seriesId }.flatMap { optionalCopy { episodeRows(it) }.orEmpty() })
@@ -382,7 +477,7 @@ class Jellyfin private constructor(
         val episode = title.kind as? TitleKind.Episode ?: return null
         val show = episode.showTitleId ?: return null
         val season = episode.season ?: return null
-        val number = episode.episode ?: return null
+        val number = episode.episodeEnd ?: episode.episode ?: return null
         return episodes(show).firstOrNull { candidate ->
             val other = candidate.kind as? TitleKind.Episode ?: return@firstOrNull false
             (other.season == season && (other.episode ?: -1) > number) ||
@@ -392,12 +487,15 @@ class Jellyfin private constructor(
 
     fun details(id: String): TitleDetails = combinedDetails(get("Items/$id"))
 
-    private fun combinedDetails(item: JsonObject): TitleDetails {
+    /** User data belongs to this item, even when Details shows a sibling's newer viewing. */
+    fun progressTitle(id: String): Title = get("Items/$id").title().also { require(it.id == id) }
+
+    internal fun combinedDetails(item: JsonObject): TitleDetails {
         val details = item.details()
         val episode = details.title.kind as? TitleKind.Episode ?: return details
         val show = episode.showTitleId ?: return details
         val season = episode.season ?: return details
-        val index = currentSeries(show)
+        val index = currentSeries(listOf(show))
         val shows = index[show] ?: return details
         val candidates =
             shows.filter { it != show }.flatMap { other ->
@@ -436,11 +534,24 @@ class Jellyfin private constructor(
     )
 
     fun checkViewer() {
-        if (connection.request(url("System/Info/Public")).required("Id") != login.required("server") ||
+        if (connection.request(url("System/Info/Public")).required("Id") != serverId ||
             connection.request(url("Users/Me")).required("Id") != user
         ) {
             throw JellyfinError(401, authentication = true)
         }
+    }
+
+    internal fun livePolicy(): JsonObject {
+        val viewer = connection.request(url("Users/Me"))
+        if (viewer.text("Id") != user || viewer.text("ServerId") != serverId) {
+            throw JellyfinError(401, authentication = true)
+        }
+        // Jellyfin can list channels even when the viewer cannot play media.
+        val policy = viewer["Policy"] as? JsonObject
+        if (policy?.text("EnableLiveTvAccess") != "true" || policy.text("EnableMediaPlayback") != "true") {
+            throw SourceRefused("Live TV playback is disabled for this viewer")
+        }
+        return policy
     }
 
     // The download endpoint takes an item, not a media source. Never substitute the stream URL.

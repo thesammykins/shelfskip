@@ -31,17 +31,54 @@ internal fun Context.recentThroughput(calls: Call.Factory?): Long? {
     return sample.kbps.takeIf { getSystemService(ConnectivityManager::class.java).activeNetwork == sample.network }
 }
 
-/** Measure the initial buffer fill only. Later reads can be paced by playback or a pause. */
+/** Keep the initial fill estimate separate from bytes delivered during a real rebuffer. */
 @OptIn(UnstableApi::class)
 internal class StreamThroughput(
     context: Context,
     private val stream: Original.Stream,
 ) : TransferListener {
+    @Volatile var stall: Rebuffer? = null
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val windows = StallWindows()
+    private var stallNetwork: Network? = null
     private var network: Network? = null
     private var start = 0L
     private var bytes = 0L
     private var done = false
+
+    // Media3 delivers completed media loads on the player thread, separately from the loader callbacks below.
+    val segments = SegmentRates()
+    private var segmentNetwork: Network? = null
+
+    fun beginStall() {
+        val route = connectivity.activeNetwork
+        if (route != stallNetwork) windows.clear()
+        stallNetwork = route
+        stall = Rebuffer(SystemClock.elapsedRealtime())
+    }
+
+    fun sample(active: Rebuffer): Rebuffer.Measurement? {
+        if (stallNetwork == null || stallNetwork != connectivity.activeNetwork) {
+            windows.clear()
+            return null
+        }
+        return windows.sample(active, SystemClock.elapsedRealtime())
+    }
+
+    fun completedSegment(
+        bytes: Long,
+        elapsedMs: Long,
+    ) {
+        if (!stream.converted) return
+        val route = connectivity.activeNetwork
+        if (route != segmentNetwork) segments.clear()
+        segmentNetwork = route
+        if (route != null) segments.record(SystemClock.elapsedRealtime(), bytes, elapsedMs)
+    }
+
+    fun fitsOriginal(kbps: Int) =
+        segmentNetwork != null && segmentNetwork == connectivity.activeNetwork &&
+            segments.fits(kbps, SystemClock.elapsedRealtime())
 
     override fun onTransferStart(
         source: DataSource,
@@ -60,6 +97,13 @@ internal class StreamThroughput(
         isNetwork: Boolean,
         bytesTransferred: Int,
     ) {
+        val active = stall
+        if ((active == null && network == null) || !isNetwork ||
+            dataSpec.uri.toString() != stream.url.toString()
+        ) {
+            return
+        }
+        active?.read(bytesTransferred)
         val route = network ?: return
         bytes += bytesTransferred
         if (bytes < 4 * 1024 * 1024) return
@@ -77,7 +121,7 @@ internal class StreamThroughput(
         dataSpec: DataSpec,
         isNetwork: Boolean,
     ) {
-        network = null
+        if (dataSpec.uri.toString() == stream.url.toString()) network = null
     }
 
     override fun onTransferInitializing(

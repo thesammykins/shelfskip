@@ -7,6 +7,8 @@ import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.CastStatusCodes
+import com.google.android.gms.cast.HlsSegmentFormat
+import com.google.android.gms.cast.HlsVideoSegmentFormat
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
@@ -249,7 +251,12 @@ private class GoogleCast(
                         MediaInfo
                             .Builder(stream.url)
                             .setContentType(stream.contentType)
-                            .setMetadata(metadata)
+                            .apply {
+                                if (stream.fragmentedMp4) {
+                                    setHlsSegmentFormat(HlsSegmentFormat.FMP4)
+                                    setHlsVideoSegmentFormat(HlsVideoSegmentFormat.FMP4)
+                                }
+                            }.setMetadata(metadata)
                             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
                             .setStreamDuration(media.durationMs)
                             .build()
@@ -428,8 +435,11 @@ private class GoogleCast(
             controls.qualityFailed = false
             controls.state = failure ?: CastState.Local
             if (!closed && route != null) {
-                val position = if (finished) media.durationMs else latest ?: last?.positionMs
-                media.returnHere(position, resume && (last?.playing ?: autoplay))
+                media.handoff(
+                    latest ?: last?.positionMs,
+                    resume && (last?.playing ?: autoplay),
+                    relay.takeIf { finished },
+                )
             }
         }
 

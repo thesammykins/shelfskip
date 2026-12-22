@@ -50,6 +50,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -72,6 +74,7 @@ import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.PlaybackQuality
@@ -306,7 +309,7 @@ internal fun PartyChoice(
 @Composable
 internal fun Actions(
     actions: List<ButtonAction>,
-    focus: Boolean = true,
+    focus: Boolean = !touch(),
     first: FocusRequester = remember { FocusRequester() },
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -314,7 +317,7 @@ internal fun Actions(
             PlayerButton(action, if (i == 0) Modifier.focusRequester(first) else Modifier)
         }
     }
-    if (focus && !touch() && actions.isNotEmpty()) LaunchedEffect(Unit) { first.requestFocus() }
+    if (focus && actions.isNotEmpty()) LaunchedEffect(Unit) { first.requestAnnouncedFocus() }
 }
 
 @Composable
@@ -654,6 +657,26 @@ private fun DirectInvite(code: String) {
     PlayerText("shelfskip:${address ?: "HOST"}#$code", maxLines = 6)
 }
 
+/** Covers the film while a party's controls are hidden. A tap, any key or a screen reader brings them back. */
+@Composable
+internal fun HiddenControls(show: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .focusRequester(focus)
+            .semantics { contentDescription = "Show playback controls" }
+            .onPreviewKeyEvent {
+                if (it.type == KeyEventType.KeyUp) show()
+                true
+            }
+            // First, so its focus is the one accessibility reports.
+            .focusable()
+            .clickable(onClick = show),
+    )
+    if (!touch()) LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
 @Composable
 private fun PartyVideo(
     model: PartyModel,
@@ -692,7 +715,6 @@ private fun PartyVideo(
     var tracks by remember { mutableStateOf(false) }
     var hidden by remember { mutableStateOf(false) }
     val state = joined?.state
-    val focus = remember { FocusRequester() }
     val playing = state?.start != null
     // A pause request or its answer brings the controls back and keeps them up until it's settled.
     val prompt = state?.asking ?: state?.request?.takeIf { it != PauseRequest.None }
@@ -730,17 +752,7 @@ private fun PartyVideo(
             }
 
             hidden && playing -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .focusRequester(focus)
-                        .onPreviewKeyEvent {
-                            if (it.type == KeyEventType.KeyUp) hidden = false
-                            true
-                        }.clickable { hidden = false }
-                        .focusable(),
-                )
-                if (!touch()) LaunchedEffect(Unit) { focus.requestFocus() }
+                HiddenControls { hidden = false }
             }
 
             else -> {
@@ -847,7 +859,7 @@ internal fun PartyControls(
                     Modifier.weight(1f),
                     style = PlayerTheme.type.title,
                 )
-                if (wide) Actions(personal, focus = !host && !canRequest)
+                if (wide) Actions(personal, focus = !touch() && !host && !canRequest)
             }
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (item.series !=
@@ -934,7 +946,11 @@ internal fun PartyControls(
                                 else -> "Play"
                             }
                         val icon = if (playing || state.requested) PlayerIcons.Pause else PlayerIcons.Play
-                        Actions(listOf(ButtonAction(action, toggle, icon, primary = true)), first = playback)
+                        Actions(
+                            listOf(ButtonAction(action, toggle, icon, primary = true)),
+                            focus = true,
+                            first = playback,
+                        )
                         if (!state.playAnyway && !everyone && state.seats > 1) {
                             key(state.sequence) { PlayAnyway("$count · $reason", proceed) }
                         }
@@ -943,11 +959,11 @@ internal fun PartyControls(
                             PlayerButton(ButtonAction(skip, next, PlayerIcons.SkipNext))
                         }
                     } else if (canRequest) {
-                        Actions(listOf(ButtonAction("Request pause", request, primary = true)))
+                        Actions(listOf(ButtonAction("Request pause", request, primary = true)), focus = true)
                     }
                     if (playing) PlayerButton(ButtonAction("Hide controls", hide))
                 }
-                if (!wide) Actions(personal, focus = !host && !canRequest)
+                if (!wide) Actions(personal, focus = !touch() && !host && !canRequest)
             }
         }
     }

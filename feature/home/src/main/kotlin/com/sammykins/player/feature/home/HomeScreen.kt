@@ -27,6 +27,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterGrid
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
+import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.focusRoom
@@ -98,6 +100,8 @@ import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexShelf
+import com.sammykins.player.plex.PlexSource
 import kotlinx.coroutines.delay
 
 /** Home can show saved shelves while sign-in reconnects. */
@@ -115,41 +119,49 @@ fun HomeRoute(
     modifier: Modifier = Modifier,
     arrival: HomeArrival? = null,
     preferences: HomePreferences = rememberHomePreferences(server?.storageId ?: cached?.storageId.orEmpty()),
+    shelf: PlexShelf? = null,
+    servers: ServerFilter? = null,
 ) {
     val model = viewModel(key = server?.storageId ?: cached?.storageId) { HomeViewModel(cached) }
-    val restore = remember(model) { model.returnTo.also { model.beginVisit() } }
-    val state by model.state.collectAsStateWithLifecycle()
-    val load = { if (server != null) model.load(server, save) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, server, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            load()
-            while (true) {
-                delay(120_000)
-                load()
+    val restore = remember(model) { model.returnTo }
+    val layout = preferences.layout
+    val includeWatchlist = layout.shelf(WATCHLIST).visible
+    var retry by remember { mutableIntStateOf(0) }
+    val state =
+        if (shelf == null) {
+            serverHome(model, server, null, includeWatchlist, retry, save)
+        } else {
+            val states =
+                shelf.sources.associateWith { source ->
+                    val active = source.server
+                    key(active) {
+                        val local =
+                            if (active === server) {
+                                model
+                            } else {
+                                viewModel(key = active.storageId) { HomeViewModel(null) }
+                            }
+                        serverHome(local, active, source, includeWatchlist, retry, save)
+                    }
+                }
+            remember(states, shelf) {
+                val rows = shelf.hubs(states.mapValues { (_, value) -> (value as? HomeState.Hubs)?.hubs.orEmpty() })
+                when {
+                    rows.isNotEmpty() -> HomeState.Hubs(rows.sortedBy { it.id == WATCHLIST })
+                    shelf.connecting || HomeState.Loading in states.values -> HomeState.Loading
+                    HomeState.Error in states.values -> HomeState.Error
+                    else -> HomeState.Empty
+                }
             }
         }
-    }
-    val layout = preferences.layout
     LaunchedEffect(preferences, state) {
         (state as? HomeState.Hubs)?.let { preferences.discover(it.hubs) }
     }
-    val includeWatchlist = layout.shelf(WATCHLIST).visible
-    var retry by remember { mutableIntStateOf(0) }
-    if (server != null && includeWatchlist && (state is HomeState.Hubs || state is HomeState.Empty)) {
-        val revision by server.watchlist.changes.collectAsStateWithLifecycle()
-        LaunchedEffect(model, server, revision, retry) {
-            withFrameNanos { }
-            model.loadWatchlist(server)
-        }
-    }
     val display =
-        remember(state, model.watchlist, layout) {
-            if (state !is HomeState.Hubs && state != HomeState.Empty) return@remember state
-            val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
-            val watchlist = if (includeWatchlist) model.watchlist else HomeState.Empty
-            val visible = layout.display(if (watchlist is HomeState.Hubs) hubs + watchlist.hubs else hubs)
-            if (visible.isEmpty()) watchlist else HomeState.Hubs(visible)
+        remember(state, layout) {
+            if (state !is HomeState.Hubs) return@remember state
+            val visible = layout.display(state.hubs)
+            if (visible.isEmpty()) HomeState.Empty else HomeState.Hubs(visible)
         }
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -179,14 +191,15 @@ fun HomeRoute(
             destinations = destinations,
             selected = selected,
             onSelect = onSelect,
-            onRetry = {
-                retry++
-                load()
-            },
+            onRetry = { retry++ },
             onSwitchServer = onSwitchServer,
             restore = restore,
             artwork = { art, width, height ->
-                (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
+                if (shelf != null) {
+                    shelf.artwork(art, width, height)
+                } else {
+                    (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
+                }
             },
             onResume = { title, card ->
                 model.returnTo = card
@@ -201,7 +214,43 @@ fun HomeRoute(
             cacheOnly = server == null,
             onCardDraw = onCardDraw,
             firstFrame = frame,
+            servers = servers,
         )
+    }
+}
+
+@Composable
+private fun serverHome(
+    model: HomeViewModel,
+    server: PlexServer?,
+    source: PlexSource?,
+    includeWatchlist: Boolean,
+    retry: Int,
+    save: (PlexServer, HomeSnapshot) -> Unit,
+): HomeState {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(model, server, lifecycle, retry) {
+        model.beginVisit()
+        if (server == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                model.load(server, source, save)
+                delay(120_000)
+            }
+        }
+    }
+    val state by model.state.collectAsStateWithLifecycle()
+    if (server == null || !includeWatchlist || (state !is HomeState.Hubs && state != HomeState.Empty)) return state
+    val revision by server.watchlist.changes.collectAsStateWithLifecycle()
+    LaunchedEffect(model, server, revision, retry) {
+        withFrameNanos { }
+        model.loadWatchlist(server)
+    }
+    val watchlist = model.watchlist
+    return when {
+        watchlist is HomeState.Hubs -> HomeState.Hubs((state as? HomeState.Hubs)?.hubs.orEmpty() + watchlist.hubs)
+        state == HomeState.Empty -> watchlist
+        else -> state
     }
 }
 
@@ -247,13 +296,14 @@ internal fun HomeScreen(
     watchlist: Boolean = false,
     firstFrame: FirstFrame? = null,
     provider: String = "Plex",
+    servers: ServerFilter? = null,
 ) {
     val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
     var poster by remember(hubs.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     CompositionLocalProvider(
         LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties,
     ) {
-        CatalogFrame(destinations, selected, onSelect, poster, modifier) {
+        CatalogFrame(destinations, selected, onSelect, poster, modifier, servers) {
             when (state) {
                 HomeState.Loading -> {
                     Loading()
@@ -348,15 +398,15 @@ internal fun Title.meta(): String {
             is TitleKind.Playlist -> count(kind.size)
             TitleKind.Other -> null
         }
-    if (durationMs <= 0) return info.orEmpty()
-    return if (info == null) minutes(durationMs) else "$info · ${minutes(durationMs)}"
+    if (durationMs <= 0) return caption(info)
+    return caption(if (info == null) minutes(durationMs) else "$info · ${minutes(durationMs)}")
 }
 
 private fun Title.remaining(): String? {
     if (offsetMs !in 1 until durationMs) return null
     val left = "${time(durationMs - offsetMs + 999)} left"
-    val number = (kind as? TitleKind.Episode)?.number() ?: return left
-    return "$number · $left"
+    val number = (kind as? TitleKind.Episode)?.number() ?: return caption(left)
+    return caption("$number · $left")
 }
 
 private val WideWidth = 246.dp
@@ -396,7 +446,7 @@ private fun Rows(
     val placement =
         remember(window, hubs) {
             val hub = hubs[targetHub]
-            if (current != null && (hub.id != current.hubId || hub.titles.none { it.id == current.titleId })) {
+            if (current != null && (hub.id != current.hubId || hub.titles.none { it.cardId == current.titleId })) {
                 mutableStateOf(false)
             } else {
                 entry
@@ -471,10 +521,10 @@ private fun Rows(
                             cacheOnly = cacheOnly,
                             artwork = artwork,
                             firstFrame = firstFrame,
-                            onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.id, hub.titles.indexOf(it))) },
-                            onResume = { onResume(it, ShelfPosition(hub.id, it.id, hub.titles.indexOf(it))) },
+                            onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.cardId, hub.titles.indexOf(it))) },
+                            onResume = { onResume(it, ShelfPosition(hub.id, it.cardId, hub.titles.indexOf(it))) },
                             onSelection = { id, image ->
-                                focused = ShelfPosition(hub.id, id, hub.titles.indexOfFirst { it.id == id })
+                                focused = ShelfPosition(hub.id, id, hub.titles.indexOfFirst { it.cardId == id })
                                 onPoster(image)
                             },
                             active = active,
@@ -522,10 +572,10 @@ private fun Rows(
                             bottom = if (wide) 7.dp else rowPadding,
                         ),
                 ) {
-                    itemsIndexed(hub.titles, key = { _, title -> title.id }) { index, title ->
+                    itemsIndexed(hub.titles, key = { _, title -> title.cardId }) { index, title ->
                         val isTarget = hubIndex == targetHub && index == targetIndex
                         val requester = if (isTarget || (continuing && touch())) remember { FocusRequester() } else null
-                        val card = remember(hub.id, title.id, index) { ShelfPosition(hub.id, title.id, index) }
+                        val card = remember(hub.id, title.cardId, index) { ShelfPosition(hub.id, title.cardId, index) }
                         val url = remember(title, wide, artwork) { title.thumbnail(wide, artwork) }
                         val candidate =
                             firstFrame?.takeIf {
@@ -657,7 +707,7 @@ private fun TitleCard(
                         image = it
                         onImage(it)
                     },
-                    Modifier.openingArtwork(firstFrame, title.id) { image },
+                    Modifier.openingArtwork(firstFrame, title.cardId) { image },
                     cacheOnly = cacheOnly,
                 )
                 if (onResume != null) {

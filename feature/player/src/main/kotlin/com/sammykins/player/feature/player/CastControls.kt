@@ -73,7 +73,10 @@ import com.sammykins.player.feature.player.CastState.Failure
 import kotlinx.coroutines.flow.first
 
 @Composable
-internal fun castPicker(sender: CastPlayback): () -> Unit {
+internal fun castPicker(
+    sender: CastPlayback,
+    prepare: () -> Unit,
+): () -> Unit {
     val context = LocalContext.current
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -120,7 +123,10 @@ internal fun castPicker(sender: CastPlayback): () -> Unit {
             }
         }
     }
-    return open
+    return {
+        prepare()
+        open()
+    }
 }
 
 @Composable
@@ -488,7 +494,7 @@ internal fun CastRemote(
         playHere = here,
         menu = { menu = true },
         modifier = modifier,
-        quality = if (sender.switching) "Switching…" else sender.quality.label,
+        quality = if (sender.switching) "Switching…" else sender.quality.playing,
         changeQuality = { if (!sender.switching) picking = true },
     )
     val target = sender.target
@@ -613,9 +619,27 @@ private fun CastQualityPreview() {
 @Composable
 private fun CastConversionPreview() {
     val options =
-        listOf(CastQuality("Original", "MKV · Needs conversion", CastQuality.Format.Unsupported, null)) +
-            examples.drop(1)
+        listOf(
+            CastQuality("Original", "MKV · Needs conversion", CastQuality.Format.Unsupported, open = null),
+            CastQuality("Direct Stream", "4K · French · AC-3 5.1", CastQuality.Format.Conversion) { error("Preview") },
+        ) + examples.drop(1)
     DialogPreview(input = Input.Touch) { QualityChoices(CastTarget(receivers.last()), options, null, null, {}, {}) }
+}
+
+@Preview(widthDp = 360, heightDp = 540)
+@Preview(widthDp = 320, heightDp = 480, fontScale = 1.6f)
+@Composable
+private fun CastSubtitlesPreview() {
+    val options =
+        listOf(
+            CastQuality("Original", "MKV · Needs conversion", CastQuality.Format.Unsupported, open = null),
+            CastQuality(
+                "Up to 720p",
+                "Convert · 4 Mbps · English subtitles",
+                CastQuality.Format.Conversion,
+            ) { error("Preview") },
+        )
+    DialogPreview(input = Input.Touch) { QualityChoices(CastTarget(livingRoom), options, null, null, {}, {}) }
 }
 
 @Preview(widthDp = 360, heightDp = 530)

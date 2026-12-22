@@ -4,15 +4,23 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -22,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -38,6 +47,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.BitmapImage
@@ -149,13 +159,53 @@ fun CatalogPoster(
     focusModifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onImage: (ImageBitmap) -> Unit = {},
+    asRow: Boolean = false,
 ) {
+    val label = if (subtitle == null) title else "$title, $subtitle"
+    val target = focusModifier.fillMaxWidth().semantics { contentDescription = label }
+    if (asRow) {
+        val shape = RoundedCornerShape(10.dp)
+        val colors = MaterialTheme.colorScheme
+        ClickSurface(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = modifier.then(target),
+            cue = Cue.Open,
+            shape = clickShape(shape),
+            colors = clickColors(Color.Transparent, colors.onSurface, colors.inverseSurface, colors.inverseOnSurface),
+            scale = clickScale(FocusScale.ROW),
+            glow = clickGlow(focusGlow()),
+        ) {
+            Bridged {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .width(75.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(shape)
+                            .background(colors.primaryContainer),
+                    ) {
+                        CatalogThumbnail(url, onImage)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val visual = Modifier.clearAndSetSemantics {}
+                        PlayerText(title, visual, style = PlayerTheme.type.label)
+                        if (subtitle != null) PlayerText(subtitle, visual, style = PlayerTheme.type.caption)
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(modifier) {
-        val label = if (subtitle == null) title else "$title, $subtitle"
         MediaCard(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = focusModifier.fillMaxWidth().semantics { contentDescription = label },
+            modifier = target,
         ) {
             Box(
                 Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer),
@@ -193,6 +243,33 @@ fun CatalogPoster(
 val posterWidth
     @Composable get() = (if (touch()) 112.dp else 120.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)
 
+/** Use the grid's measured space, including its insets, so a single poster never buries its own title. */
+@Composable
+fun CatalogGrid(
+    state: LazyGridState,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = focusRoom,
+    content: LazyGridScope.(asRows: Boolean) -> Unit,
+) {
+    val gap = 16.dp
+    val minimum = posterWidth
+    BoxWithConstraints(modifier) {
+        val rows =
+            touch() &&
+                with(LocalDensity.current) {
+                    constraints.maxWidth < 2 * (minimum.roundToPx() + horizontalPadding.roundToPx()) + gap.roundToPx()
+                }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minimum),
+            state = state,
+            modifier = Modifier.frostedEdges(state, vertical = true),
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) { content(rows) }
+    }
+}
+
 /** A flat set of results. A search keeps the query focused unless returning to a result. */
 @Composable
 fun <T> PosterGrid(
@@ -215,14 +292,7 @@ fun <T> PosterGrid(
     var followTarget by remember { mutableStateOf(true) }
     var placed by remember(focus) { mutableStateOf(!followTarget) }
     var selected by remember(items) { mutableStateOf(target.coerceAtLeast(0)) }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(posterWidth),
-        state = grid,
-        modifier = modifier.fillMaxSize().frostedEdges(grid, vertical = true),
-        contentPadding = PaddingValues(horizontal = focusRoom, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
+    CatalogGrid(grid, modifier.fillMaxSize()) { rows ->
         itemsIndexed(items, key = { _, item -> id(item) }) { index, item ->
             if (onNearEnd != null && index >= items.size - 8) {
                 LaunchedEffect(items.size, onNearEnd) { onNearEnd() }
@@ -234,6 +304,7 @@ fun <T> PosterGrid(
                 title = title(item),
                 subtitle = subtitle(item),
                 url = url,
+                asRow = rows,
                 onClick = { onOpen(item) },
                 focusModifier =
                     start.onFocusChanged {

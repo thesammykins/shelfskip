@@ -1,8 +1,40 @@
 # Shelfskip changes
 
-## Unreleased (Android)
+## [0.1.395](https://github.com/thesammykins/shelfskip/releases/tag/build-395) (Android)
 
-- Decide separately whether Plex or Jellyfin can [convert a video that won’t play or lower quality for a slow stream](docs/android.md#automatic-conversion-unreleased). Shelfskip shows why it switched and checks when it can return to Original after a slowdown.
+- [Skip intros and credits on Jellyfin](docs/android.md#skip-intros-and-credits) when your server supplies media segments or named chapters. New downloads keep the skip times.
+- [Downloads](docs/android.md#watch-offline) groups matching Jellyfin series across libraries. Removing a show now includes ready copies in both libraries.
+- Browse every season of a [Jellyfin show split across folders](docs/android.md#jellyfin). After a file that covers episodes 1 and 2, Up Next continues to episode 3.
+- On Plex servers that report which episodes a file covers, Up Next, **Play** on the show and offline autoplay also skip to the episode after its last. If Plex instead lists the same file under both episodes, they skip episode 2 so the file doesn’t play twice. An episode with a saved place or a different file still plays. Plex keeps the skipped episode unwatched. This also works when a server keeps the double in both HD and 4K. After you update, connect to Plex once and downloads you already have follow the same order. You don’t need to download them again unless the file on the server has changed.
+- If you pause the next Plex episode offline, Up Next resumes it there even before Plex has received your place.
+- Offline autoplay now continues from an episode you saved while it was the newest, once you save the next one.
+- **Play** on a Jellyfin show resumes a paused rewatch. Finishing one copy removes the other copy’s older pause from Continue Watching.
+- On phones with large text, Search and Library show the title beside its artwork when there’s room for only one column. On Plex, a menu beside the season names marks or downloads the season you selected.
+- **Up Next** no longer cuts off **Cancel** on phones. The touch player adds 10-second skip and picture-in-picture buttons. Watch Together shows which friends you’ve selected.
+- Play [external ASS, SSA and SMI subtitles](docs/android.md#external-subtitles) on this device with Plex and Jellyfin. Streams and new downloads keep ASS and SSA styling.
+- Older Plex downloads show **Watched** offline when playback reaches the end, even if the file ends just short of Plex’s duration.
+- Browse [several Plex servers together](docs/android.md#several-plex-servers) or filter Home, Library and Search to one server. If one goes offline, you can keep using the others.
+- Watch [personal Live TV](docs/android.md#personal-live-tv) from your Plex or Jellyfin server. Browse today and tomorrow, rewind and return to live. Schedule and manage recordings on Jellyfin. Choose **Skip adverts** for breaks Plex marks in library recordings.
+- [Sort and filter Jellyfin libraries](docs/android.md#jellyfin-library-actions), mark movies and episodes watched or unwatched, and play collections and video playlists.
+- [Direct Stream](docs/android.md#direct-stream) keeps compatible video at its original quality when Plex or Jellyfin changes the file format or converts the audio. The Cast menu shows which choices include your subtitles.
+- When a [cast episode finishes](docs/android.md#google-cast), the sending device offers **Up Next**. Finishing a cast no longer adds a third play on Jellyfin.
+- Control Plex and Jellyfin videos from your [headset or Android’s media controls](docs/android.md#android-playback-controls). Unplugging headphones pauses playback, even if a call has already interrupted it.
+- Keep listening with the screen off. Open picture-in-picture for one video, or turn on **Play with screen off** in **Settings → Playback**.
+- Resume either [Plex download](docs/android.md#watch-offline) at your last pause after syncing two matching copies, even if you rewound the second one.
+- Keep a newer pause or finish from another device when the player closes or a reply goes missing. [Offline progress](docs/android.md#watch-offline) stops retrying when Plex ignores a first-minute pause or the title or login is unavailable.
+- Count Jellyfin viewings once each, even when you start watching again before an offline finish syncs. Each copy keeps its own count.
+- Continue Watching shows one card with the latest position after Plex syncs [episodes matched by number](docs/android.md#separate-hd-and-uhd-libraries).
+- Decide separately whether Plex or Jellyfin can [convert a video that won’t play or lower quality for a slow stream](docs/android.md#automatic-conversion). Shelfskip shows why it switched and checks when it can return to Original after a slowdown.
+- Answer the Auto quality question after playback resumes. Repeated short stalls count too.
+- Screen readers can now reach Up Next, Skip intro and Unlock while the player controls are hidden.
+- Screen readers now announce how to bring back hidden controls in Watch Together and self-hosted parties.
+- With TalkBack on, opening the player controls, party controls, Up Next or Skip intro now moves you to the main button, such as **Play now** or **Request pause**.
+- On TV, pressing Down after choosing Watch Together friends goes to **Invite** instead of **Back**.
+- The touch controls stay open while you change chapters.
+- Shelfskip now tells you when your device can’t play a video’s picture or sound and offers to convert it. External subtitles stay on when the server converts a file the player can’t read.
+- Changing the text size, display size or night mode keeps your title, search or episode open. A video that’s playing keeps playing. It no longer leaves Plex stuck on “Connecting to”.
+- Keep a converted Plex stream open when you check [playback settings](docs/android.md#playback-quality) or pause for several minutes.
+- Keep your [bookmark](docs/android.md#watch-offline) if Plex is slow to report when a title counts as watched.
 
 ## [0.1.314](https://github.com/thesammykins/shelfskip/releases/tag/build-314) (Android)
 

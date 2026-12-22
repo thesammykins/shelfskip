@@ -43,6 +43,7 @@ import java.security.MessageDigest
 class DownloadsViewModel(
     private val downloads: Downloads,
     context: Context,
+    onConnect: suspend () -> Unit = {},
     checkServer: () -> Unit,
 ) : ViewModel() {
     private val armed = MutableStateFlow<Removal?>(null)
@@ -59,7 +60,7 @@ class DownloadsViewModel(
     private val refresh = MutableStateFlow(0)
 
     val state: StateFlow<DownloadsState> =
-        combine(downloads.all, online(context.applicationContext, checkServer), refresh) { list, online, _ ->
+        combine(downloads.all, online(context.applicationContext, checkServer, onConnect), refresh) { list, online, _ ->
             if (posterKeys.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })) {
                 posters.keys.retainAll(posterKeys.values.toSet())
             }
@@ -149,7 +150,7 @@ class DownloadsViewModel(
                 posters[key]
             }
         val saved = offlineTitle()
-        val episode = saved.episode?.let { EpisodeOf(it.showId, it.show, it.season, it.episode) }
+        val episode = saved.episode?.let { EpisodeOf(it.groupId, it.show, it.season, it.episode) }
         return DownloadRow(
             id,
             snapshot.title,
@@ -235,6 +236,7 @@ private fun DownloadFailure.toReason() =
 private fun online(
     context: Context,
     checkServer: () -> Unit,
+    onConnect: suspend () -> Unit,
 ): Flow<Boolean> =
     callbackFlow {
         val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -254,8 +256,12 @@ private fun online(
     }.distinctUntilChanged().transformLatest { network ->
         emit(false)
         if (network != null) {
+            var connected = false
             while (true) {
-                emit(runCatching { checkServer() }.isSuccess)
+                val reachable = runCatching { checkServer() }.isSuccess
+                emit(reachable)
+                if (reachable && !connected) onConnect()
+                connected = reachable
                 delay(15_000)
             }
         }
@@ -269,10 +275,11 @@ fun DownloadsRoute(
     selected: Int,
     onSelect: (Int) -> Unit,
     checkServer: () -> Unit,
+    onConnect: suspend () -> Unit = {},
     onPlay: (Int) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val model = viewModel { DownloadsViewModel(downloads, context, checkServer) }
+    val model = viewModel { DownloadsViewModel(downloads, context, onConnect, checkServer) }
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()

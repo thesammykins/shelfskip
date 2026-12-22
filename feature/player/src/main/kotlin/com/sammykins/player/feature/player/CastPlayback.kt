@@ -16,12 +16,14 @@ class CastStream(
     val url get() = relay.url
     val served get() = relay.served
     val contentType get() = relay.contentType
+    val fragmentedMp4 get() = relay.fragmentedMp4
 }
 
 class CastQuality(
     val label: String,
     val detail: String,
     val format: Format,
+    val playing: String = label,
     val open: ((Inet4Address) -> CastStream)?,
 ) {
     enum class Format { Mp4, WebM, Conversion, Unsupported }
@@ -73,11 +75,14 @@ class CastMedia(
     val durationMs: Long,
     val local: OriginalPlayback,
     val bookmark: (Long) -> Unit,
+    private val onFinished: (CastStream) -> Unit,
 ) {
-    fun returnHere(
+    fun handoff(
         position: Long?,
         play: Boolean,
+        finished: CastStream?,
     ) {
+        if (finished != null) return onFinished(finished)
         if (position != null) {
             local.seekTo(position)
             bookmark(position)
@@ -165,7 +170,11 @@ open class CastPlayback(
         destination: CastTarget,
         option: CastQuality,
     ) {
-        if (target !== destination || destination.unavailable(option) != null || switching) return
+        if (target !== destination || option !in qualities || destination.unavailable(option) != null ||
+            switching
+        ) {
+            return
+        }
         val current = state
         if (current is CastState.Choosing) {
             val device = destination.find(current) ?: return

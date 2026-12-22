@@ -1,9 +1,32 @@
 package com.sammykins.player.jellyfin
 
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.copyGroups
 import kotlinx.serialization.json.JsonObject
 
 private val providers = setOf("tvdb", "tmdb", "imdb")
+
+/** Only for automatic selection within one show. Leave the separate files and their play counts alone. */
+fun List<Title>.withoutCoveredEpisodes(): List<Title> {
+    val finished =
+        mapNotNull { title ->
+            val file = title.kind as TitleKind.Episode
+            val season = file.season ?: return@mapNotNull null
+            val start = file.episode ?: return@mapNotNull null
+            val end = file.episodeEnd ?: return@mapNotNull null
+            if (title.watched) season to start..end else null
+        }
+    if (finished.isEmpty()) return this
+    return filterNot { title ->
+        val file = title.kind as TitleKind.Episode
+        val start = file.episode ?: return@filterNot false
+        !title.watched &&
+            finished.any { (season, range) ->
+                season == file.season && start in range && (file.episodeEnd ?: start) <= range.last
+            }
+    }
+}
 
 private fun JsonObject.providers(): Map<String, String> {
     val ids = this["ProviderIds"] as? JsonObject ?: return emptyMap()

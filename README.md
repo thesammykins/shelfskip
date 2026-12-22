@@ -41,19 +41,31 @@ To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settin
 
 [Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin on Android 14 or later. When Shelfskip can’t reach your server, **More → Downloads** shows only the files you can play. Jellyfin must allow downloads for your account.
 
+Downloads groups matching Jellyfin series across libraries. Older Plex downloads show **Watched** as soon as playback reaches the end, even offline.
+
 ### Plex
 
 1. On TV, scan the QR code or enter the code at [plex.tv/link](https://plex.tv/link). On a phone or tablet, tap **Open plex.tv**, approve the app in your browser and return to the app.
 2. Choose your Plex Home user and server if prompted.
 3. Open a movie or episode and press **Play**. During playback you can switch audio tracks, choose subtitles and adjust the timing of either one.
 
+On Android, [browse several Plex servers together](docs/android.md#several-plex-servers) in Home, Library and Search. Choose **All servers** or filter to one. Each copy keeps its own place.
+
 In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
+
+[Library → Live TV](docs/android.md#personal-live-tv) shows channels from your server’s tuner or playlist. Choose a programme that’s on now to watch it. Recording controls require Jellyfin and permission to manage Live TV.
 
 ## Playback quality
 
-On Android build 314, open **Playback → Quality** to choose another copy or ask Plex or Jellyfin to convert the video for this viewing. [Available qualities and limits](docs/android.md#playback-quality)
+On Android, open **Playback → Quality** to choose another copy or ask Plex or Jellyfin to convert the video for this viewing. [Available qualities and limits](docs/android.md#playback-quality)
 
-**Unreleased:** Shelfskip starts with Original and asks before converting a file it can’t play. [Auto quality](docs/android.md#automatic-conversion-unreleased) asks separately before lowering quality for a slow stream. If you turn it on, Shelfskip checks when it can return to Original.
+Shelfskip starts with Original and asks before converting a file it can’t play. [Auto quality](docs/android.md#automatic-conversion) asks separately before lowering quality for a slow stream. You can answer after playback resumes. If you turn it on, Shelfskip checks when it can return to Original.
+
+## Android playback controls
+
+Use your headset or [Android’s media controls](docs/android.md#android-playback-controls) to pause and resume Plex and Jellyfin videos. If you unplug your headphones, the video stays paused until you press Play.
+
+On a phone or tablet, turn on **Settings → Playback → Play with screen off** to keep listening. For one video, open picture-in-picture before you turn off the screen.
 
 ## Audio language
 
@@ -61,13 +73,21 @@ For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the 
 
 ## Versions and casting
 
-When Plex has several copies of a title, Shelfskip considers your display and hardware decoder. Build 314 also considers streaming speed. In the unreleased version, Shelfskip only uses streaming speed to choose a copy if you turn on **Auto quality**. Choose **Play version** to pick a copy yourself. Plex shares a bookmark across library items with the same Plex identifier (GUID).
+When Plex has several copies of a title, Shelfskip considers your display and hardware decoder. It only uses streaming speed to choose a copy if you turn on **Auto quality**. Choose **Play version** to pick a copy yourself. Plex shares a bookmark across library items with the same Plex identifier (GUID).
 
 On Plex and Jellyfin, select the series name above an episode to open its season. If the [show spans HD and UHD libraries](docs/android.md#separate-hd-and-uhd-libraries), you can browse matched episodes together.
+
+After Plex syncs both copies, Continue Watching shows one card even when Shelfskip matched the episodes by number.
+
+On Android, [sort and filter your Jellyfin library](docs/android.md#jellyfin-library-actions), mark a season watched, or play a collection or video playlist.
 
 To [cast a Plex or Jellyfin stream](docs/android.md#google-cast) from a phone, tablet or foldable with Google Play services, tap **Cast**, choose the TV, then confirm the quality with **Cast**. Keep your device on the same Wi-Fi as the TV. It relays the video so your server credentials stay off the TV. Tap **Play here** to continue on your device at the TV’s position. You can’t cast downloads.
 
 **Original** sends the file unchanged, including 4K if the receiver can play it. If it can’t, choose another copy or ask your server to convert the stream to 1080p or 720p. While casting, open **Quality**, pick a version and tap **Change quality**. **We haven’t tested a physical Cast receiver.**
+
+When a cast episode finishes, **Up Next** offers the next episode on the sending device. To watch it on the TV, cast again.
+
+[Direct Stream](docs/android.md#direct-stream) keeps the original picture when only the file format or audio needs to change. For a compatible MKV, choose **Direct Stream** to cast in 4K with the selected soundtrack. To cast with subtitles, choose a conversion that lists them.
 
 To try [AirPlay](docs/android.md#airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. The Cast list includes receivers that require an AirPlay password. We haven’t tested password pairing with a real receiver or playback on Apple TV.
 
@@ -77,11 +97,17 @@ To search online, open **Audio & subtitles → Find subtitles** and choose a lan
 
 Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. On Android, if you resume an original on internal storage, the estimate counts only the bytes left to download when the source still matches. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
 
+On Android, Plex and Jellyfin streams and new downloads also support [external ASS, SSA and SMI subtitles](docs/android.md#external-subtitles). ASS and SSA keep their colours and positions when you play on this device.
+
 If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
+
+Plex ignores pauses up to and including one minute. Shelfskip [keeps those places on this device](docs/android.md#watch-offline) and stops retrying once Plex replies.
 
 ## Watch together
 
 On Android, open **Party**. On eligible Plex accounts, choose **Watch Together** beside Play to invite friends who have access to the same movie or episode on the same server. Anyone in the room can pause or seek. This feature is experimental.
+
+Tick each friend you want to invite.
 
 Choose **Self-hosted** for separate libraries, playlists or host controls. Each viewer plays a compatible copy from their own Plex library and chooses their own audio and subtitles. Guests can request a pause. The host decides whether to pause for everyone.
 

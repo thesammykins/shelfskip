@@ -7,8 +7,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sammykins.player.jellyfin.JellyfinPlayback
+import com.sammykins.player.model.ConversionPermission
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.StreamConversion
+import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.playback.LanguagePreferences
@@ -18,7 +22,9 @@ import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.PlaybackTrack
+import com.sammykins.player.playback.Rebuffer
 import com.sammykins.player.playback.ShowTrackPreferences
+import com.sammykins.player.playback.incompatibleOriginal
 import com.sammykins.player.plex.Located
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.CancellationException
@@ -37,10 +43,19 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.io.IOException
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
 private const val CHECKPOINT_MS = 10_000L
+
+/** Navigation retains the entry across locks, including the lock that prompted the choice. */
+class ScreenOffPlayback(
+    private val read: () -> Boolean?,
+    val save: suspend (Boolean) -> Unit,
+) {
+    val enabled get() = read()
+}
 
 internal sealed interface SleepTimer {
     data object Off : SleepTimer
@@ -70,17 +85,35 @@ internal class PlayerModel(
     streamPart: MediaPart? = null,
     private val jellyfin: JellyfinPlayback? = null,
     private val sender: ((CastMedia) -> CastPlayback?)? = null,
-    qualities: List<CastQuality> = emptyList(),
     streamDetails: TitleDetails? = null,
+    conversionSettings: StreamConversion? = null,
+    remoteControlled: Boolean = false,
 ) : ViewModel() {
     var replacement by mutableStateOf<Located.Found?>(null)
         private set
     private val playingTitle get() = replacement?.details?.title ?: initialTitle
     private val initialTitle = title
+    private val legacyPlexDownload =
+        original is Original.Download && title.completionMs == null && !serverId.startsWith("jellyfin_")
     private var sources = streamDetails?.let { StreamSources(it, server, jellyfin) }
     private var reporting = jellyfin
     private var conversion: Closeable? = null
     private var convertedAudio: PlaybackTrack? = null
+    private val automation = conversionSettings?.let(::StreamAutomation)
+    private var measured: Rebuffer.Measurement? = null
+    private var standby: Pair<ConversionOffer, OpenStream>? = null
+    private var interruptions = 0
+    val provider = if (jellyfin != null) "Jellyfin" else "Plex"
+    var qualityNotice by mutableStateOf<QualityNotice?>(null)
+        private set
+    var conversionOffer by mutableStateOf<ConversionOffer?>(null)
+        private set
+    var conversionReason by mutableStateOf<ConversionReason?>(null)
+        private set
+    var savingConsent by mutableStateOf(false)
+        private set
+    var consentSaveFailed by mutableStateOf(false)
+        private set
     var quality by mutableStateOf(streamPart?.let { StreamQuality(it) })
         private set
     var choices by mutableStateOf(emptyList<StreamQuality>())
@@ -89,37 +122,270 @@ internal class PlayerModel(
         private set
     var switchFailed by mutableStateOf(false)
         private set
+    var originalStatus by mutableStateOf<Int?>(null)
+        private set
 
+    // A conversion's stereo track cannot identify the original surround track.
     private fun selectedAudio() =
-        convertedAudio ?: engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") == true }
+        if (quality?.profile != null) {
+            convertedAudio
+        } else {
+            engine.tracks.singleOrNull {
+                it.selected && it.mime?.startsWith("audio/") == true
+            }
+        }
+
+    private fun selectedSubtitle() = engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
+
+    private fun announce(notice: QualityNotice) {
+        qualityNotice = notice
+        viewModelScope.launch {
+            delay(5000L)
+            if (qualityNotice === notice) qualityNotice = null
+        }
+    }
+
+    fun conversionBlock(): String? {
+        val part = quality?.part ?: return null
+        if (quality?.profile != null || automation == null) return null
+        val subtitle = selectedSubtitle()
+        return when {
+            part.is3D || engine.stereoLayout != null -> {
+                "Conversion isn’t available for 3D video."
+            }
+
+            subtitle != null && subtitle.onlineId == null && subtitle.sidecarId == null -> {
+                "Converting would remove your selected subtitles."
+            }
+
+            part.audioId(selectedAudio()) == null -> {
+                "The player couldn’t match the audio track for conversion."
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
 
     suspend fun loadQualities() {
         val files = sources ?: return
         val current = quality ?: return
         if (switching) return
         val audio = selectedAudio()
-        val subtitle = engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
-        val available = withContext(Dispatchers.IO) { files.choices(current, audio, subtitle) }
-        if (!switching && current == quality) choices = available
+        val subtitle = selectedSubtitle()
+        var unavailable: Int? = null
+        val available = withContext(Dispatchers.IO) { files.choices(current, audio, subtitle) { unavailable = it } }
+        if (!switching && current == quality && audio == selectedAudio() && subtitle == selectedSubtitle()) {
+            choices = available
+            if (!switchFailed) originalStatus = unavailable
+        }
     }
 
     fun switchQuality(next: StreamQuality) {
+        if (switching || (next != quality && next !in choices)) return
+        automation?.finish()
+        discardStandby()
+        conversionOffer = null
+        qualityNotice = null
+        if (next == quality) conversionReason = null
+        switch(next, null)
+    }
+
+    // A quality switch needs a video frame to commit. Don't start one with the video track disabled.
+    private val local get() = !listening && !savedFinalPosition && (cast?.state ?: CastState.Local) == CastState.Local
+
+    private fun sameSelection(offer: ConversionOffer) =
+        local && quality?.part == offer.quality.part && engine.stereoLayout == null &&
+            offer.audio == selectedAudio() && offer.subtitle == selectedSubtitle()
+
+    private fun applicable(offer: ConversionOffer) =
+        sameSelection(offer) && offer.stillApplies(state.value, engine.stall)
+
+    private fun discardStandby() {
+        interruptions++
+        standby?.second?.conversion?.close()
+        standby = null
+    }
+
+    private suspend fun observePlayback(playback: PlaybackState) {
+        if (playback != PlaybackState.Playing && playback != PlaybackState.Loading) discardStandby()
+        // A second stall can begin while the viewer answers or while the server prepares the stream.
+        val loadingOriginal = playback == PlaybackState.Loading && local && quality?.profile == null
+        measured = if (loadingOriginal) engine.measureRebuffer() else null
+        considerConversion()
+    }
+
+    private fun considerConversion() {
+        val policy = automation ?: return
+        val playback = state.value
+        if (conversionOffer?.reason is ConversionReason.SlowStream &&
+            (playback == PlaybackState.Playing || playback == PlaybackState.Loading || playback == PlaybackState.Paused)
+        ) {
+            return
+        }
+        conversionOffer = null
+        val current = quality ?: return
+        if (!local || switching || savingConsent || current.profile != null) return
+        val measurement = measured?.takeIf { playback == PlaybackState.Loading && it.stall === engine.stall }
+        if (measurement == null && playback.incompatibleOriginal == null) return
+        measured = null
+        val prepared = standby
+        if (prepared != null && measurement != null) {
+            val (previous, stream) = prepared
+            val reason = ConversionReason.SlowStream(measurement, requireNotNull(previous.quality.part.averageKbps))
+            val limit = previous.quality.profile
+            if (!sameSelection(previous) || limit !is StreamLimit || !reason.fits(limit)) {
+                discardStandby()
+                return
+            }
+            standby = null
+            val fresh = ConversionOffer(previous.quality, reason, previous.audio, previous.subtitle, ask = false)
+            switch(fresh.quality, fresh, stream)
+            return
+        }
+        val offer =
+            policy.consider(
+                current,
+                playback,
+                measurement,
+                selectedAudio(),
+                selectedSubtitle(),
+                engine.stereoLayout != null,
+            )
+                ?: return
+        if (offer.ask) {
+            conversionOffer = offer
+        } else if (policy.take(offer, true)) {
+            switch(offer.quality, offer)
+        }
+    }
+
+    fun answerConversion(
+        offer: ConversionOffer,
+        allow: Boolean?,
+        remember: suspend (ConversionRule, ConversionPermission) -> Unit,
+    ) {
+        val policy = automation ?: return
+        if (conversionOffer !== offer) return
+        conversionOffer = null
+        if (allow == null || !sameSelection(offer) ||
+            (offer.reason is ConversionReason.Incompatible && !applicable(offer))
+        ) {
+            policy.take(offer, false)
+            return
+        }
+        consentSaveFailed = false
+        savingConsent = true
+        viewModelScope.launch {
+            try {
+                remember(offer.reason.rule, if (allow) ConversionPermission.On else ConversionPermission.Off)
+            } catch (_: IOException) {
+                policy.take(offer, false)
+                consentSaveFailed = true
+                announce(QualityNotice("Couldn’t save your choice", "Original is still selected."))
+                return@launch
+            } finally {
+                savingConsent = false
+            }
+            if (policy.take(offer, allow, active = applicable(offer))) {
+                switch(offer.quality, offer)
+            } else if (allow) {
+                considerConversion()
+            }
+        }
+    }
+
+    // Probe in the background. A slow or refused request must not hold the controls or stop HLS.
+    private suspend fun watchForOriginal(reason: ConversionReason.SlowStream) {
+        val policy = automation ?: return
         val files = sources ?: return
-        if (switching || next !in choices || quality == next || savedFinalPosition) return
+        val current = quality ?: return
+        val original = StreamQuality(current.part)
+        val duration = current.part.durationMs ?: playingTitle.durationMs
+
+        fun ready() =
+            policy.returnDelayMs != null && local && !switching && sources === files &&
+                conversionReason === reason && state.value == PlaybackState.Playing && engine.stereoLayout == null &&
+                duration - positionMs > 30_000 && engine.canReturnToOriginal(reason.originalKbps)
+
+        while (true) {
+            delay(policy.returnDelayMs ?: return)
+            if (!ready()) continue
+            val audio = selectedAudio() ?: continue
+            val subtitle = selectedSubtitle()
+            val position = positionMs
+            val candidate =
+                try {
+                    withContext(Dispatchers.IO) { files.open(original, audio, position) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    if (ready()) {
+                        originalStatus = (error as? OriginalUnavailable)?.status
+                        switchFailed = true
+                        policy.deferReturn()
+                    }
+                    continue
+                }
+            if (!ready() || audio != selectedAudio() || subtitle != selectedSubtitle()) continue
+            // Only one actual handback. A failed render rolls back without another decoder loop.
+            policy.finish()
+            switch(original, null, candidate)
+            return
+        }
+    }
+
+    private fun switch(
+        next: StreamQuality,
+        automatic: ConversionOffer?,
+        restored: OpenStream? = null,
+    ) {
+        val files = sources ?: return
+        if (switching || quality == next || !local || (automatic != null && !applicable(automatic))) return
         val audio = selectedAudio()
+        val subtitle = selectedSubtitle()
+        if (next.profile != null &&
+            (engine.stereoLayout != null || next.part.conversionAudio(audio, subtitle) == null)
+        ) {
+            return
+        }
         val start = positionMs
+        val beforeOpen = interruptions
         switching = true
         switchFailed = false
+        originalStatus = null
         viewModelScope.launch {
-            var candidate: OpenStream? = null
+            var candidate = restored
             var committed = false
+            var stale = false
             try {
-                withContext(Dispatchers.IO) { candidate = files.open(next, audio, start) }
+                if (restored == null) withContext(Dispatchers.IO) { candidate = files.open(next, audio, start) }
                 val opened = requireNotNull(candidate)
-                if (savedFinalPosition || sources !== files || selectedAudio() != audio ||
-                    (cast?.state ?: CastState.Local) != CastState.Local || state.value == PlaybackState.Ended ||
+                // A brief recovery can beat the manifest. Reuse this one attempt only on a freshly measured stall.
+                if (automatic?.reason is ConversionReason.SlowStream && sameSelection(automatic) &&
+                    beforeOpen == interruptions && engine.playWhenReady && sources === files &&
+                    (
+                        state.value == PlaybackState.Playing ||
+                            (engine.stall != null && engine.stall !== automatic.reason.measured.stall)
+                    )
+                ) {
+                    standby = automatic to opened
+                    candidate = null
+                    stale = true
+                    viewModelScope.launch {
+                        delay(30_000L)
+                        if (standby?.second === opened) discardStandby()
+                    }
+                    return@launch
+                }
+                if (!local || sources !== files || selectedAudio() != audio || selectedSubtitle() != subtitle ||
+                    (automatic != null && !applicable(automatic)) ||
+                    (next.profile != null && engine.stereoLayout != null) ||
+                    state.value == PlaybackState.Ended ||
                     positionMs >= (next.part.durationMs ?: playingTitle.durationMs)
                 ) {
+                    stale = true
                     return@launch
                 }
                 if (!engine.switchStream(opened.stream, audio)) return@launch
@@ -127,30 +393,42 @@ internal class PlayerModel(
                 conversion?.close()
                 conversion = opened.conversion
                 reporting = opened.session
-                convertedAudio = audio.takeIf { next.limit != null }
-                if (quality?.part?.id != next.part.id) {
+                convertedAudio = audio.takeIf { next.profile != null }
+                val changedPart = quality?.part?.id != next.part.id
+                quality = next
+                if (changedPart) {
                     val title = files.details.owner(next.part)
                     replacement = Located.Found(files.details.copy(title = title), next.part)
                     skippedMarkers.clear()
-                    if (sender != null) {
-                        cast?.close?.invoke()
-                        cast =
-                            castFor(
-                                server?.castQualities(files.details, next.part)
-                                    ?: requireNotNull(jellyfin).server.castQualities(files.details, next.part),
-                            )
-                    }
+                    cast?.close?.invoke()
+                    cast = castForTitle()
                 }
-                quality = next
+                conversionReason = automatic?.reason
+                if (automatic != null) {
+                    announce(QualityNotice(next.output, automatic.reason.description))
+                    if (automatic.reason is ConversionReason.SlowStream) {
+                        viewModelScope.launch { watchForOriginal(automatic.reason) }
+                    }
+                } else if (restored != null) {
+                    announce(QualityNotice("Back to Original", "The stream can keep up again."))
+                }
+                if (jellyfin != null && state.value == PlaybackState.Playing) played = true
                 record(positionMs, !engine.playWhenReady)
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (error: OriginalUnavailable) {
+                originalStatus = error.status
             } catch (_: Exception) {
                 // The current stream remains authoritative until the candidate has rendered.
             } finally {
                 if (!committed) candidate?.conversion?.close()
-                switchFailed = !committed
+                switchFailed = !committed && !stale
+                if (switchFailed && automatic != null) {
+                    announce(QualityNotice("Couldn’t switch quality", "Original is still selected."))
+                }
                 switching = false
+                if (listening) engine.audioOnly(true)
+                if (standby != null) considerConversion()
             }
         }
     }
@@ -179,12 +457,13 @@ internal class PlayerModel(
                 convertedAudio = null
                 sources = StreamSources(found.details, server, null)
                 quality = StreamQuality(found.part)
+                conversionReason = null
                 choices = emptyList()
                 skippedMarkers.clear()
                 val stream = server.stream(found.part)
                 cast?.close?.invoke()
                 engine.reopen(stream, position)
-                cast = castFor(server.castQualities(found.details, found.part))
+                cast = castForTitle()
             }
         }
     }
@@ -197,6 +476,7 @@ internal class PlayerModel(
             original,
             startMs,
             output,
+            autoplay = remoteControlled,
             onMissing =
                 if (server != null &&
                     streamPart != null
@@ -209,14 +489,105 @@ internal class PlayerModel(
             showTracks = if (keepsPlace || jellyfin != null) ShowTrackPreferences(context, serverId, title) else null,
         )
     val state = engine.state
-    var cast by mutableStateOf(castFor(qualities))
+    private val receiverChoices = mutableListOf<CastQuality>()
+    var cast by mutableStateOf(castForTitle())
         private set
     val positionMs get() = (cast?.state as? CastState.Remote)?.positionMs ?: engine.positionMs
 
-    private fun castFor(qualities: List<CastQuality>): CastPlayback? {
+    /** A search or failed handoff leaves playback here. Reject callbacks as soon as a receiver takes over. */
+    fun controlsLocal(): Boolean {
+        val playback = state.value
+        if (savedFinalPosition || playback == PlaybackState.Ended || playback is PlaybackState.Failed ||
+            playback == PlaybackState.CannotShowHdrCorrectly
+        ) {
+            return false
+        }
+        val output = cast?.state ?: CastState.Local
+        return output == CastState.Local || output is CastState.Choosing || output is CastState.Failure
+    }
+
+    var listening by mutableStateOf(false)
+        private set
+    var askOnReturn by mutableStateOf(false)
+        private set
+
+    fun startWindow() {
+        if (listening) {
+            listening = false
+            engine.audioOnly(false)
+        }
+        engine.startLocal()
+    }
+
+    fun stopWindow(
+        pinned: Boolean,
+        displayAsleep: Boolean,
+        preference: Boolean?,
+        /** Android is replacing the window, for example after a text size change, and starts the new one at once. */
+        rebuilding: Boolean,
+    ) {
+        val output = cast
+        if (!pinned &&
+            (output?.state is CastState.Choosing || output?.state is CastState.Connecting)
+        ) {
+            output.leave(false)
+        }
+        if (displayAsleep && controlsLocal()) {
+            if (pinned || (engine.playWhenReady && preference == true)) {
+                listening = true
+                if (!switching) engine.audioOnly(true)
+                return
+            }
+            if (engine.playWhenReady && preference == null) askOnReturn = true
+        }
+        if (pinned || rebuilding) return
+        engine.stopLocal()
+        bookmark(positionMs)
+    }
+
+    fun answerScreenOff(
+        enabled: Boolean,
+        save: suspend (Boolean) -> Unit,
+    ) {
+        askOnReturn = false
+        viewModelScope.launch {
+            try {
+                save(enabled)
+            } catch (_: IOException) {
+                announce(QualityNotice("Couldn’t save your choice", "Try again in Settings → Playback."))
+            }
+        }
+    }
+
+    // Both senders share this list. Refresh only for a new picker, never during a retry or quality change.
+    fun prepareCast() {
+        val details = sources?.details ?: return
+        val part = quality?.part ?: return
+        val audio = selectedAudio()
+        val subtitle = selectedSubtitle()
+        val options =
+            server?.castQualities(details, part, audio, subtitle)
+                ?: requireNotNull(jellyfin).server.castQualities(details, part, audio, subtitle)
+        receiverChoices.clear()
+        receiverChoices.addAll(options)
+    }
+
+    private fun castForTitle(): CastPlayback? {
         val title = playingTitle
-        if (qualities.isEmpty() || title.durationMs <= 0) return null
-        return sender?.invoke(CastMedia(qualities, title.name, title.durationMs, engine, ::bookmark))
+        if (sender == null || sources == null || title.durationMs <= 0) return null
+        prepareCast()
+        if (receiverChoices.isEmpty()) return null
+        return sender.invoke(
+            CastMedia(receiverChoices, title.name, title.durationMs, engine, ::bookmark, ::finishOnReceiver),
+        )
+    }
+
+    private fun finishOnReceiver(stream: CastStream) {
+        // The picker is local again, but the receiver owns the final Jellyfin report.
+        reporting = stream.session
+        if (reporting != null) played = true
+        engine.finishOnReceiver(playingTitle.durationMs)
+        saveFinalPosition()
     }
 
     var touchLocked by mutableStateOf(false)
@@ -311,6 +682,9 @@ internal class PlayerModel(
         }
 
     init {
+        if (automation != null && sources != null) {
+            viewModelScope.launch { state.collectLatest(::observePlayback) }
+        }
         // A killed process sends no pause, so the journal keeps the place to within one interval.
         viewModelScope.launch {
             state.collectLatest {
@@ -334,6 +708,7 @@ internal class PlayerModel(
     }
 
     fun seek(position: Long) {
+        discardStandby()
         val paused = state.value == PlaybackState.Paused
         engine.seekTo(position)
         if (jellyfin != null) record(position, send = paused)
@@ -342,6 +717,7 @@ internal class PlayerModel(
     /** A dismissed PiP task is stopped, so navigation may not clear this model until it resumes. */
     fun saveFinalPosition() {
         if (savedFinalPosition) return
+        discardStandby()
         savedFinalPosition = true
         bookmark(positionMs)
         if (jellyfin != null) bookmarks.close()
@@ -361,7 +737,10 @@ internal class PlayerModel(
         if ((keepsPlace || played) &&
             title.durationMs > 0
         ) {
-            bookmarks.trySend(Bookmark(position.coerceIn(0, title.durationMs), send, title, session = session))
+            // The last sample can precede Plex's duration. Only the player's end event proves a finish.
+            val ended = legacyPlexDownload && state.value == PlaybackState.Ended
+            val place = if (ended) title.durationMs else position.coerceIn(0, title.durationMs)
+            bookmarks.trySend(Bookmark(place, send, title, session = session))
         }
     }
 

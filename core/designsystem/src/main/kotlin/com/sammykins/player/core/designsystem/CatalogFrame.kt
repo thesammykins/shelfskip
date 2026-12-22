@@ -42,10 +42,20 @@ fun CatalogFrame(
     onSelect: (Int) -> Unit,
     poster: ImageBitmap?,
     modifier: Modifier = Modifier,
+    servers: ServerFilter? = null,
     content: @Composable () -> Unit,
 ) {
     CatalogTheme(poster) {
-        ScreenShell(destinations, selected, onSelect, modifier, content = content)
+        ScreenShell(destinations, selected, onSelect, modifier) {
+            Column(Modifier.fillMaxSize()) {
+                if (servers != null) ServerPicker(servers)
+                if (servers == null || servers.hasResults) {
+                    content()
+                } else if (servers.connecting) {
+                    Loading()
+                }
+            }
+        }
     }
 }
 

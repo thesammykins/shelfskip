@@ -1,6 +1,7 @@
 package com.sammykins.player.playback
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -29,6 +30,8 @@ data class RemoteProgress(
     val watched: Boolean = false,
     val playCount: Int = 0,
     val completionMs: Long? = null,
+    /** The GUID of every copy a write to this title also stamps, by title ID. */
+    val copies: Map<String, String?> = emptyMap(),
 )
 
 /**
@@ -156,6 +159,30 @@ class PlaybackProgress(
         return remote.offsetMs.toString() !in echoes
     }
 
+    /** When this box last watched each other copy of [titleId] it hasn't sent yet, by journal key. */
+    private fun unsentCopies(
+        titleId: String,
+        remote: RemoteProgress,
+    ): Map<String, Long> =
+        buildMap {
+            for ((id, guid) in remote.copies - titleId) {
+                pending("$prefix$id")?.takeIf { it.guid == guid }?.let { put("$prefix$id", it.at) }
+            }
+        }
+
+    /** Keeps this box's own write from passing as another device's, for [key] and copies watched after [at]. */
+    private fun SharedPreferences.Editor.recordStamp(
+        key: String,
+        at: Long,
+        copies: Map<String, Long>,
+        stamp: Long,
+        echoes: Set<String>,
+    ) {
+        for (each in copies.filterValues { it > at }.keys + key) {
+            putLong("$each$SEEN", stamp).putStringSet("$each$ECHO", echoes)
+        }
+    }
+
     private fun samePlace(
         a: Long,
         b: Long,
@@ -176,6 +203,7 @@ class PlaybackProgress(
             val key = "$prefix$titleId"
             if (recordedAt <= store.getLong("$key$MANUAL", -1)) return
             if (recordedAt < store.getLong("$key$LATEST", store.getLong("$key$AT", -1))) return
+            val starting = sessionPlayCount != null && reporting[key] !== this
             if (sessionPlayCount != null) reporting[key] = this else reporting.remove(key)
             val changed = store.getString("$key$GUID", null) != guid
             // Older downloads have no rule. Reuse the one recovered on sync so a subsequent
@@ -188,9 +216,11 @@ class PlaybackProgress(
                     else -> store.getLong("$key$RECOVERED", durationMs).takeIf { it in 1..durationMs } ?: durationMs
                 }
             val position = if (positionMs >= finish) WATCHED else positionMs
+            // Sync can replace the local finish with another device's pause before teardown.
+            if (!changed && position == WATCHED && store.contains("$key$ENDED")) return
             val same = !changed && samePlace(store.getLong("$key$POSITION", -2), position)
             // Repeated end/stop events must not outrank a later rewatch on another device.
-            if (same && (position == WATCHED || !store.contains("$key$AT"))) return
+            if (same && !starting && (position == WATCHED || !store.contains("$key$AT"))) return
             val edit =
                 store
                     .edit()
@@ -198,13 +228,21 @@ class PlaybackProgress(
                     .putLong("$key$POSITION", position)
                     .putLong("$key$LATEST", recordedAt)
                     .remove("$key$MANUAL")
-            if (!same) edit.putLong("$key$AT", recordedAt)
-            val outstanding = if (changed) 0L else finishes(key)
+            if (position == WATCHED) edit.putLong("$key$ENDED", recordedAt) else edit.remove("$key$ENDED")
+            if (!same || starting) edit.putLong("$key$AT", recordedAt)
+            var outstanding = if (changed) 0L else finishes(key)
+            // Only the count read BEFORE this session can acknowledge a previous attempt.
+            // Jellyfin will count this start even if the viewer stops short of the end.
+            if (starting && outstanding > 0) {
+                val attempted = store.getLong("$key$TARGET", -1)
+                if (attempted in 1..requireNotNull(sessionPlayCount).toLong()) outstanding--
+                edit.remove("$key$TARGET")
+            }
             edit.putLong("$key$FINISHES", outstanding + if (!same && position == WATCHED) 1 else 0)
             if (changed) edit.remove("$key$SEEN").remove("$key$ECHO").remove("$key$TARGET")
             if (changed || completionMs != null) edit.remove("$key$RECOVERED")
             // A lost session reply may already have counted this finish on the server.
-            if (sessionPlayCount != null && position == WATCHED && outstanding == 0L) {
+            if (sessionPlayCount != null && position == WATCHED) {
                 edit.putLong("$key$TARGET", sessionPlayCount + 1L)
             }
             if (!edit.commit()) Log.w("Bookmarks", "Could not persist playback position")
@@ -250,6 +288,7 @@ class PlaybackProgress(
                     edit
                         .putLong("$key$POSITION", if (watched) WATCHED else 0)
                         .putLong("$key$MANUAL", now)
+                        .remove("$key$ENDED")
                         .remove("$key$FINISHES")
                         .remove("$key$TARGET")
                         .remove("$key$AT")
@@ -264,17 +303,27 @@ class PlaybackProgress(
         }
     }
 
-    /** A live session reports its own progress. */
-    fun unsent(): List<String> =
-        store.all.keys
+    /** Keep the durable checkpoint, but don't poll an unavailable item until this viewer reconnects. */
+    fun defer(titleId: String) {
+        synchronized(LOCK) { deferred.add("$prefix$titleId") }
+    }
+
+    /** Oldest viewing first. A live session reports its own progress. */
+    fun unsent(): List<String> {
+        val all = store.all
+        return all.keys
             .filter { it.startsWith(prefix) && it.endsWith(AT) }
-            .filterNot { synchronized(LOCK) { it.removeSuffix(AT) in reporting } }
-            .map { it.removePrefix(prefix).removeSuffix(AT) }
+            .map { it.removeSuffix(AT) }
+            .filterNot { unavailable(it) }
+            .sortedBy { (all["$it$LATEST"] ?: all["$it$AT"]) as? Long }
+            .map { it.removePrefix(prefix) }
+    }
 
     /**
      * Sends [titleId]'s unsent progress unless someone else reported viewing it later. Plex stamps each report,
      * so a stamp other than the one after this box's last send, and later than this box's progress, wins.
-     * A queued pause expires if playback has written a newer checkpoint than [throughMs].
+     * A queued pause expires if playback has written a newer checkpoint than [throughMs]. An older unsent finish
+     * of another copy goes first, because this title's later stamp would hide it.
      * [read] and [send] may throw; then the progress stays for the next sync. Returns whether it sent, or
      * null when there is no pending change or a write is still awaiting confirmation.
      */
@@ -296,8 +345,16 @@ class PlaybackProgress(
             if (at > throughMs) return null
             var remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
-            if (guid != remote.guid) return null
-            var newer = newer(key, remote, at)
+            if (guid != remote.guid) {
+                defer(titleId)
+                return null
+            }
+            val older = synchronized(LOCK) { unsentCopies(titleId, remote).filterValues { it < at }.keys }
+            // An older place needn't go first. Plex ignores one in the first minute, so it might never arrive.
+            if (older.any { finishes(it) > 0 }) return null
+            // One that landed without its reply is still this box's.
+            val landed = remote.offsetMs > 0 && older.any { store.getLong("$it$POSITION", 0) == remote.offsetMs }
+            var newer = !landed && newer(key, remote, at)
             var position = saved
             // Promote a recovered position through the same durable count/ack path as a live finish.
             val finish = remote.completionMs
@@ -308,6 +365,7 @@ class PlaybackProgress(
                         store
                             .edit()
                             .putLong("$key$RECOVERED", finish)
+                            .putLong("$key$ENDED", at)
                             .putLong("$key$POSITION", WATCHED)
                             .putLong("$key$FINISHES", finishes(key) + 1)
                     if (!edit.commit()) return null
@@ -322,33 +380,51 @@ class PlaybackProgress(
                         if (pending(key)?.since != since || pending(key)?.guid != guid) return null
                         if (finishes(key) == 0L) break
                         val attempted = store.getLong("$key$TARGET", -1)
-                        if (attempted >= 0) {
+                        val count = remote.playCount + 1L
+                        // A higher count was meant for after another copy's finish, which hasn't been sent.
+                        if (attempted in 0..count) {
                             attempted
                         } else {
                             if (newer) break
-                            val count = remote.playCount + 1L
-                            if (!store.edit().putLong("$key$TARGET", count).commit()) return null
+                            val edit = store.edit().putLong("$key$TARGET", count)
+                            // Another copy's refused finish still expects this count. Leave it the next one.
+                            for (copy in unsentCopies(titleId, remote).keys) {
+                                val expected = store.getLong("$copy$TARGET", -1)
+                                if (expected >= count) edit.putLong("$copy$TARGET", expected + 1)
+                            }
+                            if (!edit.commit()) return null
                             count
                         }
                     }
                 // Jellyfin can count a session at start, before it receives the finish.
                 if (remote.playCount < target || (countOnStart && !remote.watched)) {
                     if (newer) break
-                    send(Unsent.Watched(at, maxOf(target, remote.playCount.toLong())))
+                    try {
+                        send(Unsent.Watched(at, maxOf(target, remote.playCount.toLong())))
+                    } finally {
+                        // A Plex stamp after this request ended cannot be its missing reply.
+                        if (!jellyfin && !store.edit().putLong("$key$ATTEMPT", System.currentTimeMillis()).commit()) {
+                            Log.w("Bookmarks", "Could not persist finish attempt")
+                        }
+                    }
                     remote = read()
                     if (remote.guid != guid || remote.playCount < target ||
                         (countOnStart && !remote.watched)
                     ) {
                         return null
                     }
-                } else if (newer && remote.offsetMs != 0L) {
+                } else if (newer && (
+                        remote.offsetMs != 0L || remote.playCount.toLong() != target ||
+                            (remote.lastViewedAtMs ?: 0) > store.getLong("$key$ATTEMPT", -1)
+                    )
+                ) {
                     break
                 }
                 synchronized(LOCK) {
                     if (pending(key)?.guid != guid) return null
                     val edit = store.edit().remove("$key$TARGET").putLong("$key$FINISHES", finishes(key) - 1)
                     remote.lastViewedAtMs?.let {
-                        edit.putLong("$key$SEEN", it).putStringSet("$key$ECHO", setOf("0"))
+                        edit.recordStamp(key, at, unsentCopies(titleId, remote), it, setOf("0"))
                     }
                     if (!edit.commit()) return null
                 }
@@ -368,7 +444,9 @@ class PlaybackProgress(
                 // for that stamp, even across retries and a process restart.
                 val edit = store.edit()
                 val stamp = after.lastViewedAtMs
-                if (!newer && stamp != null) {
+                val copies = unsentCopies(titleId, after)
+                // An earlier write can have landed without its reply. Its exact place is still this box's.
+                if ((!newer || after.offsetMs == position) && stamp != null) {
                     val previous =
                         if (stamp ==
                             store.getLong("$key$SEEN", -1)
@@ -378,24 +456,38 @@ class PlaybackProgress(
                             emptySet()
                         }
                     val echoes = previous + position.coerceAtLeast(0).toString() + after.offsetMs.toString()
-                    edit.putLong("$key$SEEN", stamp).putStringSet("$key$ECHO", echoes)
+                    edit.recordStamp(key, at, copies, stamp, echoes)
                 }
-                val current = local.since == since && samePlace(local.position, position) && (!newer || local.at == at)
-                val confirmed = newer || position == WATCHED || after.offsetMs == position
+                // Another copy watched before this one's latest moment still goes first, then this place again.
+                val overtaken = copies.values.any { it > at && it < local.at }
+                val current =
+                    local.since == since && samePlace(local.position, position) && (!newer || local.at == at) &&
+                        !overtaken
+                // Plex acknowledges the timeline request but stores no bookmark through 60 s.
+                val confirmed =
+                    newer || position == WATCHED || after.offsetMs == position || (!jellyfin && position <= 60_000)
                 if (current && confirmed) {
+                    val settled =
+                        when {
+                            !newer -> local.position
+                            after.watched && after.offsetMs == 0L -> WATCHED
+                            else -> after.offsetMs
+                        }
                     if (newer) {
-                        edit
-                            .putLong(
-                                "$key$POSITION",
-                                if (after.watched &&
-                                    after.offsetMs == 0L
-                                ) {
-                                    WATCHED
-                                } else {
-                                    after.offsetMs
-                                },
-                            ).remove("$key$TARGET")
-                            .remove("$key$FINISHES")
+                        edit.putLong("$key$POSITION", settled).remove("$key$TARGET").remove("$key$FINISHES")
+                    }
+                    // A sibling may already have sent its older pause. Downloads still reads its
+                    // local position, so update both the place and the cutoff for late checkpoints.
+                    for ((id, owner) in after.copies - titleId) {
+                        val copy = "$prefix$id"
+                        val last = store.getLong("$copy$LATEST", store.getLong("$copy$AT", -1))
+                        if (last !in 0L until at || store.getString("$copy$GUID", null) != owner ||
+                            finishes(copy) > 0
+                        ) {
+                            continue
+                        }
+                        edit.putLong("$copy$POSITION", settled).putLong("$copy$LATEST", local.at)
+                        edit.remove("$copy$AT")
                     }
                     edit.remove("$key$AT")
                 }
@@ -406,6 +498,14 @@ class PlaybackProgress(
         }
 
     companion object {
+        private val deferred = mutableSetOf<String>()
+
+        private fun unavailable(key: String) = synchronized(LOCK) { key in reporting || key in deferred }
+
+        fun reconnect(serverId: String) {
+            synchronized(LOCK) { deferred.removeAll { it.startsWith("${serverId.length}:$serverId") } }
+        }
+
         /** Read the same length-prefixed viewer keys used by the journal, even after file deletion. */
         fun pendingServers(context: Context): Set<String> =
             context
@@ -415,7 +515,7 @@ class PlaybackProgress(
                 ).all.keys
                 .mapNotNullTo(mutableSetOf()) { key ->
                     if (!key.endsWith(AT)) return@mapNotNullTo null
-                    if (synchronized(LOCK) { key.removeSuffix(AT) in reporting }) return@mapNotNullTo null
+                    if (unavailable(key.removeSuffix(AT))) return@mapNotNullTo null
                     val length = key.substringBefore(':').toIntOrNull() ?: return@mapNotNullTo null
                     val rest = key.substringAfter(':').removeSuffix(AT)
                     if (length in 1 until rest.length) rest.take(length) else null
@@ -426,9 +526,11 @@ class PlaybackProgress(
         private val reporting = mutableMapOf<String, PlaybackProgress>()
         private val syncLocks = ConcurrentHashMap<String, Any>()
         private const val LATEST = ":latest"
+        private const val ENDED = ":ended"
         private const val RECOVERED = ":recoveredCompletion"
         private const val FINISHES = ":finishes"
         private const val TARGET = ":target"
+        private const val ATTEMPT = ":attempt"
         private const val POSITION = ":position"
         private const val AT = ":at"
         private const val MANUAL = ":manual"

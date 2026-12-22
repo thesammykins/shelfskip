@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import androidx.core.content.edit
 import com.sammykins.player.plex.HomeUser
 import com.sammykins.player.plex.PlexAccount
+import com.sammykins.player.plex.PlexScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -20,6 +21,8 @@ internal class OfflineHome(
     context: Context,
 ) {
     private val store = context.getSharedPreferences("plex-home", Context.MODE_PRIVATE)
+
+    val hasLinkedViewer: Boolean get() = store.contains("owner")
 
     var askAtLaunch: Boolean
         get() = store.getBoolean("ask", false)
@@ -90,10 +93,12 @@ internal class OfflineHome(
 
     private fun memberKey() = profileKey("plex-home-member")
 
+    fun memberId(user: HomeUser): String? = user.uuid.takeUnless { it == store.getString("owner", null) }
+
     fun storageId(
         server: String,
         user: HomeUser,
-    ): String = if (store.getString("owner", null) == user.uuid) server else "${server}_home_${user.uuid}"
+    ): String = PlexScope(server, memberId(user)).storageId
 
     private fun remember(
         users: List<HomeUser>,

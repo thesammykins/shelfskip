@@ -34,10 +34,10 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.frostedEdges
-import com.sammykins.player.plex.LibraryChoice
-import com.sammykins.player.plex.LibraryFilter
-import com.sammykins.player.plex.LibraryQuery
-import com.sammykins.player.plex.LibrarySort
+import com.sammykins.player.model.LibraryChoice
+import com.sammykins.player.model.LibraryFilter
+import com.sammykins.player.model.LibraryQuery
+import com.sammykins.player.model.LibrarySort
 
 internal fun SharedPreferences.query(id: String): LibraryQuery {
     val values = all

@@ -10,8 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.entryProvider
@@ -27,6 +31,7 @@ import com.sammykins.player.diagnostics.Field
 import com.sammykins.player.diagnostics.Provider
 import com.sammykins.player.feature.player.CastMedia
 import com.sammykins.player.feature.player.CastPlayback
+import com.sammykins.player.feature.player.ConversionControls
 import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.JellyfinPlayer
 import com.sammykins.player.feature.player.OpenDownload
@@ -34,6 +39,8 @@ import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
 import com.sammykins.player.feature.player.PlayerPictureInPicture
 import com.sammykins.player.feature.player.PlayerStart
+import com.sammykins.player.feature.player.ScreenOffPlayback
+import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.PlaybackQuality
@@ -47,6 +54,7 @@ internal class JellyfinVideo(
     val id: String,
     val part: String?,
     val offset: Long,
+    val queued: Boolean = false,
 ) : Video
 
 internal data class LocalPlayer(
@@ -109,6 +117,7 @@ private fun EntryProviderScope<Any>.downloadPlayer(
     server: PlexServer?,
     downloads: Downloads,
     settings: Settings,
+    screenOff: ScreenOffPlayback,
     pip: PlayerPictureInPicture?,
     nextDownload: (Int) -> Unit,
     exit: (LocalPlayer) -> Unit,
@@ -122,6 +131,7 @@ private fun EntryProviderScope<Any>.downloadPlayer(
             { exit(route) },
             output = settings.playback,
             pip = pip,
+            screenOff = screenOff,
             cues = settings.cues,
             onNext = nextDownload,
         )
@@ -131,15 +141,19 @@ private fun EntryProviderScope<Any>.downloadPlayer(
 internal fun EntryProviderScope<Any>.jellyfinPlayers(
     server: Jellyfin,
     downloads: Downloads,
-    settings: Settings,
+    currentSettings: State<Settings>,
     quality: PlaybackQuality,
+    store: PlayerSettings,
     replace: (Video) -> Unit,
     exit: (Video) -> Unit,
+    advance: (JellyfinVideo) -> Unit,
     otherVersion: (JellyfinVideo) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
-    downloadPlayer(Provider.Jellyfin, null, downloads, settings, pip, { replace(LocalPlayer(it)) }, exit)
+    val settings = currentSettings.value
+    val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
+    downloadPlayer(Provider.Jellyfin, null, downloads, settings, screenOff, pip, { replace(LocalPlayer(it)) }, exit)
     entry<JellyfinVideo> { route ->
         NotePlayerOpened(route, Provider.Jellyfin)
         JellyfinPlayer(
@@ -151,10 +165,13 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
             settings.playback,
             settings.cues,
             downloads,
+            conversion = ConversionControls(settings.conversion, store::setConversion),
             onNext = { replace(JellyfinVideo(it.titleId, it.partId, it.startMs)) },
             pip = pip,
+            screenOff = screenOff,
             cast = cast,
             onOtherVersion = { otherVersion(route) },
+            onQueueEnd = if (route.queued) ({ advance(route) }) else null,
         ) { exit(route) }
     }
 }
@@ -162,9 +179,10 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
 internal fun EntryProviderScope<Any>.players(
     server: PlexServer?,
     downloads: Downloads,
-    settings: Settings,
+    currentSettings: State<Settings>,
     quality: PlaybackQuality,
     handoff: PlayerHandoff,
+    store: PlayerSettings,
     replace: (Video) -> Unit,
     exit: () -> Unit,
     otherVersion: (Player) -> Unit,
@@ -173,10 +191,12 @@ internal fun EntryProviderScope<Any>.players(
     cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
-    downloadPlayer(Provider.Plex, server, downloads, settings, pip, nextDownload) { exit() }
+    val settings = currentSettings.value
+    val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
+    downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload) { exit() }
     entry<ExtraPlayer> {
         NotePlayerOpened(it, Provider.Plex)
-        OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip)
+        OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip, screenOff = screenOff)
     }
     entry<Player> { route ->
         NotePlayerOpened(route, Provider.Plex)
@@ -192,7 +212,9 @@ internal fun EntryProviderScope<Any>.players(
             onNextDownload = nextDownload,
             output = settings.playback,
             pip = pip,
+            screenOff = screenOff,
             onOtherVersion = { otherVersion(route) },
+            conversion = ConversionControls(settings.conversion, store::setConversion),
             quality = quality,
             cues = settings.cues,
             resolved = resolved,
@@ -232,7 +254,6 @@ class PlaybackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val request = app.playback?.takeIf { it.id == requestId } ?: return finish()
-        val settings = request.settings
         val cast =
             if (request.headset) {
                 null
@@ -243,7 +264,7 @@ class PlaybackActivity : ComponentActivity() {
                         senders(
                             listOfNotNull(
                                 googleCast(context, media),
-                                if (settings.airPlay) airPlay(context, media) else null,
+                                if (request.settings.airPlay) airPlay(context, media) else null,
                             ),
                         )
                     }
@@ -254,7 +275,10 @@ class PlaybackActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { finish() }
                 return@setContent
             }
-            val back = remember { mutableStateListOf<Any>(request.initial) }
+            // Up Next replaces the first episode. Retain it when Android rebuilds this window.
+            val back = retain(request) { mutableStateListOf<Any>(request.initial) }
+            val currentSettings = app.settings.values.collectAsState(request.settings)
+            val settings by currentSettings
             val profile = settings.profile.resolve(rememberAttachedDisplay())
             PlaybackSystemBars(window, immersive = !request.headset)
             PlayerTheme(
@@ -279,10 +303,15 @@ class PlaybackActivity : ComponentActivity() {
                                 jellyfinPlayers(
                                     request.jellyfin,
                                     request.downloads,
-                                    settings,
+                                    currentSettings,
                                     request.quality,
+                                    app.settings,
                                     replace = { back[0] = it },
                                     exit = { finish() },
+                                    advance = {
+                                        setResult(RESULT_OK, Intent().putExtra("playback", request.id))
+                                        finish()
+                                    },
                                     otherVersion = {
                                         setResult(
                                             RESULT_OK,
@@ -298,9 +327,10 @@ class PlaybackActivity : ComponentActivity() {
                             players(
                                 request.server,
                                 request.downloads,
-                                settings,
+                                currentSettings,
                                 request.quality,
                                 request.handoff,
+                                app.settings,
                                 replace = { back[0] = it },
                                 exit = ::finish,
                                 otherVersion = {

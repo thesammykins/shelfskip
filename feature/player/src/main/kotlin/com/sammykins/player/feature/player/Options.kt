@@ -81,6 +81,12 @@ internal fun OptionsRoute(
     LaunchedEffect(model, model.quality, model.switching, tracks.filter { it.selected }) {
         model.loadQualities()
     }
+    val failure =
+        when {
+            model.originalStatus != null -> "${model.provider} couldn’t open Original (${model.originalStatus})."
+            model.switchFailed -> "Couldn’t switch quality."
+            else -> null
+        }
     OptionsSheet(current.copy(sleep = sleep, fixedColours = fixed), { next ->
         if (next.speed != current.speed) engine.changeSpeed(next.speed)
         if (next.audio != current.audio) engine.audioDelayMs = next.audio
@@ -88,7 +94,9 @@ internal fun OptionsRoute(
         if (next.style != current.style) engine.subtitleStyle = next.style
         if (next.sleep != sleep) model.setSleepTimer(next.sleep)
         current = next
-    }, mobile, close, model.quality, model.choices, model.switching, model.switchFailed, model::switchQuality)
+    }, mobile, close, model.quality, model.choices, model.switching, failure, model.conversionReason?.description) {
+        model.switchQuality(it)
+    }
 }
 
 private enum class Setting(
@@ -112,11 +120,12 @@ internal fun OptionsSheet(
     quality: StreamQuality? = null,
     qualities: List<StreamQuality> = emptyList(),
     switching: Boolean = false,
-    failed: Boolean = false,
+    failure: String? = null,
+    reason: String? = null,
     switch: (StreamQuality) -> Unit = {},
 ) {
     val first = if (value.passthrough) Setting.Sleep else Setting.Speed
-    val showQuality = quality != null && quality in qualities && qualities.size > 1
+    val showQuality = quality != null && (quality.profile != null || (quality in qualities && qualities.size > 1))
     var selected by remember(value.passthrough, value.fixedColours) { mutableStateOf(first) }
     var choosing by remember(value.passthrough, value.fixedColours) { mutableStateOf(false) }
     LaunchedEffect(showQuality) {
@@ -180,14 +189,15 @@ internal fun OptionsSheet(
                     }
                 }, if (selected == Setting.Quality) Modifier.focusRequester(focus) else Modifier)
             } else if (selected == Setting.Quality) {
-                StreamChoices(qualities, quality, focus) {
+                val available = if (quality in qualities) qualities else listOf(quality)
+                StreamChoices(available, quality, focus, reason) {
                     choosing = false
                     switch(it)
                 }
             }
         }
-        if (!choosing && failed && quality != null) {
-            PlayerText("Couldn’t switch quality. Still on ${quality.label}.", Modifier.padding(16.dp))
+        if ((!choosing || selected == Setting.Quality) && failure != null && quality != null) {
+            PlayerText("$failure The current stream hasn’t changed.", Modifier.padding(16.dp))
         }
         if (value.passthrough) {
             if (!choosing) Locked("Speed", "Passthrough · 1×")
@@ -252,7 +262,9 @@ internal fun OptionsSheet(
             it.name
         }) { styleChange(style.copy(position = it)) }
     }
-    LaunchedEffect(choosing, first, value.fixedColours) { focus.requestFocus() }
+    if (selected != Setting.Quality || showQuality) {
+        LaunchedEffect(choosing, first, value.fixedColours) { focus.requestFocus() }
+    }
 }
 
 @Composable
@@ -260,11 +272,16 @@ internal fun StreamChoices(
     qualities: List<StreamQuality>,
     quality: StreamQuality,
     focus: FocusRequester,
+    reason: String? = null,
     switch: (StreamQuality) -> Unit,
 ) {
     for (item in qualities) {
         val modifier = if (item == quality) Modifier.focusRequester(focus) else Modifier
-        ChoiceRow(item.label, item.detail, item == quality, { switch(item) }, modifier)
+        val label = if (item.profile == null) "Original" else item.label
+        ChoiceRow(label, item.detail, item == quality, { switch(item) }, modifier)
+    }
+    if (quality.profile != null) {
+        PlayerText(reason ?: "You chose this quality.", Modifier.padding(16.dp))
     }
 }
 

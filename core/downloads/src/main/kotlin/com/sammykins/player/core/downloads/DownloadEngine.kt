@@ -61,6 +61,10 @@ class DownloadEngine internal constructor(
 
     internal fun updates(serverId: String) = store.rows(serverId).combine(ticks) { rows, _ -> rows.map(::snapshot) }
 
+    internal suspend fun updateMetadata(changes: List<MetadataChange>) {
+        if (changes.isNotEmpty()) fileGate.withLock { store.updateMetadata(changes) }
+    }
+
     internal suspend fun recordFailure(
         id: Int,
         reason: DownloadFailure?,
@@ -125,7 +129,7 @@ class DownloadEngine internal constructor(
                     if (row.part.serverId != storageId) return@deleteIf false
                     val copy = snapshot(row)
                     val episode = copy.offlineTitle().episode ?: return@deleteIf false
-                    copy.state is DownloadState.Ready && episode.showId == showId &&
+                    copy.state is DownloadState.Ready && episode.groupId == showId &&
                         (season == null || episode.season == season)
                 }
             if (!deleted) failures++

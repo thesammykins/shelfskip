@@ -12,12 +12,15 @@ import com.sammykins.player.core.designsystem.LayoutSetting
 import com.sammykins.player.core.designsystem.PanelTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.ProfileSetting
+import com.sammykins.player.model.ConversionPermission
+import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.StreamConversion
 import com.sammykins.player.model.SubtitleProvider
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackSpeed
@@ -34,12 +37,15 @@ data class Settings(
     val profile: ProfileSetting = ProfileSetting.Automatic,
     val playback: PlaybackOutput = PlaybackOutput(),
     val quality: PlaybackQuality = PlaybackQuality(),
+    val conversion: StreamConversion = StreamConversion(),
     val downloadQuality: DownloadQuality = DownloadQuality.Original,
     val cues: PlaybackCues = PlaybackCues(),
     val unmeteredDownloads: Boolean = false,
     val parties: Boolean = true,
     /** Off until asked for: with it off the app never looks for AirPlay receivers. */
     val airPlay: Boolean = false,
+    /** Unset pauses on lock and offers the choice when the viewer returns. */
+    val playWithScreenOff: Boolean? = null,
 )
 
 /**
@@ -58,6 +64,7 @@ class PlayerSettings(
                 Settings(
                     parties = prefs[Parties] ?: true,
                     airPlay = prefs[AirPlay] ?: false,
+                    playWithScreenOff = prefs[PlayWithScreenOff],
                     theme = prefs[Theme].parse(PanelTheme.Material),
                     background = prefs[CatalogBackground].parse(PosterBackground.Grain),
                     layout = prefs[Layout].parse(LayoutSetting.Automatic),
@@ -77,6 +84,11 @@ class PlayerSettings(
                                 ),
                         ),
                     quality = readQuality(prefs),
+                    conversion =
+                        StreamConversion(
+                            compatibility = prefs[Compatibility].parse(ConversionPermission.Ask),
+                            autoQuality = prefs[AutoQuality].parse(ConversionPermission.Ask),
+                        ),
                     downloadQuality = prefs[Download].parse(DownloadQuality.Original),
                     cues =
                         PlaybackCues(
@@ -95,6 +107,22 @@ class PlayerSettings(
     suspend fun setParties(enabled: Boolean) = store.edit { it[Parties] = enabled }
 
     suspend fun setAirPlay(enabled: Boolean) = store.edit { it[AirPlay] = enabled }
+
+    suspend fun setPlayWithScreenOff(enabled: Boolean) {
+        store.edit { it[PlayWithScreenOff] = enabled }
+    }
+
+    suspend fun setConversion(
+        rule: ConversionRule,
+        permission: ConversionPermission,
+    ) {
+        val key =
+            when (rule) {
+                ConversionRule.Compatibility -> Compatibility
+                ConversionRule.AutoQuality -> AutoQuality
+            }
+        store.edit { it[key] = permission.name }
+    }
 
     suspend fun setDownloadQuality(quality: DownloadQuality) = store.edit { it[Download] = quality.name }
 
@@ -147,6 +175,7 @@ class PlayerSettings(
         val CatalogBackground = stringPreferencesKey("catalog_background")
         val Parties = booleanPreferencesKey("watch_parties")
         val AirPlay = booleanPreferencesKey("airplay")
+        val PlayWithScreenOff = booleanPreferencesKey("play_with_screen_off")
         val Layout = stringPreferencesKey("layout")
         val Profile = stringPreferencesKey("profile")
         val MatchFrameRate = booleanPreferencesKey("match_frame_rate")
@@ -159,6 +188,8 @@ class PlayerSettings(
         val Position = stringPreferencesKey("subtitle_position")
         val Lowest = stringPreferencesKey("lowest_resolution")
         val Highest = stringPreferencesKey("highest_resolution")
+        val Compatibility = stringPreferencesKey("convert_if_original_fails")
+        val AutoQuality = stringPreferencesKey("auto_quality")
         val Download = stringPreferencesKey("download_quality")
         val Autoplay = stringPreferencesKey("episode_autoplay")
         val SkipIntro = stringPreferencesKey("skip_intro")
