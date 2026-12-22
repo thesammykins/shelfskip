@@ -8,7 +8,7 @@
 
 - [Remove a downloaded season or show](docs/android.md#watch-offline) at once on Plex and Jellyfin. Transfers and watch progress stay intact.
 - Open a matched show from [either HD or UHD library](docs/android.md#separate-hd-and-uhd-libraries) on Plex or Jellyfin. Choose either file for shared episodes and continue to episodes that only one library has.
-- Keep separate bookmarks for Plex files that cover different episodes, even when they share an episode ID.
+- Shelfskip lists a single episode and a double episode separately. If they share a GUID, Plex stores one bookmark for both.
 - Resume a partially rewatched Plex episode even after finishing the series. Shelfskip now uses your Plex server’s played percentage and credits settings to mark titles watched.
 - [Library](docs/android.md#plex-library-order) follows your Plex favourites and remembers the last selection for each viewer and server on this device.
 - Select the series name on an episode to open its season. Title pages now have a back arrow.
@@ -81,7 +81,7 @@ Watch parties remain experimental. The 0.1.202 relay works with 0.1.208. If you 
 
 - Shelfskip has a new sign-in screen, library and player. Navigation includes sound effects and tactile feedback on supported devices.
 - Choose **Any length** in Continue Watching to filter by time left. In **Settings → Appearance**, choose a poster background or edit your Home shelves.
-- When Plex has several copies of a title, Shelfskip weighs the display, hardware decoder and measured streaming speed. Different editions keep separate bookmarks.
+- When Plex has several copies of a title, Shelfskip weighs the display, hardware decoder and measured streaming speed. Shelfskip lists different editions separately. Plex shares a bookmark across items with the same GUID.
 - You can play and download external SRT and WebVTT subtitles for the selected Plex file.
 - [Experimental watch parties](party-server/README.md) let everyone play their own copy in sync. Browsing stays private. Guests can request a pause and the host decides whether to pause for everyone.
 

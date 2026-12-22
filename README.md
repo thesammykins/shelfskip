@@ -61,7 +61,7 @@ For Plex and Jellyfin on Android, Shelfskip prefers the original audio when the 
 
 ## Versions and casting
 
-When Plex has several copies of a title, Shelfskip considers your display and hardware decoder. Build 314 also considers streaming speed. In the unreleased version, Shelfskip only uses streaming speed to choose a copy if you turn on **Auto quality**. Choose **Play version** to pick a copy yourself. Different editions keep separate bookmarks.
+When Plex has several copies of a title, Shelfskip considers your display and hardware decoder. Build 314 also considers streaming speed. In the unreleased version, Shelfskip only uses streaming speed to choose a copy if you turn on **Auto quality**. Choose **Play version** to pick a copy yourself. Plex shares a bookmark across library items with the same Plex identifier (GUID).
 
 On Plex and Jellyfin, select the series name above an episode to open its season. If the [show spans HD and UHD libraries](docs/android.md#separate-hd-and-uhd-libraries), you can browse matched episodes together.
 

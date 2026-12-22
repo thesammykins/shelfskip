@@ -12,7 +12,7 @@ Open the show from either library on the same Plex or Jellyfin server. When the 
 
 Open an episode and choose **Play version** to pick a file. Shelfskip uses the most recent viewing position and keeps the files in their original libraries.
 
-If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip keeps their progress separate, even when both files share an episode ID.
+If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip shows them separately. When both files share the same Plex identifier (GUID), Plex stores one bookmark for both, even across libraries. Pausing one can change where the other resumes.
 
 ## Playback quality
 
