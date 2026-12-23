@@ -1,6 +1,8 @@
 # Shelfskip changes
 
-## [0.1.420](https://github.com/thesammykins/shelfskip/releases/tag/build-420) (Android)
+## Unreleased (Android)
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401).
 
 - Press Left or Right on a remote to [skip 10 seconds](docs/android.md#android-playback-controls) without opening the controls. Hold to move faster. The screen shows how far you’ve skipped.
 - [Arrange Home](docs/android.md#home-shelves) by dragging shelves into order. On Jellyfin, choose whether each library starts with recently added, recently released or unwatched titles, or goes from A to Z.
@@ -73,13 +75,13 @@
 - Change [playback quality](docs/android.md#playback-quality) for the current video on Plex or Jellyfin. Playback starts with an original file.
 - Reorder [Jellyfin shelves](docs/android.md#jellyfin), scroll past 60 search results and continue to the next episode online or offline. One failed shelf no longer hides the others.
 - Choose a network for [Jellyfin downloads](docs/android.md#watch-offline). New downloads keep chapters and external text subtitles. Continue Watching checks for unsent progress and a matching saved copy.
-- Choose the [Cast receiver](docs/android.md#plex-cast) first, then confirm the quality before playback leaves your device.
-- See receivers that require an [AirPlay password](docs/android.md#plex-airplay-experimental) and which Macs restrict access to the current user. AirPlay remains experimental and off by default.
+- Choose the [Cast receiver](docs/android.md#google-cast) first, then confirm the quality before playback leaves your device.
+- See receivers that require an [AirPlay password](docs/android.md#airplay-experimental) and which Macs restrict access to the current user. AirPlay remains experimental and off by default.
 - Swipe down to open [picture-in-picture](docs/android.md#picture-in-picture) even when paused. This now works for Jellyfin streams and downloads as well as Plex.
 
 ## [0.1.286](https://github.com/thesammykins/shelfskip/releases/tag/build-286) (Android)
 
-- Try [AirPlay](docs/android.md#plex-airplay-experimental) with Plex and a Mac. It’s off by default under **Settings → Playback**. Apple TV remains untested.
+- Try [AirPlay](docs/android.md#airplay-experimental) with Plex and a Mac. It’s off by default under **Settings → Playback**. Apple TV remains untested.
 - Plex Watchlist now refreshes on Home and Details if you leave before a change finishes, even when Plex applies the change but its reply gets lost.
 - You can delete a saved video while another file downloads. If a replacement Plex file goes missing, Shelfskip checks its current location instead of reopening the same broken link.
 - [Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin. Downloads shows only playable files when your server is unreachable. Your position and watched status sync to the same viewer when you reconnect.
@@ -93,7 +95,7 @@
 
 - Open [Profiles](docs/android.md#profiles) to switch Plex Home users or add a Jellyfin viewer. On TV, focus the icon to see its label. On touch screens, tap once.
 - Sign in to [Jellyfin](docs/android.md#jellyfin) over HTTPS with Quick Connect or a password. Browse, search and play original files locally. Progress follows each viewer’s account. Audio and subtitle choices reset when you resume.
-- [Cast a Plex stream](docs/android.md#plex-cast) from a phone, tablet or foldable with Google Play services. Choose Original, another copy or Plex conversion (up to 1080p at 8 Mbps or 720p at 4 Mbps) before or during casting. Tap Play here to return at the TV’s position. Physical receiver testing is still outstanding.
+- [Cast a Plex stream](docs/android.md#google-cast) from a phone, tablet or foldable with Google Play services. Choose Original, another copy or Plex conversion (up to 1080p at 8 Mbps or 720p at 4 Mbps) before or during casting. Tap Play here to return at the TV’s position. Physical receiver testing is still outstanding.
 
 ## [0.1.259](https://github.com/thesammykins/shelfskip/releases/tag/build-259) (Android)
 

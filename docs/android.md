@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.420](https://github.com/thesammykins/shelfskip/releases/tag/build-420). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401), the latest release. Anything marked **Not released yet** is coming in the next Android version. The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -61,6 +61,8 @@ On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unr
 
 ## Home shelves
 
+**Not released yet.** In 0.1.401, use the same screen to reorder or hide shelves and to choose wide cards or posters.
+
 Open **More → Settings → Appearance → Home shelves** to arrange Home for the current viewer on this device. It works the same way with Plex and Jellyfin.
 
 - **Move a shelf:** drag the dots beside its name, or hold the shelf and then drag. On TV, press **OK** on the dots, use Up and Down, then press **OK** again to place it. **Back** returns it to where it was.
@@ -75,6 +77,8 @@ When a shelf has more titles, its last card is **See all**. It opens the whole s
 On Jellyfin, **Next Up** has the next episode of each show you’ve started. A show you paused partway through an episode stays in Continue Watching instead. If you’ve already moved your shelves, look for Next Up at the bottom.
 
 ## Saved artwork
+
+**Not released yet.**
 
 The first time you connect to a Plex or Jellyfin server, its posters fill the screen while Shelfskip saves Home’s artwork. Home opens when that finishes, or after 15 seconds. Press **OK** or tap **Skip** to go straight there.
 
@@ -110,7 +114,7 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Watch parties require Plex.
 
-[Arrange Home](#home-shelves) for this viewer, including what each library shows first. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
+Use **More → Settings → Appearance → Home shelves** to reorder or hide libraries for this viewer. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
 
 If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
 
@@ -213,7 +217,7 @@ On a phone or tablet, the first time you turn off the screen during full-screen 
 
 To keep listening for one video, swipe down to open picture-in-picture while it’s playing, then turn off the screen. This works with either setting. Use **Stop** in Android’s media controls to end playback and save your place. Turning the screen back on won’t restart a paused video.
 
-On a remote, press Left or Right while the controls are hidden to skip 10 seconds. The amount appears at the side of the picture with a small timeline, and skips in a row add up. Hold the button to move faster, then let go to jump there. Press **OK** or Up to open the controls. In Live TV and watch parties, Left and Right work as before.
+**Not released yet:** on a remote, press Left or Right while the controls are hidden to skip 10 seconds. The amount appears at the side of the picture with a small timeline, and skips in a row add up. Hold the button to move faster, then let go to jump there. Press **OK** or Up to open the controls. In Live TV and watch parties, Left and Right work as before.
 
 On phones, foldables and tablets, **Back 10 seconds** and **Forward 10 seconds** sit beside Play. Double-tapping either side still skips.
 
