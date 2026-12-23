@@ -316,17 +316,15 @@ private fun TogetherVideo(
             session.control(false)
         }
     }
-    LaunchedEffect(playback.paused, tracks, confirming, hidden) {
-        if (!playback.paused && !tracks && !confirming && !hidden) {
-            delay(4000)
-            hidden = true
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
+    // A pause brings the controls back, so pressing Play leaves them up for their usual time.
+    LaunchedEffect(playback.paused) { if (playback.paused) hidden = false }
+    val idle = remember { IdleControls() }
+    idle.Timer(!playback.paused && !tracks && !confirming && !hidden, 4000) { hidden = true }
+    Box(Modifier.fillMaxSize().then(idle.watch)) {
         engine.Video()
         if (confirming) return@Box
         if (tracks) {
-            TrackSheet(engine.tracks, true, { track ->
+            TrackSheet(engine.tracks, TrackKind.Both, { track ->
                 if (track == null) {
                     engine.subtitlesOff()
                 } else if (track in engine.tracks) {
@@ -350,7 +348,10 @@ private fun TogetherVideo(
             val guests = page.room.users.filter { it.id != party.together.member && ready.containsKey(it.id) }
             TogetherControls(page.room.title, guests.joinToString { it.name }, playback.paused, position, duration, {
                 session.control(!playback.paused)
-            }, { session.control(playback.paused, it) }, { tracks = true }, leave)
+            }, {
+                idle.restart()
+                session.control(playback.paused, it)
+            }, { tracks = true }, leave)
             if (!playback.paused) BackHandler { hidden = true }
         }
     }

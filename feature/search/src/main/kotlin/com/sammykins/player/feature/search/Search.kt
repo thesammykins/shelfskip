@@ -183,8 +183,7 @@ fun SearchRoute(
     destinations,
     selected,
     onSelect,
-    onOpenTitle,
-)
+) { onOpenTitle(it.id) }
 
 @Composable
 fun SearchRoute(
@@ -194,10 +193,10 @@ fun SearchRoute(
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
-    onOpenTitle: (String) -> Unit,
+    onOpenTitle: (Title) -> Unit,
 ) {
     val model = viewModel { SearchViewModel(find) }
-    SearchContent(model, provider, artwork, destinations, selected, onSelect) { onOpenTitle(it.id) }
+    SearchContent(model, provider, artwork, destinations, selected, onSelect, onOpenTitle = onOpenTitle)
 }
 
 @Composable
@@ -207,12 +206,12 @@ fun SearchRoute(
     selected: Int,
     onSelect: (Int) -> Unit,
     servers: ServerFilter?,
-    onOpenTitle: (PlexServer, String) -> Unit,
+    onOpenTitle: (PlexServer, Title) -> Unit,
 ) {
     val model = viewModel { SearchViewModel() }
     LaunchedEffect(shelf.sources) { model.select(shelf) }
     SearchContent(model, "Plex", shelf::artwork, destinations, selected, onSelect, servers) { title ->
-        shelf.server(title.source?.storageId)?.let { onOpenTitle(it, title.id) }
+        shelf.server(title.source?.storageId)?.let { onOpenTitle(it, title) }
     }
 }
 

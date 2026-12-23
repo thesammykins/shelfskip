@@ -84,7 +84,7 @@ fun JellyfinHome(
     server: Jellyfin,
     destinations: List<NavDestination>,
     onSelect: (Int) -> Unit,
-    onOpen: (String) -> Unit,
+    onOpen: (Title) -> Unit,
     preferences: HomePreferences,
     playbackRevision: Int,
     onResume: (Title) -> Unit,
@@ -121,7 +121,7 @@ fun JellyfinHome(
         { art, w, h -> server.artworkUrl(art, w, h).toString() },
         { title, card ->
             model.returnTo = card
-            onOpen(title.id)
+            onOpen(title)
         },
         { title, card ->
             model.returnTo = card

@@ -1,5 +1,6 @@
 package com.sammykins.player.core.designsystem
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -109,12 +111,20 @@ fun Timeline(
     }
     val focused by interaction.collectIsFocusedAsState()
     val requester = remember { FocusRequester() }
+    val context = LocalContext.current
+    val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
     val touchPick =
         if (touch() && onPick != null) {
             Modifier
                 .clearAndSetSemantics(slider)
                 .pointerInput(Unit) {
-                    detectTapGestures { pick?.invoke((it.x / size.width).coerceIn(0f, 1f), true) }
+                    detectTapGestures {
+                        // A TalkBack double-tap arrives as a tap on the middle of the bar, not on a spot the viewer
+                        // chose. Its swipes seek through setProgress instead.
+                        if (accessibility?.isTouchExplorationEnabled != true) {
+                            pick?.invoke((it.x / size.width).coerceIn(0f, 1f), true)
+                        }
+                    }
                 }.pointerInput(scrubKey) {
                     var at = 0f
                     detectHorizontalDragGestures(

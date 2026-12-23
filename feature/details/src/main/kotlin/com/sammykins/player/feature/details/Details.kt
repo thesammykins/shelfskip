@@ -103,12 +103,14 @@ import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
 import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.ToolbarButton
+import com.sammykins.player.core.designsystem.WarmArtwork
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
+import com.sammykins.player.core.designsystem.rememberPosterImage
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
@@ -137,6 +139,7 @@ import com.sammykins.player.playback.SeriesAudio
 import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.playback.screenOutput
 import com.sammykins.player.plex.PlexServer
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -182,8 +185,31 @@ internal class DetailsModel(
     var downloadError by mutableStateOf(false)
         private set
     private var starting = false
-    var poster by mutableStateOf<ByteArray?>(null)
-        private set
+
+    private var poster: ByteArray? = null
+    private var posterRead: Deferred<ByteArray?>? = null
+
+    /** Only a download keeps the poster, so read it once, when the first one starts. */
+    private suspend fun readPoster() {
+        val artwork = (state as? DetailsState.Ready)?.details?.title?.poster ?: return
+        val read =
+            posterRead ?: viewModelScope
+                .async(Dispatchers.IO) {
+                    val request = Request.Builder().url(server.artworkUrl(artwork, 200, 300)).build()
+                    try {
+                        server.calls.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) return@use null
+                            val source = response.body.source()
+                            if (source.request(1_048_577)) return@use null
+                            source.readByteArray().takeIf { it.isNotEmpty() }
+                        }
+                    } catch (_: IOException) {
+                        null
+                    }
+                }.also { posterRead = it }
+        poster = optional { read.await() }
+        if (poster == null) posterRead = null // Let the next download try again.
+    }
 
     fun download(
         title: Title,
@@ -196,6 +222,7 @@ internal class DetailsModel(
         val details = (state as? DetailsState.Ready)?.details?.takeIf { it.title == title }
         viewModelScope.launch {
             try {
+                readPoster()
                 downloads.start(request(title, part, quality), snapshot(title, part, details))
             } catch (
                 e: CancellationException,
@@ -355,6 +382,7 @@ internal class DetailsModel(
         closeSeasonSave()
         viewModelScope.launch {
             try {
+                readPoster()
                 downloads.startAll(
                     episodes.map { (title, part) ->
                         val (details, next) = known[title.id] ?: (null to null)
@@ -472,24 +500,6 @@ internal class DetailsModel(
                 updated = System.nanoTime()
                 revision = server.libraryRevision
                 if (!keep || loaded.details.title.kind !is TitleKind.Show) state = loaded
-                loaded.details.title.poster?.let { artwork ->
-                    launch {
-                        poster =
-                            withContext(Dispatchers.IO) {
-                                val request = Request.Builder().url(server.artworkUrl(artwork, 200, 300)).build()
-                                try {
-                                    server.calls.newCall(request).execute().use { response ->
-                                        if (!response.isSuccessful) return@use null
-                                        val source = response.body.source()
-                                        if (source.request(1_048_577)) return@use null
-                                        source.readByteArray().takeIf { it.isNotEmpty() }
-                                    }
-                                } catch (_: IOException) {
-                                    null
-                                }
-                            }
-                    }
-                }
                 loaded.takeIf { it.details.title.kind is TitleKind.Show }?.let { ready ->
                     val seasons =
                         try {
@@ -734,6 +744,8 @@ fun DetailsRoute(
     onPlayExtra: (extraId: String) -> Unit = {},
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
+    /** The card that opened this page. Its artwork shows while the details load. */
+    preview: Title? = null,
 ) {
     val serverId = server.storageId
     val model =
@@ -781,7 +793,12 @@ fun DetailsRoute(
         val key = model.request(title, part, output)
         return rows.lastOrNull { it.part == key }?.state
     }
-    CatalogTheme(model.poster) {
+    val loaded = (model.state as? DetailsState.Ready)?.details?.title
+    // The card's poster is in memory, so colour the page from it rather than wait for the details.
+    val poster = (preview?.poster ?: loaded?.poster)?.let { server.artworkUrl(it, 288, 432).toString() }
+    // Fetch the still alongside the details. The page's own request then joins this download.
+    WarmArtwork(preview?.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() })
+    CatalogTheme(rememberPosterImage(poster)) {
         Box(modifier) {
             var marking by remember(titleId) { mutableStateOf<Title?>(null) }
             marking?.let { target ->
@@ -872,10 +889,7 @@ fun DetailsRoute(
                     }
                 },
             ) { title ->
-                val art = title.backdrop ?: title.still ?: title.poster
-                if (art !=
-                    null
-                ) {
+                title.heroArt?.let { art ->
                     AsyncImage(
                         server.artworkUrl(art, 1920, 1080).toString(),
                         null,
@@ -2512,6 +2526,9 @@ private fun DetailsEpisodeFoldFolded() = Example(episodeExample, input = Input.T
 @Preview(device = "id:pixel_9_pro_fold")
 @Composable
 private fun DetailsEpisodeFoldOpen() = Example(episodeExample, input = Input.Touch)
+
+/** The still behind the title block. */
+internal val Title.heroArt get() = backdrop ?: still ?: poster
 
 /** Something a download can be saved without, such as its markers; a failed lookup leaves it out. */
 internal inline fun <T> optional(read: () -> T): T? =

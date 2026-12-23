@@ -90,6 +90,23 @@ internal class Palette(
     val image: ImageBitmap?,
 )
 
+private data class PaletteKey(
+    val poster: Any,
+    val mode: PosterBackground?,
+    val size: IntSize,
+    val projector: Boolean,
+)
+
+// Opening a title reuses the palette its card already chose, so the page starts in the same colours.
+private val palettes = LruCache<PaletteKey, Palette>(4)
+
+private fun paletteKey(
+    poster: Any,
+    mode: PosterBackground?,
+    size: IntSize,
+    projector: Boolean,
+) = PaletteKey((poster as? ImageBitmap)?.asAndroidBitmap() ?: poster, mode, size, projector)
+
 internal fun palette(
     poster: ImageBitmap,
     mode: PosterBackground?,
@@ -130,7 +147,9 @@ private fun <T : Any> CatalogTheme(
         )
     val touch = touch()
     var lastMove by remember(touch) { mutableStateOf<TimeMark?>(null) }
-    var current by remember(mode, projector) { mutableStateOf<Palette?>(null) }
+    var current by remember(mode, projector) {
+        mutableStateOf(poster?.let { palettes[paletteKey(it, mode, size, projector)] })
+    }
     LaunchedEffect(poster, mode, size, projector, decode, touch) {
         if (current != null) {
             when {
@@ -163,9 +182,10 @@ private fun <T : Any> CatalogTheme(
             if (poster == null) {
                 null
             } else {
-                withContext(Dispatchers.Default) {
+                val key = paletteKey(poster, mode, size, projector)
+                palettes[key] ?: withContext(Dispatchers.Default) {
                     decode(poster)?.let { palette(it, mode, size, projector) }
-                }
+                }?.also { palettes.put(key, it) }
             }
     }
     PosterTheme(current?.seed) {

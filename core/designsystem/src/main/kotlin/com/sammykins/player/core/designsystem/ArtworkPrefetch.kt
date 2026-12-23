@@ -167,6 +167,17 @@ private suspend fun prefetch(
     }
 }
 
+/**
+ * Start fetching artwork a screen is about to show, such as a title's backdrop while its details load.
+ * Leaving the screen cancels the download.
+ */
+@Composable
+fun WarmArtwork(url: String?) {
+    if (url == null) return
+    val context = LocalContext.current
+    LaunchedEffect(url) { withContext(Dispatchers.IO) { warm(context, url) } }
+}
+
 /** Fill Coil's disk cache without decoding off-screen bitmaps or replacing a cached poster. */
 @OptIn(ExperimentalCoilApi::class)
 private suspend fun warm(

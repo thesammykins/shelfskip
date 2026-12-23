@@ -84,11 +84,15 @@ sealed interface TitleKind {
 sealed interface Destination {
     val sourceId: String?
 
-    /** [season] is the season number to open a show on, when a season card was chosen. */
+    /**
+     * [season] is the season number to open a show on, when a season card was chosen. [preview] is the
+     * card that was chosen, so Details can show its artwork before the server answers.
+     */
     data class Details(
         val titleId: String,
         val season: Int? = null,
         override val sourceId: String? = null,
+        val preview: Title? = null,
     ) : Destination
 
     data class Group(
@@ -105,6 +109,7 @@ val Title.destination: Destination?
                 Destination.Details(
                     id,
                     sourceId = source?.storageId,
+                    preview = this,
                 )
             }
 

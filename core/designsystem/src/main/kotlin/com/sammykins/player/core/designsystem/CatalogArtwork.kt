@@ -1,5 +1,6 @@
 package com.sammykins.player.core.designsystem
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,11 +52,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.BitmapImage
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Precision
 
 @Composable
 private fun rememberThumbnailRequest(
@@ -80,6 +85,34 @@ private fun rememberThumbnailRequest(
                 if (size != null) size(size.width, size.height)
             }.build()
     }
+}
+
+/**
+ * The poster at [url] for colour only. A card showing the same URL has usually decoded it already,
+ * so this returns that bitmap instead of downloading the poster again.
+ */
+@Composable
+fun rememberPosterImage(url: String?): ImageBitmap? {
+    val context = LocalContext.current
+    val loader = SingletonImageLoader.get(context)
+    var image by remember(url) {
+        val cached = url?.let { loader.memoryCache?.get(MemoryCache.Key(it))?.image as? BitmapImage }?.bitmap
+        mutableStateOf(cached?.takeIf { it.config != Bitmap.Config.HARDWARE }?.asImageBitmap())
+    }
+    LaunchedEffect(url) {
+        if (url == null || image != null) return@LaunchedEffect
+        val request =
+            ImageRequest
+                .Builder(context)
+                .data(url)
+                .allowHardware(false) // Cards decode software bitmaps, and the theme reads the pixels.
+                .size(96, 144)
+                .precision(Precision.INEXACT) // Take a card's larger bitmap from memory.
+                .build()
+        val result = loader.execute(request)
+        image = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap?.asImageBitmap()
+    }
+    return image
 }
 
 @Composable

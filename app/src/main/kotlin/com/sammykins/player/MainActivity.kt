@@ -131,6 +131,8 @@ private class Details(
     val season: Int? = null,
     val resumeFromHome: Boolean = false,
     val sourceId: String? = null,
+    /** The card that opened this page, for its artwork while the details load. */
+    val preview: Title? = null,
 )
 
 private class Person(
@@ -320,9 +322,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val details: (String) -> Unit = { back.add(Details(it)) }
+                    val preview: (Title) -> Unit = { back.add(Details(it.id, preview = it)) }
                     val open: (Destination) -> Unit = {
                         when (it) {
-                            is Destination.Details -> back.add(Details(it.titleId, it.season))
+                            is Destination.Details -> back.add(Details(it.titleId, it.season, preview = it.preview))
                             is Destination.Group -> back.add(Group(it.groupId, jellyfin.storageId))
                         }
                     }
@@ -390,7 +393,7 @@ class MainActivity : ComponentActivity() {
                                         jellyfin,
                                         destinations,
                                         select,
-                                        details,
+                                        preview,
                                         homePreferences,
                                         playbackRevision,
                                     ) {
@@ -442,7 +445,7 @@ class MainActivity : ComponentActivity() {
                                         destinations,
                                         2,
                                         select,
-                                        details,
+                                        preview,
                                     )
                                 }
                                 entry<Details> { route ->
@@ -456,6 +459,7 @@ class MainActivity : ComponentActivity() {
                                         { select(3) },
                                         playbackRevision,
                                         season = route.season,
+                                        preview = route.preview,
                                         onOpenShow = { id, season -> back.add(Details(id, season)) },
                                         onWatchChange = ::mark,
                                         onBack = { back.remove(route) },
@@ -661,7 +665,12 @@ class MainActivity : ComponentActivity() {
                     when (destination) {
                         is Destination.Details -> {
                             back.add(
-                                Details(destination.titleId, destination.season, sourceId = source.storageId),
+                                Details(
+                                    destination.titleId,
+                                    destination.season,
+                                    sourceId = source.storageId,
+                                    preview = destination.preview,
+                                ),
                             )
                         }
 
@@ -868,7 +877,9 @@ class MainActivity : ComponentActivity() {
                                     2,
                                     selectCatalogTab,
                                     filter,
-                                    onOpenTitle = { source, id -> open(source, Destination.Details(id)) },
+                                    onOpenTitle = { source, title ->
+                                        open(source, Destination.Details(title.id, preview = title))
+                                    },
                                 )
                             }
                             entry<WatchlistPage> {
@@ -925,6 +936,7 @@ class MainActivity : ComponentActivity() {
                                     pickVersion = pickVersion === route,
                                     onPickVersion = { pickVersion = null },
                                     season = route.season,
+                                    preview = route.preview,
                                     onTogether =
                                         party?.takeIf { source === connected && it.canInvite }?.let { model ->
                                             { title ->

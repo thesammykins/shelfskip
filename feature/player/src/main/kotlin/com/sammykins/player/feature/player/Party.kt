@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -657,6 +661,49 @@ private fun DirectInvite(code: String) {
     PlayerText("shelfskip:${address ?: "HOST"}#$code", maxLines = 6)
 }
 
+/** Hides a party's controls once the viewer has left them alone. */
+internal class IdleControls {
+    private var used by mutableIntStateOf(0)
+    private var held by mutableStateOf(false)
+
+    /** Sees every key and touch without taking it. A finger resting on the screen keeps the controls up. */
+    val watch =
+        Modifier
+            .onPreviewKeyEvent {
+                restart()
+                false
+            }.pointerInput(this) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val pressed = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                        if (pressed != held) restart()
+                        held = pressed
+                    }
+                }
+            }
+
+    /** A screen reader moves the timeline without a key or a touch, so seeking calls this too. */
+    fun restart() {
+        used++
+    }
+
+    @Composable
+    fun Timer(
+        running: Boolean,
+        millis: Long,
+        hide: () -> Unit,
+    ) {
+        val accessibility = LocalAccessibilityManager.current
+        val idle by rememberUpdatedState(hide)
+        LaunchedEffect(running, used, held, accessibility) {
+            if (running && !held) {
+                delay(accessibility.actionTimeout(millis))
+                idle()
+            }
+        }
+    }
+}
+
 /** Covers the film while a party's controls are hidden. A tap, any key or a screen reader brings them back. */
 @Composable
 internal fun HiddenControls(show: () -> Unit) {
@@ -720,12 +767,10 @@ private fun PartyVideo(
     val prompt = state?.asking ?: state?.request?.takeIf { it != PauseRequest.None }
     LaunchedEffect(playing, tracks, confirm, prompt) {
         hidden = false
-        if (playing && !tracks && !confirm && prompt == null) {
-            delay(3500)
-            hidden = true
-        }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+    val idle = remember { IdleControls() }
+    idle.Timer(playing && !tracks && !confirm && prompt == null && !hidden, 3500) { hidden = true }
+    Box(Modifier.fillMaxSize().then(idle.watch), contentAlignment = Alignment.CenterEnd) {
         engine?.Video()
         when {
             confirm -> {
@@ -740,7 +785,7 @@ private fun PartyVideo(
             }
 
             tracks && engine != null -> {
-                TrackSheet(engine.tracks, true, { track ->
+                TrackSheet(engine.tracks, TrackKind.Both, { track ->
                     if (track == null) {
                         engine.subtitlesOff()
                     } else if (track in engine.tracks) {
@@ -761,7 +806,10 @@ private fun PartyVideo(
                     joined,
                     room.host,
                     toggle = { if (joined.state.requested) room.pause(sequence) else room.play(sequence) },
-                    seek = { room.seek(sequence, it) },
+                    seek = {
+                        idle.restart()
+                        room.seek(sequence, it)
+                    },
                     next = if (model.hasNext) ({ model.next(sequence) }) else null,
                     tracks = { tracks = true },
                     hide = { hidden = true },

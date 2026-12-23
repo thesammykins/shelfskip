@@ -93,7 +93,7 @@ To try [AirPlay](docs/android.md#airplay-experimental) with a Mac, turn on **Set
 
 ## Plex playback and downloads
 
-To search online, open **Audio & subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
+To search online, open **Subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
 Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. On Android, if you resume an original on internal storage, the estimate counts only the bytes left to download when the source still matches. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
 

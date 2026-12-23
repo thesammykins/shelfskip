@@ -19,6 +19,7 @@ import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.designsystem.WarmArtwork
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.downloads.OfflineSnapshot
@@ -165,6 +166,8 @@ fun JellyfinDetails(
     onWatchChange: suspend (Title, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The card that opened this page. Its backdrop downloads while the details load. */
+    preview: Title? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -182,6 +185,7 @@ fun JellyfinDetails(
     var info by remember { mutableStateOf(false) }
     val reload = { retry = !retry }
     LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
+    WarmArtwork(preview?.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() })
     androidx.compose.foundation.layout.Box(modifier) {
         var marking by remember(model, id) { mutableStateOf<Title?>(null) }
         marking?.let { target -> MarkTitle(target, onWatchChange) { marking = null } }
@@ -227,7 +231,7 @@ fun JellyfinDetails(
             allowDownload = model.original != null,
             originalOnly = model.original,
         ) { title ->
-            (title.backdrop ?: title.still ?: title.poster)?.let {
+            title.heroArt?.let {
                 AsyncImage(
                     server.artworkUrl(it, 1920, 1080).toString(),
                     null,

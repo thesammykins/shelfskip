@@ -75,8 +75,10 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -213,7 +215,7 @@ private data class Countdown(
     val total: Int,
 )
 
-private fun AccessibilityManager?.actionTimeout(millis: Long): Long =
+internal fun AccessibilityManager?.actionTimeout(millis: Long): Long =
     this
         ?.calculateRecommendedTimeoutMillis(
             millis,
@@ -1016,7 +1018,7 @@ private fun PlayerScreen(
                 {
                     TrackSheet(
                         tracks,
-                        controls == Controls.Audio,
+                        if (controls == Controls.Audio) TrackKind.Audio else TrackKind.Subtitles,
                         select,
                         lookup = lookup,
                         mobile = mobileBack != null,
@@ -1644,7 +1646,11 @@ internal fun PlayerPanel(
     val spring = PlayerTheme.defaultSpatial<Float>()
     LaunchedEffect(Unit) { entrance.animateTo(0f, spring) }
     Panel(
-        modifier.graphicsLayer { translationX = entrance.value * (size.width + 64.dp.toPx()) },
+        // A pane title lets TalkBack say which window opened, such as Audio or Subtitles.
+        modifier.semantics { paneTitle = title }.graphicsLayer {
+            translationX =
+                entrance.value * (size.width + 64.dp.toPx())
+        },
         over = PanelOver.Video,
         shape = PanelShape.Floating,
     ) {
@@ -1731,13 +1737,21 @@ private fun SeriesAudioQuestion(
     }
 }
 
-/** Audio and subtitles in one sheet from the right. It opens on the track in use of the kind asked for. */
+/** Which tracks a sheet lists: one kind from the dock's buttons, or both where only one button fits. */
+internal enum class TrackKind { Audio, Subtitles, Both }
+
+/** Tracks in a sheet from the right. It opens on the track in use, the audio one when it lists both. */
 @Composable
 internal fun TrackSheet(
     tracks: List<PlaybackTrack>,
-    audioFirst: Boolean,
+    kind: TrackKind,
     select: (PlaybackTrack?) -> Unit,
-    title: String = "Audio & subtitles",
+    title: String =
+        when (kind) {
+            TrackKind.Audio -> "Audio"
+            TrackKind.Subtitles -> "Subtitles"
+            TrackKind.Both -> "Audio & subtitles"
+        },
     lookup: (@Composable (() -> Unit) -> Unit)? = null,
     mobile: Boolean = false,
     close: () -> Unit,
@@ -1748,61 +1762,70 @@ internal fun TrackSheet(
         return
     }
     val start = remember { FocusRequester() }
-    val labels = tracks.map { listOfNotNull(it.name(), it.format()).joinToString("  ") }
+    val audio = if (kind == TrackKind.Subtitles) emptyList() else tracks.filter { it.audio }
+    val subtitles = if (kind == TrackKind.Audio) emptyList() else tracks.filter { !it.audio }
+    val labels = (audio + subtitles).map { listOfNotNull(it.name(), it.format()).joinToString("  ") }
+    // With no audio track to land on, focus goes to the panel's first button instead.
+    val emptyAudio = kind == TrackKind.Audio && audio.isEmpty()
     PlayerPanel(
         title,
         close,
-        Modifier.popoverListWidth(labels + title).onPreviewKeyEvent {
-            if (it.key != Key.DirectionLeft) return@onPreviewKeyEvent false
-            if (it.type == KeyEventType.KeyDown) close()
-            true
-        },
+        Modifier
+            .popoverListWidth(labels + title)
+            .onPreviewKeyEvent {
+                if (it.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                if (it.type == KeyEventType.KeyDown) close()
+                true
+            }.then(if (emptyAudio) Modifier.focusRequester(start) else Modifier),
         action = if (mobile) PanelAction.Done else PanelAction.Close,
     ) {
-        val audio = tracks.filter { it.audio }
-        val subtitles = tracks.filter { !it.audio }
         val heading = @Composable { text: String ->
             PlayerText(
                 text,
-                Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
                 style = PlayerTheme.type.caption,
                 color = PlayerTheme.colors.onSurfaceVariant,
             )
         }
         val focusIf = { on: Boolean -> if (on) Modifier.focusRequester(start) else Modifier }
-        heading("Audio")
-        if (audio.isEmpty()) heading("No audio tracks")
-        val playingAudio = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
-        audio.forEachIndexed { i, track ->
-            ChoiceRow(
-                track.name(),
-                track.format(),
-                track.selected,
-                { select(track) },
-                focusIf(audioFirst && i == playingAudio),
-            )
+        if (kind != TrackKind.Subtitles) {
+            if (kind == TrackKind.Both) heading("Audio")
+            if (audio.isEmpty()) heading("No audio tracks")
+            val playingAudio = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
+            audio.forEachIndexed { i, track ->
+                ChoiceRow(
+                    track.name(),
+                    track.format(),
+                    track.selected,
+                    { select(track) },
+                    focusIf(i == playingAudio),
+                )
+            }
         }
-        heading("Subtitles")
-        if (lookup != null) ChoiceRow("Find subtitles", null, false, { searching = true })
-        val shownSubtitles = subtitles.indexOfFirst { it.selected }
-        ChoiceRow(
-            "Off",
-            null,
-            shownSubtitles < 0,
-            { select(null) },
-            focusIf((!audioFirst || audio.isEmpty()) && shownSubtitles < 0),
-        )
-        subtitles.forEachIndexed { i, track ->
+        if (kind != TrackKind.Audio) {
+            if (kind == TrackKind.Both) heading("Subtitles")
+            if (lookup != null) ChoiceRow("Find subtitles", null, false, { searching = true })
+            val shownSubtitles = subtitles.indexOfFirst { it.selected }
+            val focusSubtitles = audio.isEmpty()
             ChoiceRow(
-                track.name(),
-                track.format(),
-                track.selected,
-                { select(track) },
-                focusIf((!audioFirst || audio.isEmpty()) && i == shownSubtitles),
+                "Off",
+                null,
+                shownSubtitles < 0,
+                { select(null) },
+                focusIf(focusSubtitles && shownSubtitles < 0),
             )
+            subtitles.forEachIndexed { i, track ->
+                ChoiceRow(
+                    track.name(),
+                    track.format(),
+                    track.selected,
+                    { select(track) },
+                    focusIf(focusSubtitles && i == shownSubtitles),
+                )
+            }
         }
     }
-    LaunchedEffect(Unit) { start.requestFocus() }
+    LaunchedEffect(Unit) { start.requestAnnouncedFocus() }
 }
 
 /** Chapters and info take the toolbar's place until the viewer goes back or picks a frame. */
@@ -2223,7 +2246,7 @@ private fun CommentaryTracks() =
                 PlaybackTrack(0, 0, "audio/ac3", "en", commentary, true, channels = 6),
                 PlaybackTrack(1, 0, "application/x-subrip", "pt-BR", "Portuguese (Brazil) · SDH", false),
             ),
-            audioFirst = true,
+            TrackKind.Both,
             select = {},
             close = {},
         )
@@ -2293,6 +2316,12 @@ private fun ScreenOffPrompt() = DialogPreview(input = Input.Touch) { ScreenOffQu
 private fun Tracks(
     @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
 ) = Example(PlaybackState.Playing, Controls.Subtitles, scene.profile, scene.layout)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun AudioTracks(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = Example(PlaybackState.Playing, Controls.Audio, scene.profile, scene.layout)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

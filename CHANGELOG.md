@@ -1,5 +1,12 @@
 # Shelfskip changes
 
+## [0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401) (Android)
+
+- **Audio** and **Subtitles** now open in separate windows, each showing only its own tracks. Watch parties keep one combined window.
+- The background picture in Details appears sooner, because it loads with the page instead of after it. On Plex, the page takes its colours from the card you chose instead of downloading the poster again.
+- Controls in Watch Together and self-hosted parties stay up while you use them and follow Android’s **Time to take action** setting.
+- With TalkBack on, double-tapping the timeline no longer jumps to the middle of the video. In a watch party, that moved everyone. Swipe up or down on the timeline to seek.
+
 ## [0.1.395](https://github.com/thesammykins/shelfskip/releases/tag/build-395) (Android)
 
 - [Skip intros and credits on Jellyfin](docs/android.md#skip-intros-and-credits) when your server supplies media segments or named chapters. New downloads keep the skip times.

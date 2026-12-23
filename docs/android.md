@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.395](https://github.com/thesammykins/shelfskip/releases/tag/build-395). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -162,7 +162,7 @@ On Jellyfin, finishing a download updates only the copy you watched. A newer pau
 
 ## External subtitles
 
-While watching on this device, open **Audio & subtitles** and choose a track. Shelfskip reads external SRT, WebVTT, ASS, SSA and SMI files that Plex or Jellyfin lists for this copy. ASS and SSA keep their colours and positions. If an SMI file has several languages, Shelfskip uses the one the server lists, or the first one in the file if there’s no match.
+While watching on this device, open **Subtitles**, or **Audio & subtitles** in a watch party, and choose a track. Shelfskip reads external SRT, WebVTT, ASS, SSA and SMI files that Plex or Jellyfin lists for this copy. ASS and SSA keep their colours and positions. If an SMI file has several languages, Shelfskip uses the one the server lists, or the first one in the file if there’s no match.
 
 New [downloads](#watch-offline) keep these tracks. Download an older copy again to pick up missing subtitles or restore ASS and SSA styling. Shelfskip skips files over 4 MiB and external image subtitles.
 
