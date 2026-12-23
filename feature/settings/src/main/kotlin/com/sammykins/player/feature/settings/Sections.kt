@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +24,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.CatalogTheme
@@ -56,6 +59,7 @@ import com.sammykins.player.playback.SubtitleMode
 import com.sammykins.player.playback.SubtitleSample
 import com.sammykins.player.playback.SubtitleStyle
 import kotlinx.coroutines.launch
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -172,19 +176,9 @@ internal fun UpdateSection(
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val remoteScroll =
-        Modifier.onPreviewKeyEvent {
-            val direction =
-                when (it.key) {
-                    Key.DirectionDown -> if (scroll.canScrollForward) 1 else return@onPreviewKeyEvent false
-                    Key.DirectionUp -> if (scroll.canScrollBackward) -1 else return@onPreviewKeyEvent false
-                    else -> return@onPreviewKeyEvent false
-                }
-            if (it.type == KeyEventType.KeyDown) {
-                scope.launch { scroll.scrollBy(direction * scroll.viewportSize / 2f) }
-            }
-            true
-        }
+    val fade = with(LocalDensity.current) { 16.dp.toPx() }
+    val reader = remember(state.changes, fade) { NoteReader(scroll, scope, fade) }
+    val remoteScroll = reader.rowModifier
     val incompatible = state is UpdateState.Incompatible
     if (!incompatible || !touch()) {
         // Removing the focused row on TV sends focus back to the first settings category.
@@ -195,20 +189,91 @@ internal fun UpdateSection(
             remoteScroll,
         )
     }
-    if (incompatible || state.changes.isNotBlank()) {
-        Column(Modifier.panelScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PlayerText(if (incompatible) state.label else "What changed", style = PlayerTheme.type.title)
-            if (incompatible) {
-                PlayerText(
-                    "This copy needs an update signed with its original key. " +
-                        "Keep it installed to retain your downloads and settings.",
-                )
-            } else {
-                state.changes
-                    .lineSequence()
-                    .filter { it.isNotBlank() }
-                    .forEach { PlayerText(it.removePrefix("- ")) }
+    val clock =
+        android.text.format.DateFormat
+            .getTimeFormat(LocalContext.current)
+    val message = updateMessage(state) { clock.format(Date(it)).lowercase(Locale.getDefault()) }
+    if (message != null || state.changes.isNotBlank()) {
+        // The message scrolls with the notes, so on TV the notes keep the whole panel once it scrolls away.
+        Column(
+            reader.notesModifier.panelScroll(scroll).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (message != null) {
+                message.first?.let { PlayerText(it, style = PlayerTheme.type.title) }
+                PlayerText(message.second)
             }
+            if (!incompatible && state.changes.isNotBlank()) {
+                PlayerText("What changed", style = PlayerTheme.type.title)
+                ReleaseNotes(state.changes, reader)
+            }
+        }
+    }
+}
+
+/** What the update row's outcome means and what to do next, as an optional title and a sentence. */
+internal fun updateMessage(
+    state: UpdateState,
+    time: (Long) -> String,
+): Pair<String?, String>? {
+    val build = (state as? UpdateState.Failed)?.release?.build
+    return when (state) {
+        is UpdateState.Current -> {
+            if (state.installed > state.latest) {
+                null to "This copy, 0.1.${state.installed}, is newer than the latest release, 0.1.${state.latest}."
+            } else {
+                null to "0.1.${state.latest} is the latest release."
+            }
+        }
+
+        UpdateState.Incompatible -> {
+            state.label to
+                "This copy needs an update signed with its original key. " +
+                "Keep it installed to retain your downloads and settings."
+        }
+
+        is UpdateState.Failed -> {
+            when (val problem = state.problem) {
+                UpdateProblem.Offline -> {
+                    if (build == null) {
+                        "Can’t reach GitHub" to "Check this device’s internet connection, then try again."
+                    } else {
+                        "Download stopped" to "Nothing was installed. Check the connection, then download again."
+                    }
+                }
+
+                is UpdateProblem.Limited -> {
+                    "GitHub is limiting checks" to
+                        "Too many update checks came from this network. " +
+                        (problem.until?.let { "Try again after ${time(it)}." } ?: "Try again later.")
+                }
+
+                is UpdateProblem.Publishing -> {
+                    "0.1.${problem.build} is still being published" to "Try again in a few minutes."
+                }
+
+                UpdateProblem.Mismatch -> {
+                    "Download rejected" to
+                        "The file didn’t match the signed 0.1.$build release, so Shelfskip deleted it and " +
+                        "installed nothing. If this happens again, send a report from Report a problem."
+                }
+
+                UpdateProblem.NoInstaller -> {
+                    "No installer on this device" to
+                        "Download shelfskip.apk from github.com/thesammykins/shelfskip/releases/latest in a " +
+                        "browser or downloader app, then choose Update."
+                }
+
+                is UpdateProblem.Unexpected -> {
+                    "Update didn’t finish" to
+                        "GitHub sent something this version doesn’t understand (${problem.detail}). " +
+                        "Try again, and if it keeps happening, send a report from Report a problem."
+                }
+            }
+        }
+
+        else -> {
+            null
         }
     }
 }

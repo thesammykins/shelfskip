@@ -291,6 +291,8 @@ The sender ran against a Mac in a test harness. We haven’t tested password pai
 
 From public Android 0.1.259 onwards, open **Settings → App updates → Check for update**. If a newer stable release is available, review the changes, choose **Download** with the version number, then **Install update**. Allow Shelfskip to install apps if Android asks, return and confirm **Update**. Checks are manual.
 
+**Not released yet:** if a check or download stops, the message under **App updates** says why and what to do next, such as **Can’t reach GitHub**, **GitHub is limiting checks** or **Download rejected**. **Try again** checks GitHub first. Links in the release notes open in your browser. On a TV without one, scan the code with your phone.
+
 Builds 202, 208 and 242 check a different channel. Download [shelfskip.apk](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update** over your existing installation. Use the in-app check for later releases.
 
 If you see **Different signing key** or Android reports a signature conflict, stop and get an update signed with the original key. **Uninstalling deletes your downloads.**

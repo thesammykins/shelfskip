@@ -14,6 +14,8 @@ These changes are in the source but not in a download yet. The latest Android re
 - Collections and playlists have a **Back** button on touch screens. It fades away as you scroll.
 - **Skip intro** goes away after you use it while the video is paused.
 - With TalkBack on a TV, Details now says which button or episode is selected when it opens, and episode cards read their number, name and progress.
+- [App updates](docs/android.md#updates) now say why a check or download stopped and what to do next. Trying again checks for the latest release first.
+- Links in the release notes under **App updates** open in your browser. On a TV without one, scan the code with your phone.
 
 ## [0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401) (Android)
 

@@ -1,7 +1,6 @@
 package com.sammykins.player.feature.settings
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,36 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import kotlin.coroutines.cancellation.CancellationException
 import com.sammykins.player.diagnostics.report as buildReport
-
-internal sealed class UpdateState(
-    val label: String,
-    val changes: String = "",
-) {
-    data object Idle : UpdateState("Check for update")
-
-    data object Checking : UpdateState("Checking…")
-
-    data object Current : UpdateState("Up to date · Check again")
-
-    class Available(
-        val release: Release,
-    ) : UpdateState("Download 0.1.${release.build}", release.changes)
-
-    class Downloading(
-        changes: String,
-    ) : UpdateState("Downloading…", changes)
-
-    class Ready(
-        val installer: Intent,
-        changes: String,
-    ) : UpdateState("Install update", changes)
-
-    data object Incompatible : UpdateState("Different signing key")
-
-    data object Failed : UpdateState("Update unavailable · Try again")
-}
 
 class SettingsViewModel(
     private val settings: PlayerSettings,
@@ -112,45 +82,7 @@ class SettingsViewModel(
     val values: StateFlow<Settings?> =
         settings.values.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    internal var update by mutableStateOf<UpdateState>(UpdateState.Idle)
-        private set
-
-    internal fun checkOrInstall(context: Context) {
-        val state = update
-        if (state is UpdateState.Checking || state is UpdateState.Downloading ||
-            state is UpdateState.Incompatible
-        ) {
-            return
-        }
-        if (state is UpdateState.Ready) {
-            try {
-                context.startActivity(state.installer)
-            } catch (_: android.content.ActivityNotFoundException) {
-                update = UpdateState.Failed
-            } catch (_: SecurityException) {
-                update = UpdateState.Failed
-            }
-            return
-        }
-        val app = context.applicationContext
-        update = if (state is UpdateState.Available) UpdateState.Downloading(state.changes) else UpdateState.Checking
-        viewModelScope.launch {
-            update =
-                try {
-                    if (state is UpdateState.Available) {
-                        UpdateState.Ready(downloadRelease(app, state.release), state.changes)
-                    } else {
-                        newerRelease(app)?.let { UpdateState.Available(it) } ?: UpdateState.Current
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IncompatibleInstallation) {
-                    UpdateState.Incompatible
-                } catch (_: Exception) {
-                    UpdateState.Failed
-                }
-        }
-    }
+    internal val updates = AppUpdater(viewModelScope)
 
     private val session = ReportSession { text -> ReportPage.localAddress()?.let { ReportPage(text, it) } }
 
@@ -371,8 +303,8 @@ fun SettingsRoute(
         onSavedArtwork = model::setSavedArtwork,
         artworkBytes = model.artworkBytes,
         onClearArtwork = model::clearArtwork,
-        update = model.update,
-        onUpdate = if (showUpdates) ({ model.checkOrInstall(context) }) else null,
+        update = model.updates.state,
+        onUpdate = if (showUpdates) ({ model.updates.press(context) }) else null,
         homeSettings = homeSettings,
         onParty = onParty,
         onParties = model::setParties,

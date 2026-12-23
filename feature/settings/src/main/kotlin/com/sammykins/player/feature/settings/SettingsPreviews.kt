@@ -239,16 +239,51 @@ private fun UpdatesPreview(
 ) = PlayerTheme(profile) {
     PlayerBackground {
         Column(Modifier.padding(16.dp)) {
+            val release = Release(401, "", "")
             listOf(
                 UpdateState.Idle,
                 UpdateState.Checking,
-                UpdateState.Downloading(""),
-                UpdateState.Ready(android.content.Intent(), ""),
-                UpdateState.Current,
-                UpdateState.Failed,
+                UpdateState.Downloading(release),
+                UpdateState.Ready(release, android.content.Intent()),
+                UpdateState.Current(401, 401),
+                UpdateState.Failed(UpdateProblem.Offline),
                 UpdateState.Incompatible,
             ).forEach {
                 UpdateSection(it, {}, {})
+            }
+        }
+    }
+}
+
+/** Build 401's notes as the updater reads them, links included. */
+private const val NOTES_WITH_LINKS =
+    "- Controls in Watch Together and self-hosted parties stay up while you use them and follow Android’s " +
+        "Time to take action setting.\n\n" +
+        "This adds to [0.1.395](https://github.com/thesammykins/shelfskip/releases/tag/build-395), which brought " +
+        "Live TV, several Plex servers together and Direct Stream.\n\n" +
+        "See the [changelog](https://github.com/thesammykins/shelfskip/blob/build-401/CHANGELOG.md) for every change."
+
+@Preview(widthDp = 560, heightDp = 1700)
+@Composable
+private fun UpdateMessagesPreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = PlayerTheme(profile) {
+    PlayerBackground {
+        Column(Modifier.padding(16.dp)) {
+            val release = Release(402, "", "")
+            listOf(
+                UpdateState.Current(401, 401),
+                UpdateState.Current(420, 401),
+                UpdateState.Downloading(release, 42),
+                UpdateState.Failed(UpdateProblem.Offline),
+                UpdateState.Failed(UpdateProblem.Offline, release),
+                UpdateState.Failed(UpdateProblem.Limited(1_798_061_580_000)),
+                UpdateState.Failed(UpdateProblem.Publishing(402)),
+                UpdateState.Failed(UpdateProblem.Mismatch, release),
+                UpdateState.Failed(UpdateProblem.NoInstaller, release),
+                UpdateState.Failed(UpdateProblem.Unexpected("HTTP 502")),
+            ).forEach {
+                Column { UpdateSection(it, {}, {}) }
             }
         }
     }
@@ -261,10 +296,19 @@ private fun ReleasePreview(
 ) = PlayerTheme(profile, input = Input.Touch) {
     PlayerBackground {
         Column(Modifier.padding(16.dp)) {
-            val notes =
-                "- On phones, Continue Watching follows your swipe. Resume and Details wait for the card to settle.\n" +
-                    "- Playback stats now show the file, decoder and display separately, including any reported fallback."
-            UpdateSection(UpdateState.Available(Release(208, "", notes)), {}, {})
+            UpdateSection(UpdateState.Available(Release(401, "", NOTES_WITH_LINKS)), {}, {})
+        }
+    }
+}
+
+@Preview(widthDp = 560, heightDp = 360)
+@Composable
+private fun RemoteReleasePreview(
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
+) = PlayerTheme(profile) {
+    PlayerBackground {
+        Column(Modifier.padding(16.dp)) {
+            UpdateSection(UpdateState.Available(Release(401, "", NOTES_WITH_LINKS)), {}, {})
         }
     }
 }
