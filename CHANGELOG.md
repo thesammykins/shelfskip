@@ -1,8 +1,6 @@
 # Shelfskip changes
 
-## Unreleased (Android)
-
-These changes are in the source but not in a download yet. The latest Android release is [0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401).
+## [0.1.425](https://github.com/thesammykins/shelfskip/releases/tag/build-425) (Android)
 
 - Press Left or Right on a remote to [skip 10 seconds](docs/android.md#android-playback-controls) without opening the controls. Hold to move faster. The screen shows how far you’ve skipped.
 - [Arrange Home](docs/android.md#home-shelves) by dragging shelves into order. On Jellyfin, choose whether each library starts with recently added, recently released or unwatched titles, or goes from A to Z.
