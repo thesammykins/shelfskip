@@ -506,7 +506,12 @@ internal fun ContinueWatching(
                 if (isTouch) {
                     val row = rememberLazyListState()
                     LaunchedEffect(current.cardId) { row.scrollToItem(0) }
-                    if (!cacheOnly) PrefetchArtwork(row) { queue.getOrNull(it)?.thumbnail(true, artwork) }
+                    if (!cacheOnly) {
+                        PrefetchArtwork(
+                            row,
+                            aspectRatio = 0.7f,
+                        ) { queue.getOrNull(it)?.thumbnail(true, artwork) }
+                    }
                     LazyRow(
                         Modifier.weight(1f).frostedEdges(row),
                         state = row,

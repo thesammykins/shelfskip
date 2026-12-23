@@ -29,6 +29,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+/** How much server artwork stays on the device. */
+enum class SavedArtwork(
+    val label: String,
+) {
+    Library("Whole library"),
+    Home("Home only"),
+    None("Don’t save"),
+}
+
 /** The look the app is set to. Material and Automatic are the defaults on every device. */
 data class Settings(
     val theme: PanelTheme = PanelTheme.Material,
@@ -41,6 +50,7 @@ data class Settings(
     val downloadQuality: DownloadQuality = DownloadQuality.Original,
     val cues: PlaybackCues = PlaybackCues(),
     val unmeteredDownloads: Boolean = false,
+    val savedArtwork: SavedArtwork = SavedArtwork.Library,
     val parties: Boolean = true,
     /** Off until asked for: with it off the app never looks for AirPlay receivers. */
     val airPlay: Boolean = false,
@@ -97,6 +107,7 @@ class PlayerSettings(
                             credits = prefs[SkipCredits].parse(MarkerSkip.Manual),
                         ),
                     unmeteredDownloads = prefs[UnmeteredDownloads] ?: false,
+                    savedArtwork = prefs[Artwork].parse(SavedArtwork.Library),
                 )
             }.distinctUntilChanged()
 
@@ -127,6 +138,8 @@ class PlayerSettings(
     suspend fun setDownloadQuality(quality: DownloadQuality) = store.edit { it[Download] = quality.name }
 
     suspend fun setUnmeteredDownloads(enabled: Boolean) = store.edit { it[UnmeteredDownloads] = enabled }
+
+    suspend fun setSavedArtwork(value: SavedArtwork) = store.edit { it[Artwork] = value.name }
 
     suspend fun setQuality(quality: PlaybackQuality) =
         store.edit {
@@ -171,6 +184,7 @@ class PlayerSettings(
 
     private companion object {
         val UnmeteredDownloads = booleanPreferencesKey("unmetered_downloads")
+        val Artwork = stringPreferencesKey("saved_artwork")
         val Theme = stringPreferencesKey("theme")
         val CatalogBackground = stringPreferencesKey("catalog_background")
         val Parties = booleanPreferencesKey("watch_parties")

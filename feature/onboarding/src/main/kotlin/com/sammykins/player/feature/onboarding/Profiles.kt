@@ -56,6 +56,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.DisplayProfile
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.Panel
@@ -146,6 +147,11 @@ class Profiles internal constructor(
     private var hasPlex by mutableStateOf(false)
     var generation by mutableIntStateOf(0)
         private set
+    private var added: Jellyfin? = null
+
+    /** The welcome for a login this device has just gained. Home shows it once. */
+    fun takeArrival(): HomeArrival? =
+        added?.let { HomeArrival(it.serverName, null, setup = true) }.also { added = null }
 
     init {
         viewModelScope.launch {
@@ -292,6 +298,7 @@ class Profiles internal constructor(
                         }
                     val encrypted = withContext(Dispatchers.IO) { Base64.getEncoder().encodeToString(server.seal(key)) }
                     store.edit { putString(server.storageId, encrypted) }
+                    added = server.takeIf { accounts.none { it.storageId == server.storageId } }
                     accounts = accounts.filterNot { it.storageId == server.storageId } + server
                     user = ""
                     address = ""

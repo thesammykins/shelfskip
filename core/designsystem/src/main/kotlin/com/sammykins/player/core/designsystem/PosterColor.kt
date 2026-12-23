@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -193,6 +194,16 @@ private fun <T : Any> CatalogTheme(
     }
 }
 
+/** A blurred crop of a poster in the [shape] of a wide space, to fill it until its own picture arrives. */
+internal fun ImageBitmap.softened(shape: IntSize): ImageBitmap {
+    val height = (STAND_IN_WIDTH * shape.height / shape.width.coerceAtLeast(1)).coerceIn(8, STAND_IN_WIDTH)
+    val pixels = PosterField(STAND_IN_WIDTH, height).softenedCrop(samplePixels())
+    return Bitmap.createBitmap(pixels, STAND_IN_WIDTH, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+// Blurred this much, a wider copy would look the same.
+private const val STAND_IN_WIDTH = 96
+
 private val noise by lazy {
     val random = Random(718)
     val pixels = IntArray(160 * 160) { (255 shl 24) or (random.nextInt(256) * 0x010101) }
@@ -251,6 +262,8 @@ internal class StillPoster(
     var bounds by mutableStateOf(Rect.Zero)
     val shader by derivedStateOf { shaderFor(bounds.size) }
 }
+
+internal fun DrawScope.drawGrain() = drawRect(noise, alpha = GRAIN_OPACITY, blendMode = BlendMode.Overlay)
 
 private class PosterFade(
     image: ImageBitmap?,
@@ -316,6 +329,6 @@ internal fun PosterSurface() {
     }
     Canvas(Modifier.fillMaxSize()) {
         drawIntoCanvas { fade.draw(it, size.toIntSize()) }
-        if (image != null && grain) drawRect(noise, alpha = GRAIN_OPACITY, blendMode = BlendMode.Overlay)
+        if (image != null && grain) drawGrain()
     }
 }

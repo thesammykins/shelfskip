@@ -4,6 +4,10 @@ import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -90,6 +94,7 @@ data class PlexShelf internal constructor(
                 val first = group.first()
                 val titles = group.flatMap { it.titles }.distinctBy { it.cardId }
                 first.copy(
+                    more = group.any { it.more },
                     titles =
                         if (group.size > 1 && first.id == "continueWatching") {
                             titles.sortedByDescending { it.lastViewedAtMs }
@@ -98,6 +103,9 @@ data class PlexShelf internal constructor(
                         },
                 )
             }.sortedBy { it.id != "continueWatching" }
+
+    fun watchlistTitles(): List<Title> =
+        sources.filter { it.active() }.flatMap { source -> source.server.watchlistTitles().map(source::card) }
 
     /** Publish matches as each server answers. Never wait for a timeout to display another server. */
     fun search(query: String): Flow<List<Title>> =
@@ -123,4 +131,50 @@ data class PlexShelf internal constructor(
                 if (visible.isNotEmpty() || results.size == sources.size) emit(visible)
             }
         }
+}
+
+internal const val HUB_PAGE = 60
+
+/** Ask every server at once. With several, one that can't answer is left out. */
+internal suspend fun <T : Any> Collection<PlexSource>.readEach(
+    several: Boolean,
+    load: suspend (PlexSource) -> T,
+): Map<PlexSource, T> =
+    coroutineScope {
+        map { source ->
+            async(Dispatchers.IO) {
+                if (!source.active()) return@async null
+                try {
+                    source to load(source)
+                } catch (error: IOException) {
+                    source.failed(error)
+                    if (!several) throw error
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull().toMap()
+    }
+
+/** Every title of one Home shelf, server by server like Home. */
+class PlexHubListing(
+    private val shelf: PlexShelf,
+    private val id: String,
+) {
+    private val several = shelf.sources.size > 1
+
+    // Each server with titles left, and its link to the shelf.
+    private var links = emptyMap<PlexSource, String>()
+
+    suspend fun page(start: Int = 0): LibraryPage {
+        if (start == 0) {
+            val found = shelf.sources.readEach(several) { it.server.hubKey(id).orEmpty() }
+            if (found.isEmpty()) throw IOException("No Plex server answered")
+            links = found.filterValues { it.isNotEmpty() }
+        }
+        val pages = links.keys.readEach(several) { it.server.hubPage(id, links.getValue(it), start) }
+        if (pages.isEmpty() && links.isNotEmpty()) throw IOException("No Plex server answered")
+        links = links.filterKeys { pages[it]?.nextOffset != null }
+        val titles = pages.flatMap { (source, page) -> page.titles.map(source::card) }
+        return LibraryPage(titles, (start + HUB_PAGE).takeIf { links.isNotEmpty() })
+    }
 }

@@ -4,6 +4,7 @@ import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.SizedArtwork
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
@@ -302,10 +303,12 @@ class Jellyfin private constructor(
     fun libraries(): List<LibrarySection> =
         browseSections().filterNot { it.kind == SectionKind.Collections || it.kind == SectionKind.Playlists }
 
-    fun browse(
-        library: LibrarySection,
-        start: Int = 0,
-    ) = LibraryListing(this, library).page(start)
+    /** Every title in the viewer's libraries, for their artwork only. */
+    fun artworkTitles(): List<Title> =
+        libraries().flatMap { library ->
+            val listing = LibraryListing(this, library)
+            generateSequence(listing.page()) { page -> page.nextIndex?.let(listing::page) }.flatMap { it.titles }
+        }
 
     fun search(
         query: String,
@@ -360,6 +363,37 @@ class Jellyfin private constructor(
             .filter { it.first().required("Id") in cards }
             .map { it.mergedTitle(JsonObject::title) }
             .filterNot { it.kind is TitleKind.Episode && it.watched && it.offsetMs == 0L }
+    }
+
+    /**
+     * The next episode of each show this viewer has started. Leaves out shows in [resuming]. With two
+     * copies of a show, the one watched further counts.
+     */
+    fun nextUp(resuming: List<Title>): List<Title> {
+        val rows =
+            get(
+                "Shows/NextUp",
+                "enableResumable" to "false",
+                "fields" to "Overview,ProviderIds",
+                "limit" to "60",
+            ).rows("Items")
+        if (rows.isEmpty()) return emptyList()
+        val index = seriesIndex()
+
+        fun show(title: Title) = (title.kind as? TitleKind.Episode)?.showTitleId?.let { index[it]?.first() ?: it }
+        val paused = resuming.mapNotNull(::show).toSet()
+        return groupedTitles(rows)
+            .groupBy { show(it) ?: it.id }
+            .filterKeys { it !in paused }
+            .values
+            .map { copies ->
+                copies.maxWith(
+                    compareBy(
+                        { (it.kind as? TitleKind.Episode)?.season },
+                        { (it.kind as? TitleKind.Episode)?.episode },
+                    ),
+                )
+            }
     }
 
     internal fun groupedTitles(
@@ -612,6 +646,29 @@ class Jellyfin private constructor(
     }
 
     fun ownsArtwork(url: HttpUrl) = connection.owns(url) && url.fragment == storageId
+
+    /**
+     * Reads an [artworkUrl] back so the image loader can ask for the pixels a screen draws, as WebP. Null for
+     * a URL this server didn't build. Without a quality, Jellyfin's WebP is larger than its JPEG.
+     */
+    fun sizedArtwork(url: HttpUrl): SizedArtwork? {
+        if (!ownsArtwork(url)) return null
+        val width = url.queryParameter("maxWidth")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val height = url.queryParameter("maxHeight")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        return SizedArtwork(width, height) { size ->
+            url
+                .newBuilder()
+                .removeAllQueryParameters("maxWidth")
+                .removeAllQueryParameters("maxHeight")
+                // Cover the crop. A maximum would fit a 4:3 still inside a wide card and leave it short.
+                .addQueryParameter("fillWidth", size.toString())
+                .addQueryParameter("fillHeight", (size * height / width).toString())
+                .addQueryParameter("format", "Webp")
+                .addQueryParameter("quality", "80")
+                .build()
+                .toString()
+        }
+    }
 
     fun artworkUrl(
         artwork: Artwork,

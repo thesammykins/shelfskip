@@ -7,6 +7,8 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,6 +115,7 @@ fun HomeRoute(
     onSelect: (Int) -> Unit,
     onOpen: (Destination) -> Unit,
     onResume: (Title) -> Unit,
+    onSeeAll: (Hub) -> Unit,
     cached: HomeSnapshot?,
     save: (PlexServer, HomeSnapshot) -> Unit,
     onSwitchServer: (() -> Unit)?,
@@ -127,8 +130,10 @@ fun HomeRoute(
     val layout = preferences.layout
     val includeWatchlist = layout.shelf(WATCHLIST).visible
     var retry by remember { mutableIntStateOf(0) }
+    var listed = shelf?.connecting != true
     val state =
         if (shelf == null) {
+            listed = model.listed
             serverHome(model, server, null, includeWatchlist, retry, save)
         } else {
             val states =
@@ -141,6 +146,7 @@ fun HomeRoute(
                             } else {
                                 viewModel(key = active.storageId) { HomeViewModel(null) }
                             }
+                        listed = listed && local.listed
                         serverHome(local, active, source, includeWatchlist, retry, save)
                     }
                 }
@@ -177,12 +183,21 @@ fun HomeRoute(
                 }
             }
         }
+    val artwork = { art: Artwork, width: Int, height: Int ->
+        if (shelf != null) {
+            shelf.artwork(art, width, height)
+        } else {
+            (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
+        }
+    }
     OpeningHome(
         arrival,
         loading = display == HomeState.Loading,
         hasTitles = display is HomeState.Hubs,
         cacheOnly = server == null,
         modifier = modifier,
+        posters = rememberSetupPosters(display, arrival, artwork),
+        complete = listed,
     ) { frame ->
         HomeScreen(
             state = display,
@@ -194,13 +209,7 @@ fun HomeRoute(
             onRetry = { retry++ },
             onSwitchServer = onSwitchServer,
             restore = restore,
-            artwork = { art, width, height ->
-                if (shelf != null) {
-                    shelf.artwork(art, width, height)
-                } else {
-                    (server?.artworkUrl(art, width, height) ?: cached?.artworkUrl(art, width, height))?.toString()
-                }
-            },
+            artwork = artwork,
             onResume = { title, card ->
                 model.returnTo = card
                 onResume(title)
@@ -211,6 +220,10 @@ fun HomeRoute(
                     onOpen(it)
                 }
             },
+            onSeeAll = { hub, card ->
+                model.returnTo = card
+                onSeeAll(hub)
+            },
             cacheOnly = server == null,
             onCardDraw = onCardDraw,
             firstFrame = frame,
@@ -218,6 +231,18 @@ fun HomeRoute(
         )
     }
 }
+
+/** Each shelf's posters for the first connection to a server. */
+@Composable
+internal fun rememberSetupPosters(
+    state: HomeState,
+    arrival: HomeArrival?,
+    artwork: (Artwork, Int, Int) -> String?,
+): List<List<String>> =
+    remember(state, arrival) {
+        if (arrival?.setup != true || state !is HomeState.Hubs) return@remember emptyList()
+        state.hubs.map { hub -> hub.titles.mapNotNull { it.thumbnail(false, artwork) } }
+    }
 
 @Composable
 private fun serverHome(
@@ -293,7 +318,10 @@ internal fun HomeScreen(
     onSwitchServer: (() -> Unit)? = null,
     layout: HomeLayout = HomeLayout(),
     emptyMessage: String? = null,
-    watchlist: Boolean = false,
+    /** Show one shelf as a page of posters. */
+    grid: Boolean = false,
+    onNearEnd: (() -> Unit)? = null,
+    onSeeAll: ((Hub, ShelfPosition) -> Unit)? = null,
     firstFrame: FirstFrame? = null,
     provider: String = "Plex",
     servers: ServerFilter? = null,
@@ -329,25 +357,28 @@ internal fun HomeScreen(
                 }
 
                 is HomeState.Hubs -> {
-                    if (watchlist) {
-                        val titles = hubs.single().titles
+                    if (grid) {
+                        val hub = hubs.single()
+                        val titles = hub.titles
                         Column {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                PlayerText("Watchlist", style = PlayerTheme.type.headline)
-                                PlayerText("${titles.size} saved", color = PlayerTheme.colors.onSurfaceVariant)
+                                PlayerText(hub.name, Modifier.weight(1f, false), PlayerTheme.type.headline)
+                                val detail = if (hub.id == WATCHLIST) "${titles.size} saved" else hub.order
+                                if (detail != null) PlayerText(detail, color = PlayerTheme.colors.onSurfaceVariant)
                             }
                             PosterGrid(
                                 items = titles,
-                                id = Title::id,
+                                id = Title::cardId,
                                 title = Title::heading,
                                 subtitle = Title::meta,
                                 poster = { it.thumbnail(false, artwork) },
-                                focus = titles[restore?.indexIn(titles) ?: 0].id,
+                                focus = titles[restore?.indexIn(titles) ?: 0].cardId,
                                 onPoster = { poster = it },
-                                onOpen = { onOpenTitle(it, ShelfPosition(WATCHLIST, it.id, titles.indexOf(it))) },
+                                onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.cardId, titles.indexOf(it))) },
+                                onNearEnd = onNearEnd,
                             )
                         }
                     } else {
@@ -361,6 +392,7 @@ internal fun HomeScreen(
                             onPoster = { poster = it },
                             onOpenTitle = onOpenTitle,
                             onResume = onResume,
+                            onSeeAll = onSeeAll,
                             firstFrame = firstFrame,
                         )
                     }
@@ -431,6 +463,7 @@ private fun Rows(
     onPoster: (ImageBitmap?) -> Unit,
     onOpenTitle: (Title, ShelfPosition) -> Unit,
     onResume: (Title, ShelfPosition) -> Unit,
+    onSeeAll: ((Hub, ShelfPosition) -> Unit)?,
     firstFrame: FirstFrame?,
 ) {
     val hasContinueWatching = firstFrame != null && hubs.any { it.id == CONTINUE_WATCHING }
@@ -446,7 +479,7 @@ private fun Rows(
     val placement =
         remember(window, hubs) {
             val hub = hubs[targetHub]
-            if (current != null && (hub.id != current.hubId || hub.titles.none { it.cardId == current.titleId })) {
+            if (current != null && (hub.id != current.hubId || !current.isIn(hub))) {
                 mutableStateOf(false)
             } else {
                 entry
@@ -460,8 +493,14 @@ private fun Rows(
             column.scrollToItem(targetHub)
         }
     }
+    val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+    val posters = posterWidth
+    val cardWidth = { id: String -> if (layout.shelf(id).wide) (WideWidth * scale).coerceAtMost(300.dp) else posters }
     if (!cacheOnly) {
-        PrefetchShelves(column) { shelf, index ->
+        PrefetchShelves(
+            column,
+            { shelf -> hubs.getOrNull(shelf)?.let { cardWidth(it.id) } ?: posters },
+        ) { shelf, index ->
             hubs.getOrNull(shelf)?.let { hub ->
                 hub.titles.getOrNull(index)?.thumbnail(layout.shelf(hub.id).wide, artwork)
             }
@@ -488,8 +527,7 @@ private fun Rows(
                     } ?: original
                 }
             val position = target?.takeIf { it.hubId == hub.id }
-            val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
-            val width = if (wide) (WideWidth * scale).coerceAtMost(300.dp) else posterWidth
+            val width = cardWidth(original.id)
             val rowPadding = if (wide) 9.dp else 14.dp
             val cardBottom =
                 with(LocalDensity.current) {
@@ -538,9 +576,18 @@ private fun Rows(
                         return@Column
                     }
                 } else {
-                    PlayerText(hub.name, heading, style = PlayerTheme.type.shelf, maxLines = 2)
+                    FlowRow(
+                        heading,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        itemVerticalAlignment = Alignment.Bottom,
+                    ) {
+                        PlayerText(hub.name, style = PlayerTheme.type.shelf, maxLines = 2)
+                        hub.order?.let {
+                            PlayerText(it, Modifier.padding(bottom = 2.dp), color = PlayerTheme.colors.onSurfaceVariant)
+                        }
+                    }
                 }
-                val targetIndex = position?.indexIn(hub.titles) ?: 0
+                val targetIndex = position?.indexIn(hub) ?: 0
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = targetIndex)
                 if (!cacheOnly) {
                     PrefetchArtwork(row) { hub.titles.getOrNull(it)?.thumbnail(wide, artwork) }
@@ -625,8 +672,102 @@ private fun Rows(
                             LaunchedEffect(placement) { if (!placed) placed = requester.requestFocus() }
                         }
                     }
+                    if (hub.more && !continuing && onSeeAll != null) {
+                        item(key = SEE_ALL) {
+                            val index = hub.titles.size
+                            val isTarget = hubIndex == targetHub && index == targetIndex
+                            val requester = if (isTarget) remember { FocusRequester() } else null
+                            val card = remember(hub.id, index) { ShelfPosition(hub.id, SEE_ALL, index) }
+                            SeeAllCard(
+                                name = hub.name,
+                                wide = wide,
+                                width = width,
+                                onOpen = { onSeeAll(hub, card) },
+                                onFocus = { focused = card },
+                                modifier = Modifier.padding(top = rowPadding),
+                                focusModifier = if (requester != null) Modifier.focusRequester(requester) else Modifier,
+                            )
+                            if (requester != null) {
+                                LaunchedEffect(placement) { if (!placed) placed = requester.requestFocus() }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+/** Brings a focused card's lift and both caption lines into view as one unit. */
+@Composable
+private fun CardColumn(
+    focused: Boolean,
+    wide: Boolean,
+    width: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val reveal = remember { BringIntoViewRequester() }
+    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    if (focused && !wide) {
+        // The focus scale and border draw outside the poster's measured width.
+        val room = with(LocalDensity.current) { focusRoom.toPx() }
+        LaunchedEffect(bounds, room) {
+            reveal.bringIntoView(Rect(-room, 0f, bounds.width + room, bounds.height.toFloat()))
+        }
+    }
+    // TV aligns the requested top edge. Exclude row padding so the poster and caption request agree.
+    Column(
+        modifier
+            .bringIntoViewRequester(reveal)
+            .onSizeChanged { bounds = it }
+            .width(width),
+        content = content,
+    )
+}
+
+@Composable
+private fun SeeAllCard(
+    name: String,
+    wide: Boolean,
+    width: Dp,
+    onOpen: () -> Unit,
+    onFocus: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusModifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    CardColumn(focused, wide, width, modifier) {
+        MediaCard(
+            onClick = onOpen,
+            modifier =
+                focusModifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "See all $name" }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (focused) onFocus()
+                    },
+            aspectRatio = if (wide) 16f / 9f else 2f / 3f,
+        ) {
+            Column(
+                Modifier.fillMaxSize().clearAndSetSemantics {},
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Image(
+                    PlayerIcons.Chevron,
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    colorFilter = ColorFilter.tint(PlayerTheme.colors.onSurface),
+                )
+                PlayerText("See all", style = PlayerTheme.type.label)
+            }
+        }
+        // As tall as a title's caption, so focus here scrolls the shelf as far as its other cards do.
+        Column(Modifier.padding(top = if (wide) 6.5.dp else 8.dp).clearAndSetSemantics {}) {
+            PlayerText("", style = PlayerTheme.type.label)
+            PlayerText("", style = PlayerTheme.type.caption)
         }
     }
 }
@@ -651,24 +792,9 @@ private fun TitleCard(
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
-    // The focus target is just the image. Reveal its lift and both caption lines as one unit.
-    val reveal = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
-    var bounds by remember { mutableStateOf(IntSize.Zero) }
-    if (focused && !wide) {
-        // The focus scale and border draw outside the poster's measured width.
-        val room = with(LocalDensity.current) { focusRoom.toPx() }
-        LaunchedEffect(bounds, room) {
-            reveal.bringIntoView(Rect(-room, 0f, bounds.width + room, bounds.height.toFloat()))
-        }
-    }
-    // TV aligns the requested top edge. Exclude row padding so the poster and caption request agree.
-    Column(
-        modifier
-            .bringIntoViewRequester(reveal)
-            .onSizeChanged { bounds = it }
-            .width(width),
-    ) {
+    // The focus target is just the image.
+    CardColumn(focused, wide, width, modifier) {
         MediaCard(
             onClick = onResume ?: onOpen,
             onLongClick = if (onResume != null) onOpen else null,

@@ -131,16 +131,23 @@ private fun Context.activity(): Activity? =
 
 internal class Skip(
     val forward: Boolean,
-    val times: Int,
+    val ms: Long,
 )
 
-/** A skip to show on its side of the film, from a double tap or a dock button. Skips in a row add up. */
+/** A skip to show on its side of the film, from a double tap, an arrow key or a dock button. Skips in a row add up. */
 @Stable
 class SkipSignal {
     internal var current by mutableStateOf<Skip?>(null)
 
-    fun show(forward: Boolean) {
-        current = Skip(forward, current?.takeIf { it.forward == forward }?.times?.plus(1) ?: 1)
+    fun show(
+        forward: Boolean,
+        ms: Long = SKIP_MS,
+    ) {
+        current = Skip(forward, (current?.takeIf { it.forward == forward }?.ms ?: 0) + ms)
+    }
+
+    fun clear() {
+        current = null
     }
 }
 
@@ -151,14 +158,6 @@ internal fun GestureLayer(
     modifier: Modifier = Modifier,
 ) {
     val current by rememberUpdatedState(gestures)
-    val skips = gestures.skips
-    val skip = skips.current
-    var shown by remember { mutableStateOf<Skip?>(null) }
-    if (skip != null) shown = skip
-    LaunchedEffect(skip) {
-        delay(700)
-        skips.current = null
-    }
     Box(
         modifier
             .fillMaxSize()
@@ -211,34 +210,59 @@ internal fun GestureLayer(
                 }
             },
     ) {
-        AnimatedVisibility(
-            skip != null,
-            Modifier.fillMaxSize(),
-            enter = fadeIn(PlayerTheme.effects()),
-            exit = fadeOut(PlayerTheme.effects()),
-        ) {
-            val last = shown ?: return@AnimatedVisibility
-            val ink = MaterialTheme.colorScheme.onSurface
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier
-                        .align(if (last.forward) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
-                        .fillMaxHeight()
-                        .fillMaxWidth(0.4f)
-                        .background(
-                            Brush.radialGradient(0f to ink.copy(alpha = 0.22f), 1f to ink.copy(alpha = 0f)),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val seconds = last.times * SKIP_MS / 1000
-                    Box(Modifier.background(Color.Black.copy(alpha = 0.6f), Pill)) {
-                        PlayerText(
-                            if (last.forward) "+$seconds s" else "−$seconds s",
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = PlayerTheme.type.readout,
-                            color = ink,
-                        )
-                    }
+        SkipAmount(gestures.skips, 700)
+    }
+}
+
+private fun amount(ms: Long): String {
+    val seconds = ms / 1000
+    val rest = seconds % 60
+    return when {
+        seconds < 60 -> "$seconds s"
+        rest == 0L -> "${seconds / 60} m"
+        else -> "${seconds / 60} m $rest s"
+    }
+}
+
+/** How far the film just skipped, on the side it skipped towards, for [hold] ms after the last skip. */
+@Composable
+internal fun SkipAmount(
+    skips: SkipSignal,
+    hold: Long,
+) {
+    val skip = skips.current
+    var shown by remember { mutableStateOf<Skip?>(null) }
+    if (skip != null) shown = skip
+    LaunchedEffect(skip) {
+        delay(hold)
+        skips.current = null
+    }
+    AnimatedVisibility(
+        skip != null,
+        Modifier.fillMaxSize(),
+        enter = fadeIn(PlayerTheme.effects()),
+        exit = fadeOut(PlayerTheme.effects()),
+    ) {
+        val last = shown ?: return@AnimatedVisibility
+        val ink = MaterialTheme.colorScheme.onSurface
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .align(if (last.forward) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.4f)
+                    .background(
+                        Brush.radialGradient(0f to ink.copy(alpha = 0.22f), 1f to ink.copy(alpha = 0f)),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.background(Color.Black.copy(alpha = 0.6f), Pill)) {
+                    PlayerText(
+                        (if (last.forward) "+" else "−") + amount(last.ms),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = PlayerTheme.type.readout,
+                        color = ink,
+                    )
                 }
             }
         }

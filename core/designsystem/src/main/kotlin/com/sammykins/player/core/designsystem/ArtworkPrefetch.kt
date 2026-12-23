@@ -6,26 +6,39 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import coil3.Extras
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BlackholeDecoder
 import coil3.decode.DataSource
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import coil3.size.Dimension
+import coil3.size.Scale
+import coil3.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -38,7 +51,9 @@ fun PrefetchArtwork(
     grid: LazyGridState,
     artwork: (Int) -> String?,
 ) {
-    PrefetchArtwork(artwork) {
+    // A heading can span the grid. The narrowest item is a card.
+    val size = { _: Int -> cardSize(grid.layoutInfo.visibleItemsInfo.minOfOrNull { it.size.width }) }
+    PrefetchArtwork(artwork, size) {
         val layout = grid.layoutInfo
         val items = layout.visibleItemsInfo
         if (items.isEmpty()) return@PrefetchArtwork null
@@ -49,19 +64,34 @@ fun PrefetchArtwork(
 @Composable
 fun PrefetchArtwork(
     row: LazyListState,
+    /** The card's shape, when it crops the artwork to a different one. */
+    aspectRatio: Float? = null,
     artwork: (Int) -> String?,
 ) {
-    PrefetchArtwork(artwork) { row.viewport(1) }
+    val size = { _: Int -> cardSize(row.layoutInfo.visibleItemsInfo.minOfOrNull { it.size }, aspectRatio) }
+    PrefetchArtwork(artwork, size) { row.viewport(1) }
 }
 
 /** On a vertical scroll, warm just the first few cards of each approaching row. */
 @Composable
 fun PrefetchShelves(
     column: LazyListState,
+    cardWidth: (shelf: Int) -> Dp,
     cards: Int = 4,
     artwork: (shelf: Int, card: Int) -> String?,
 ) {
-    PrefetchArtwork({ artwork(it / cards, it % cards) }) { column.viewport(cards) }
+    val density = LocalDensity.current
+    val size = { index: Int -> cardSize(with(density) { cardWidth(index / cards).roundToPx() }) }
+    PrefetchArtwork({ artwork(it / cards, it % cards) }, size) { column.viewport(cards) }
+}
+
+private fun cardSize(
+    width: Int?,
+    aspectRatio: Float? = null,
+): Size {
+    if (width == null || width <= 0) return Size.ORIGINAL
+    val height = aspectRatio?.let { Dimension((width / it).roundToInt()) } ?: Dimension.Undefined
+    return Size(Dimension(width), height)
 }
 
 private fun LazyListState.viewport(cards: Int): Viewport? {
@@ -99,13 +129,18 @@ private data class Viewport(
 @Composable
 private fun PrefetchArtwork(
     artwork: (Int) -> String?,
+    size: (Int) -> Size,
     viewport: () -> Viewport?,
 ) {
     if (LocalPlaybackActive.current) return
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val card by rememberUpdatedState(size)
+    val home = LocalHomeArtwork.current
     LaunchedEffect(lifecycle, viewport, artwork) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { prefetch(context, artwork, viewport) }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            prefetch(context, artwork, { card(it) }, home, viewport)
+        }
     }
 }
 
@@ -114,6 +149,8 @@ private fun Duration.smooth(sample: Duration) = if (this == Duration.ZERO) sampl
 private suspend fun prefetch(
     context: Context,
     artwork: (Int) -> String?,
+    size: (Int) -> Size,
+    home: Boolean,
     viewport: () -> Viewport?,
 ) = coroutineScope {
     val requests = mutableMapOf<Int, Job>()
@@ -158,7 +195,8 @@ private suspend fun prefetch(
                     slots.withPermit {
                         val current = previous ?: return@withPermit
                         if (index in current.visible) return@withPermit
-                        val time = withContext(Dispatchers.IO) { artwork(index)?.let { warm(context, it) } }
+                        val time =
+                            withContext(Dispatchers.IO) { artwork(index)?.let { warm(context, it, size(index), home) } }
                         if (time != null) fetchTime = fetchTime.smooth(time)
                     }
                 }
@@ -167,36 +205,133 @@ private suspend fun prefetch(
     }
 }
 
-/**
- * Start fetching artwork a screen is about to show, such as a title's backdrop while its details load.
- * Leaving the screen cancels the download.
- */
-@Composable
-fun WarmArtwork(url: String?) {
-    if (url == null) return
-    val context = LocalContext.current
-    LaunchedEffect(url) { withContext(Dispatchers.IO) { warm(context, url) } }
-}
-
 /** Fill Coil's disk cache without decoding off-screen bitmaps or replacing a cached poster. */
 @OptIn(ExperimentalCoilApi::class)
 private suspend fun warm(
     context: Context,
     url: String,
+    size: Size,
+    home: Boolean = false,
 ): Duration? {
-    val loader = SingletonImageLoader.get(context)
-    val cache = loader.diskCache ?: return null
+    val cache = SingletonImageLoader.get(context).diskCache ?: return null
     val budget = cache.maxSize
     // Leave a small or shrinking cache to artwork the viewer actually sees.
     if (budget < 16L * 1024 * 1024 || cache.size > budget) return null
-    val request =
+    val start = TimeSource.Monotonic.markNow()
+    val result = save(context, url, size, home)
+    return if (result is SuccessResult && result.dataSource == DataSource.NETWORK) start.elapsedNow() else null
+}
+
+@OptIn(ExperimentalCoilApi::class)
+private suspend fun save(
+    context: Context,
+    url: String,
+    size: Size,
+    home: Boolean,
+): ImageResult =
+    SingletonImageLoader.get(context).execute(
         ImageRequest
             .Builder(context)
             .data(url)
+            .size(size)
+            .scale(Scale.FILL)
             .memoryCachePolicy(CachePolicy.READ_ONLY)
             .decoderFactory(BlackholeDecoder.Factory())
-            .build()
-    val start = TimeSource.Monotonic.markNow()
-    val result = loader.execute(request)
-    return if (result is SuccessResult && result.dataSource == DataSource.NETWORK) start.elapsedNow() else null
+            .apply {
+                extras[HomeArtwork] = home
+                extras[AheadOfTime] = true
+            }.build(),
+    )
+
+/** Set on requests from Home, which the "Home only" choice still saves. */
+val HomeArtwork = Extras.Key(false)
+
+/** Set on requests nobody is looking at yet. They are pointless when the file won't be saved. */
+val AheadOfTime = Extras.Key(false)
+
+/** Every poster and backdrop URL in a library. */
+class LibraryArtwork(
+    val posters: List<String>,
+    val backdrops: List<String>,
+)
+
+/** One viewer's library on one server. Every call but [unmetered] can read from the server or disk. */
+interface ArtworkLibrary {
+    val unmetered: Boolean
+
+    /** [sizes] names the pixels this screen needs. Another screen's files don't count as saved. */
+    fun due(sizes: String): Boolean
+
+    fun list(): LibraryArtwork
+
+    fun saved(sizes: String)
+}
+
+/**
+ * Save a library's artwork two files at a time while the app is open and nothing plays. A saved file is only
+ * looked up, so a later pass fetches just what is new or changed. It stops short of filling the cache, because
+ * going on would push out what it had just saved.
+ */
+@OptIn(ExperimentalCoilApi::class)
+@Composable
+fun SaveLibraryArtwork(library: ArtworkLibrary) {
+    if (LocalPlaybackActive.current) return
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val poster = with(LocalDensity.current) { posterWidth.roundToPx() }
+    val hero = heroPixels()
+    LaunchedEffect(library, lifecycle, poster, hero) {
+        val sizes = "$poster-${hero.width}x${hero.height}"
+        var files: List<Pair<String, Size>>? = null
+        val next = AtomicInteger()
+        var finished = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (finished) return@repeatOnLifecycle
+            // Home's own artwork comes first.
+            delay(20.seconds)
+            withContext(Dispatchers.IO) {
+                if (!library.due(sizes)) {
+                    finished = true
+                    return@withContext
+                }
+                val cache = SingletonImageLoader.get(context).diskCache ?: return@withContext
+                val all =
+                    files ?: try {
+                        val artwork = library.list()
+                        artwork.posters.distinct().map { it to cardSize(poster) } +
+                            artwork.backdrops.distinct().map { it to Size(hero.width, hero.height) }
+                    } catch (_: IOException) {
+                        return@withContext // Try again when the viewer comes back.
+                    } catch (_: IllegalArgumentException) {
+                        return@withContext // One malformed title must not close the app.
+                    }
+                files = all
+                // Leaving the app can cancel the last two part-way.
+                next.set(maxOf(0, next.get() - 2))
+                val failures = AtomicInteger()
+                coroutineScope {
+                    repeat(2) {
+                        launch {
+                            while (failures.get() < 5 && cache.size < cache.maxSize / 10 * 9) {
+                                if (!library.unmetered) {
+                                    delay(60.seconds)
+                                    continue
+                                }
+                                val (url, size) = all.getOrNull(next.getAndIncrement()) ?: break
+                                if (save(context, url, size, false) is SuccessResult) {
+                                    failures.set(0)
+                                } else {
+                                    failures.incrementAndGet()
+                                }
+                            }
+                        }
+                    }
+                }
+                if (failures.get() < 5) {
+                    finished = true
+                    library.saved(sizes)
+                }
+            }
+        }
+    }
 }

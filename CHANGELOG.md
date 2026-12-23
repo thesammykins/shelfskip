@@ -1,5 +1,18 @@
 # Shelfskip changes
 
+## [0.1.420](https://github.com/thesammykins/shelfskip/releases/tag/build-420) (Android)
+
+- Press Left or Right on a remote to [skip 10 seconds](docs/android.md#android-playback-controls) without opening the controls. Hold to move faster. The screen shows how far you’ve skipped.
+- [Arrange Home](docs/android.md#home-shelves) by dragging shelves into order. On Jellyfin, choose whether each library starts with recently added, recently released or unwatched titles, or goes from A to Z.
+- Jellyfin Home has a **Next Up** shelf, and library shelves show the newest titles first.
+- **See all** at the end of a Home shelf opens the rest of it, on Plex and Jellyfin.
+- Details has a larger picture whose colours carry on into the background. It opens straight away with the title and poster while the rest loads. On Jellyfin, the page now takes its colours from the poster, as it does on Plex.
+- Artwork is sharper on phones, tablets and 4K screens. It downloads once more after you update, so open Home while you’re connected before you go offline.
+- The first time you connect to a server, its posters fill the screen while Home gets ready. Choose how much [artwork to save](docs/android.md#saved-artwork) in **Settings → Downloads**.
+- Collections and playlists have a **Back** button on touch screens. It fades away as you scroll.
+- **Skip intro** goes away after you use it while the video is paused.
+- With TalkBack on a TV, Details now says which button or episode is selected when it opens, and episode cards read their number, name and progress.
+
 ## [0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401) (Android)
 
 - **Audio** and **Subtitles** now open in separate windows, each showing only its own tracks. Watch parties keep one combined window.

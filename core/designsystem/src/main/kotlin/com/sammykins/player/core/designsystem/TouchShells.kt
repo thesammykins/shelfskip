@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -210,10 +211,12 @@ internal fun TouchDetailShell(
         Box(Modifier.weight(1f).fillMaxWidth().frostedEdges(scroll, vertical = true)) {
             content(scroll, padding)
         }
+        val fade by fadeWhenReady(actions.isNotEmpty())
         if (actions.isNotEmpty()) {
             DetailActions(
                 actions,
                 Modifier
+                    .graphicsLayer { alpha = fade }
                     .align(Alignment.End)
                     .windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = TouchGutter, vertical = 8.dp),

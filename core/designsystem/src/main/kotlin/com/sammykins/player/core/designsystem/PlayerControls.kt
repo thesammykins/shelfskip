@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -245,6 +247,29 @@ fun Timeline(
     }
 }
 
+/**
+ * Where a skip landed, for a moment while the dock stays hidden. It takes no focus. It sits where the dock's
+ * timeline does, so opening the dock doesn't move it and a skip button fits below.
+ */
+@Composable
+fun SkipTimeline(
+    position: Long,
+    duration: Long,
+    playing: Boolean,
+    marks: List<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val at = position.toFloat() / duration.coerceAtLeast(1)
+    Column(modifier.padding(bottom = 76.dp).clearAndSetSemantics {}) {
+        // An empty preview keeps the playhead showing without focus.
+        Timeline(at, at, playing, marks, {}, Modifier.fillMaxWidth().focusProperties { canFocus = false }, preview = {})
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            PlayerText(time(position), style = PlayerTheme.type.readout)
+            PlayerText("${time(duration - position + 999)} left", style = PlayerTheme.type.readout)
+        }
+    }
+}
+
 /** Keep the time even if there’s no frame or the chapter name doesn't fit beside it. */
 @Composable
 fun ScrubPreview(
@@ -352,11 +377,12 @@ fun ToolbarButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String? = if (label == null) icon.name else null,
+    cue: Cue = Cue.Open,
 ) {
     val colors = MaterialTheme.colorScheme
     ClickSurface(
         onClick = onClick,
-        cue = Cue.Open,
+        cue = cue,
         modifier =
             (if (label == null) modifier.size(48.dp) else modifier.height(48.dp)).semantics { role = Role.Button },
         shape = ClickableSurfaceDefaults.shape(shape = Pill),

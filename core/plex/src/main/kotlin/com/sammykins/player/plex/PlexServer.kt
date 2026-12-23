@@ -976,6 +976,40 @@ class PlexServer internal constructor(
             ).rows("Hub"),
         )
 
+    /** Plex's link to one of the shelves it promotes, or null when this server doesn't promote it. */
+    internal fun hubKey(id: String): String? =
+        container(
+            requireNotNull(base.resolve("/hubs/promoted")).newBuilder().addQueryParameter("count", "1").build(),
+        ).rows("Hub").find { it.hubId == id }?.text("key")
+
+    /** A page of a promoted shelf, in the order Home shows it. */
+    internal fun hubPage(
+        id: String,
+        key: String,
+        start: Int,
+    ): LibraryPage {
+        fun read(url: HttpUrl.Builder) =
+            container(
+                url
+                    .addQueryParameter("includeGuids", "1")
+                    .addQueryParameter("X-Plex-Container-Start", start.toString())
+                    .addQueryParameter("X-Plex-Container-Size", HUB_PAGE.toString())
+                    .build(),
+            )
+        require(key.startsWith("/") && !key.startsWith("//"))
+        val page =
+            try {
+                read(base.newBuilder().addPathSegments("hubs/items").addQueryParameter("identifier", id))
+            } catch (error: PlexHttpException) {
+                // Plex has no items for the playlists shelf. The link alone won't do: it lists other titles for Popular.
+                if (error.status != 404) throw error
+                read(requireNotNull(base.resolve(key)).newBuilder())
+            }
+        val titles = page.rows("Metadata").copyGroups().map { it.mergedTitle() }
+        val end = start + HUB_PAGE
+        return LibraryPage(titles, end.takeIf { it < (page.text("totalSize")?.toIntOrNull() ?: 0) })
+    }
+
     private var revision: Map<String, List<String?>>? = null
 
     @Volatile var libraryRevision = 0L
@@ -1408,6 +1442,9 @@ class PlexServer internal constructor(
         }
         return records
     }
+
+    /** Every movie and show, for their artwork only. */
+    fun artworkTitles(): List<Title> = listOf("1", "2").flatMap { type -> libraryRecords(type, { it.title() }) {} }
 
     private class CopyKey(
         row: JsonObject,

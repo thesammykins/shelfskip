@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.401](https://github.com/thesammykins/shelfskip/releases/tag/build-401). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.420](https://github.com/thesammykins/shelfskip/releases/tag/build-420). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -59,6 +59,33 @@ Home, Library and Search stay in the main navigation. Choose **More → Profiles
 
 On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unreachable, you can still open Downloads directly from the connection screen. On Plex, **Party** appears in More when watch parties are enabled. To add **Watchlist**, turn on **More → Settings → Appearance → Home shelves → Watchlist in menu**.
 
+## Home shelves
+
+Open **More → Settings → Appearance → Home shelves** to arrange Home for the current viewer on this device. It works the same way with Plex and Jellyfin.
+
+- **Move a shelf:** drag the dots beside its name, or hold the shelf and then drag. On TV, press **OK** on the dots, use Up and Down, then press **OK** again to place it. **Back** returns it to where it was.
+- **Hide a shelf:** choose the eye. Choose it again to bring the shelf back.
+- **Change a shelf:** select its name to choose wide cards or posters and how many titles it shows.
+- **Start over:** choose the reset icon at the top. Choose it again to undo.
+
+On Jellyfin, you can also choose what each library shelf shows first: **Recently added**, **Recently released**, **Unwatched** or **A–Z**. The shelf’s heading on Home names the order. **Recently added** is the default, and a new episode doesn’t move its show to the front. Once you’ve watched everything in a library set to **Unwatched**, its shelf leaves Home but stays in this list.
+
+When a shelf has more titles, its last card is **See all**. It opens the whole shelf in the same order and leaves your choices in Library alone. Continue Watching doesn’t have one.
+
+On Jellyfin, **Next Up** has the next episode of each show you’ve started. A show you paused partway through an episode stays in Continue Watching instead. If you’ve already moved your shelves, look for Next Up at the bottom.
+
+## Saved artwork
+
+The first time you connect to a Plex or Jellyfin server, its posters fill the screen while Shelfskip saves Home’s artwork. Home opens when that finishes, or after 15 seconds. Press **OK** or tap **Skip** to go straight there.
+
+Open **More → Settings → Downloads → Save artwork** to choose how much stays on this device.
+
+- **Whole library**, the default, saves movie and show artwork while Shelfskip is open and nothing is playing. It waits for an unmetered connection and uses up to 512 MiB.
+- **Home only** uses up to 64 MiB.
+- **Don’t save** loads artwork from your server each time.
+
+The limits shrink when storage is low. **Clear saved artwork** removes the saved pictures and leaves your downloads alone.
+
 ## Plex library order
 
 On phones and TV, Library follows your Plex favourite order for the connected server. Change favourites in Plex. Shelfskip remembers your last choice on this device for each viewer and server. If that library is unavailable, Shelfskip opens the first available favourite or falls back to server order. Home shelf preferences stay separate.
@@ -83,7 +110,7 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Watch parties require Plex.
 
-Use **More → Settings → Appearance → Home shelves** to reorder or hide libraries for this viewer. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
+[Arrange Home](#home-shelves) for this viewer, including what each library shows first. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
 
 If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
 
@@ -185,6 +212,8 @@ Shelfskip pauses when a call takes over the audio. If the player stays open, pla
 On a phone or tablet, the first time you turn off the screen during full-screen playback, the video pauses. When you return, choose **Pause video** or **Keep playing audio** for next time. Dismissing the question keeps **Pause video**. Change your choice in **Settings → Playback → Play with screen off**.
 
 To keep listening for one video, swipe down to open picture-in-picture while it’s playing, then turn off the screen. This works with either setting. Use **Stop** in Android’s media controls to end playback and save your place. Turning the screen back on won’t restart a paused video.
+
+On a remote, press Left or Right while the controls are hidden to skip 10 seconds. The amount appears at the side of the picture with a small timeline, and skips in a row add up. Hold the button to move faster, then let go to jump there. Press **OK** or Up to open the controls. In Live TV and watch parties, Left and Right work as before.
 
 On phones, foldables and tablets, **Back 10 seconds** and **Forward 10 seconds** sit beside Play. Double-tapping either side still skips.
 

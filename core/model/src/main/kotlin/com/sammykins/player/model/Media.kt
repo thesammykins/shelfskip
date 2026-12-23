@@ -114,7 +114,13 @@ val Title.destination: Destination?
             }
 
             is TitleKind.Season -> {
-                Destination.Details(kind.showTitleId, kind.index, source?.storageId)
+                Destination.Details(
+                    kind.showTitleId,
+                    kind.index,
+                    source?.storageId,
+                    // Plex gives a season its show's backdrop. Without one, the season's poster isn't on the show's page.
+                    preview = takeIf { backdrop != null },
+                )
             }
 
             is TitleKind.Collection, is TitleKind.Playlist -> {
@@ -146,11 +152,23 @@ data class Artwork(
     val sourceId: String? = null,
 )
 
+/** Artwork a server can return at any width. [width] and [height] give the shape the screen asked for. */
+class SizedArtwork(
+    val width: Int,
+    val height: Int,
+    /** The URL for a width in pixels, in the same shape. The server never enlarges a smaller source. */
+    val at: (width: Int) -> String,
+)
+
 /** A row the server suggests, such as Continue Watching or Recently Added Movies. */
 data class Hub(
     val id: String,
     val name: String,
     val titles: List<Title>,
+    /** What decides the titles, shown beside the name when the name doesn't say. */
+    val order: String? = null,
+    /** Whether there are titles past the ones listed here. */
+    val more: Boolean = false,
 )
 
 /** A trailer or other short video Plex keeps with a title. It always plays from the start and keeps no place. */

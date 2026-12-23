@@ -53,7 +53,13 @@ private fun CollectionPreview(
     input: Input = Input.Remote,
 ) {
     PlayerTheme(profile = profile, input = input) {
-        CollectionScreen(state, restore = null, onRetry = {}, onPlay = {}, artwork = { _, _, _ -> null }, onOpen = {})
+        CollectionScreen(state, restore = null, onRetry = {}, onBack = {}, onPlay = {}, artwork = {
+            _,
+            _,
+            _,
+            ->
+            null
+        }, onOpen = {})
     }
 }
 
@@ -73,6 +79,18 @@ private fun CollectionPlaylistPreview() = CollectionPreview(CollectionState.Read
 @Preview(widthDp = 320, heightDp = 640, fontScale = 1.6f)
 @Composable
 private fun PlaylistPhonePreview() = CollectionPreview(CollectionState.Ready(playlist), input = Input.Touch)
+
+@Preview(widthDp = 411, heightDp = 640)
+@Composable
+private fun CollectionPhonePreview() = CollectionPreview(CollectionState.Ready(collection), input = Input.Touch)
+
+@Preview(widthDp = 411, heightDp = 640)
+@Composable
+private fun CollectionPhoneLoadingPreview() = CollectionPreview(CollectionState.Loading, input = Input.Touch)
+
+@Preview(widthDp = 411, heightDp = 640)
+@Composable
+private fun CollectionPhoneErrorPreview() = CollectionPreview(CollectionState.Error, input = Input.Touch)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

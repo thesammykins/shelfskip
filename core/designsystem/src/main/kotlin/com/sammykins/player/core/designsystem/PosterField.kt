@@ -88,7 +88,7 @@ internal class PosterField(
     }
 
     /** Crop once, then three separable box passes approximate the frosted poster without a live blur. */
-    private fun softenedCrop(sample: SampledPixels): IntArray {
+    fun softenedCrop(sample: SampledPixels): IntArray {
         val scale = min(sample.width.toDouble() / width, sample.height.toDouble() / height)
         val left = (sample.width - width * scale) * 0.5
         val top = (sample.height - height * scale) * 0.41

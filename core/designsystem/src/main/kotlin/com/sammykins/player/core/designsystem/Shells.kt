@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -67,21 +70,26 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositeShader
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -259,6 +267,7 @@ fun PlayerShell(
     overlay: (@Composable () -> Unit)? = null,
     onPictureInPicture: (() -> Unit)? = null,
     hiddenControls: (@Composable () -> Unit)? = null,
+    skipTimeline: @Composable () -> Unit = {},
 ) {
     val profile = LocalDisplayProfile.current
     val floating = LocalLayout.current == Layout.Floating
@@ -306,33 +315,24 @@ fun PlayerShell(
     Box(modifier.fillMaxSize()) {
         movableVideo()
         hiddenControls?.invoke()
+        if (gestures != null && !videoOnly) {
+            SkipAmount(gestures.skips, 1_500)
+            AnimatedVisibility(
+                visible = !dockVisible && gestures.skips.current != null,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                enter = fadeIn(PlayerTheme.effects()),
+                exit = fadeOut(PlayerTheme.effects()),
+            ) {
+                DockScrim(floating, skipTimeline)
+            }
+        }
         AnimatedVisibility(
             visible = dockVisible,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             enter = slideInVertically(PlayerTheme.defaultSpatial()) { it / 4 } + fadeInFocused(),
             exit = slideOutVertically(PlayerTheme.defaultSpatial()) { it / 4 } + fadeOut(PlayerTheme.effects()),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.4f to Scrim.copy(alpha = 0.55f),
-                            1f to Scrim,
-                        ),
-                    ).padding(
-                        start = profile.safeHorizontal,
-                        end = profile.safeHorizontal,
-                        bottom = profile.safeVertical,
-                        top = 96.dp,
-                    ),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                    Box(if (floating) Modifier.widthIn(max = FloatingDockWidth) else Modifier.fillMaxWidth()) { dock() }
-                }
-            }
+            DockScrim(floating, dock)
         }
         if (sheet != null) {
             Popover(Modifier.align(Alignment.CenterEnd).offset(x = -profile.safeHorizontal), sheet)
@@ -346,45 +346,130 @@ fun PlayerShell(
     }
 }
 
+/** Darkens the foot of the film behind the dock or the skip timeline, inside the safe area. */
+@Composable
+private fun DockScrim(
+    floating: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val profile = LocalDisplayProfile.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.4f to Scrim.copy(alpha = 0.55f),
+                    1f to Scrim,
+                ),
+            ).padding(
+                start = profile.safeHorizontal,
+                end = profile.safeHorizontal,
+                bottom = profile.safeVertical,
+                top = 96.dp,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Box(if (floating) Modifier.widthIn(max = FloatingDockWidth) else Modifier.fillMaxWidth()) { content() }
+        }
+    }
+}
+
 private val FloatingDockWidth = 720.dp
 internal val Scrim = Color.Black.copy(alpha = 0.8f)
 
-/** The still belongs to the title block. It scrolls away before the cast and related shelves. */
+/** Room added to the page's own margins at the sides and top of the hero, where its edge colours show. */
+private val heroBorder
+    @Composable get(): Dp =
+        when {
+            // Black around the picture, so a wider margin would only shrink it.
+            LocalDisplayProfile.current == DisplayProfile.Glasses -> 0.dp
+
+            !touch() -> 24.dp
+
+            compactWidth() -> 12.dp
+
+            else -> 20.dp
+        }
+
+/**
+ * Tall enough to show the picture above the words, but the next row still peeks in below. The border comes out of
+ * the picture, so that row stays put.
+ */
+private val heroHeight
+    @Composable get(): Dp {
+        val window =
+            with(LocalDensity.current) {
+                LocalWindowInfo.current.containerSize.height
+                    .toDp()
+            }
+        val room =
+            when {
+                LocalDisplayProfile.current == DisplayProfile.Glasses -> 350.dp
+                !touch() -> 420.dp.coerceAtMost(window * 0.78f).coerceAtLeast(260.dp)
+                else -> (if (compactWidth()) 560.dp else 470.dp).coerceAtMost(window * 0.62f).coerceAtLeast(326.dp)
+            }
+        return room - heroBorder
+    }
+
+/** The window's width by the hero's usual height, known before a title's details have loaded. */
+@Composable
+internal fun heroPixels(): IntSize {
+    val height = with(LocalDensity.current) { heroHeight.roundToPx() }
+    return IntSize(LocalWindowInfo.current.containerSize.width, height)
+}
+
+/**
+ * The still belongs to the title block. It scrolls away before the cast and related shelves. [top] sits in its
+ * top corner and [content] at its foot. Inside a [DetailShell], the background takes its colours from the edges.
+ */
 @Composable
 fun DetailHero(
     artwork: @Composable () -> Unit,
+    top: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val profile = LocalDisplayProfile.current
     val compact = touch() && compactWidth()
-    val height =
-        when {
-            profile == DisplayProfile.Glasses -> 216.dp
-            touch() -> 326.dp
-            else -> 260.dp
-        }
+    val border = heroBorder
+    val edges = LocalHeroEdges.current ?: remember { HeroEdges() }
+    val whole = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    // A remote scrolls just far enough to show the focused button, which would leave the picture cut off.
+    if (focused && !touch()) LaunchedEffect(whole) { whole.bringIntoView() }
     Box(
         modifier
             .fillMaxWidth()
-            .heightIn(
-                min = height,
-            ).clip(RoundedCornerShape(30.dp))
-            .background(PlayerTheme.colors.surface),
-        contentAlignment = Alignment.BottomStart,
+            .bringIntoViewRequester(whole)
+            .padding(start = border, top = border, end = border)
+            .onFocusChanged { focused = it.hasFocus }
+            .onGloballyPositioned(edges::place),
     ) {
-        Box(Modifier.matchParentSize().artworkSource()) { artwork() }
-        val dark = Color.Black.copy(alpha = if (profile == DisplayProfile.Projector) 0.95f else 0.84f)
-        val clear = Color.Black.copy(alpha = 1f - profile.backdropBrightness)
-        val scrim =
-            if (compact) {
-                Brush.verticalGradient(0f to clear, 0.45f to dark, 1f to Color.Black.copy(alpha = 0.92f))
-            } else {
-                Brush.horizontalGradient(0f to dark, 0.5f to Color.Black.copy(alpha = 0.7f), 1f to clear)
-            }
-        Box(Modifier.matchParentSize().background(scrim))
-        val top = if (compact) 122.dp else 20.dp
-        Box(Modifier.padding(start = 22.dp, end = 22.dp, top = top, bottom = 20.dp)) { content() }
+        // One layer, so the rounded corners blend once. Clipping each part leaves a thin line around them.
+        Box(
+            Modifier.matchParentSize().graphicsLayer {
+                shape = RoundedCornerShape(HeroCorner)
+                clip = true
+                compositingStrategy = CompositingStrategy.Offscreen
+            },
+        ) {
+            Box(Modifier.matchParentSize().background(PlayerTheme.colors.surface))
+            Box(Modifier.matchParentSize().artworkSource()) { artwork() }
+            Box(Modifier.matchParentSize().drawBehind { heroShade(edges.words.toDp(), compact, profile) })
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = heroHeight)
+                // A phone has no width to spare, so the border comes out of this and the words keep their lines.
+                .padding(horizontal = if (compact) 22.dp - border else 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            top()
+            Box(Modifier.onSizeChanged { edges.words = it.height }.padding(top = 12.dp)) { content() }
+        }
     }
 }
 
@@ -402,11 +487,25 @@ fun DetailShell(
 ) {
     val layer = rememberGraphicsLayer()
     val source = if (LocalGlass.current) remember(layer) { GlassSource.Still(layer) } else null
-    CompositionLocalProvider(LocalGlassSource provides source) {
-        if (touch()) {
-            TouchDetailShell(actions, modifier, touchContent)
-        } else {
-            Box(modifier.fillMaxSize().catalogInsets()) { content() }
+    val edges = remember { HeroEdges() }
+    CompositionLocalProvider(
+        LocalGlassSource provides source,
+        LocalHeroEdges provides edges,
+        // The page's background isn't still once the hero's colours scroll over it.
+        LocalStillPoster provides null,
+    ) {
+        Box(
+            modifier.fillMaxSize().onPlaced {
+                edges.page = it
+                edges.pageWidth = it.size.width
+            },
+        ) {
+            HeroHalo(edges)
+            if (touch()) {
+                TouchDetailShell(actions, content = touchContent)
+            } else {
+                Box(Modifier.fillMaxSize().catalogInsets()) { content() }
+            }
         }
     }
 }

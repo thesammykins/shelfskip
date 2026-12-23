@@ -10,6 +10,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
+import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
@@ -96,6 +97,7 @@ private fun HomePreview(
     restore: ShelfPosition? = null,
     input: Input = Input.Remote,
     servers: ServerFilter? = null,
+    grid: Boolean = false,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
         HomeScreen(
@@ -109,6 +111,8 @@ private fun HomePreview(
             artwork = { _, _, _ -> null },
             onOpenTitle = { _, _ -> },
             onResume = { _, _ -> },
+            onSeeAll = { _, _ -> },
+            grid = grid,
         )
     }
 }
@@ -189,6 +193,42 @@ private fun HomePlaylistsPreview(
     @PreviewParameter(LayoutProvider::class) layout: Layout,
 ) = HomePreview(HomeState.Hubs(playlistHubs), layout = layout, restore = ShelfPosition("home.playlists", "p1", 0))
 
+private val jellyfinHubs =
+    listOf(
+        Hub(
+            NEXT_UP,
+            "Next Up",
+            listOf("Northbound", "Harbour Lights").mapIndexed { i, show ->
+                Title("n$i", "The Crossing", 2_700_000, 0, TitleKind.Episode(show, 1, i + 2))
+            },
+        ),
+        sampleHubs.last().copy(name = "Movies", order = "Recently added", more = true),
+    )
+private val seeAll = ShelfPosition(jellyfinHubs.last().id, SEE_ALL, 0)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun HomeSeeAllPreview(
+    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+) = HomePreview(HomeState.Hubs(jellyfinHubs), scene.profile, scene.layout, restore = seeAll)
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun HomeSeeAllPhonePreview() = HomePreview(HomeState.Hubs(jellyfinHubs), restore = seeAll, input = Input.Touch)
+
+@Preview(device = "id:pixel_9_pro_fold")
+@Composable
+private fun HomeSeeAllFoldPreview() = HomePreview(HomeState.Hubs(jellyfinHubs), restore = seeAll, input = Input.Touch)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun ShelfPagePreview() = HomePreview(HomeState.Hubs(jellyfinHubs.takeLast(1)), grid = true)
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun ShelfPagePhonePreview() =
+    HomePreview(HomeState.Hubs(jellyfinHubs.takeLast(1)), input = Input.Touch, grid = true)
+
 @Preview(device = "id:pixel_9")
 @Composable
 private fun HomePhonePreview() = HomePreview(HomeState.Hubs(playlistHubs), input = Input.Touch)
@@ -203,13 +243,46 @@ private fun HomeLargeTextPreview() =
 private fun HomeFoldOpenPreview() = HomePreview(HomeState.Hubs(playlistHubs), input = Input.Touch)
 
 @Preview(widthDp = 360, heightDp = 650)
+@Preview(widthDp = 360, heightDp = 650, fontScale = 1.6f)
+@Preview(device = "id:pixel_9_pro_fold")
 @Composable
-private fun HomeSettingsPreview() {
-    PlayerTheme(profile = DisplayProfile.Tv, input = Input.Touch) {
-        Box(Modifier.background(PlayerTheme.colors.surface).padding(16.dp)) {
-            HomeSettings(remember { HomePreferences(HomeLayout(menu = true)) {}.apply { discover(playlistHubs) } })
+private fun HomeSettingsPreview() = ShelfEditor(DisplayProfile.Tv, Input.Touch)
+
+@Preview(widthDp = 360, heightDp = 650)
+@Composable
+private fun JellyfinSettingsPreview() = ShelfEditor(DisplayProfile.Tv, Input.Touch, "films")
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun JellyfinSettingsTvPreview(
+    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+) {
+    if (scene.layout == Layout.Backdrop) ShelfEditor(scene.profile, Input.Remote, "films")
+}
+
+@Composable
+private fun ShelfEditor(
+    profile: DisplayProfile,
+    input: Input,
+    library: String? = null,
+) = DialogPreview(profile = profile, input = input) {
+    val preferences =
+        remember {
+            val hidden = Shelf("shows", visible = false, order = ShelfOrder.Unwatched)
+            HomePreferences(HomeLayout(menu = true, shelves = mapOf(hidden.id to hidden))) {}.apply {
+                val libraries = listOf("films" to "Films", "shows" to "Shows", "kids" to "Kids")
+                discover(
+                    if (library ==
+                        null
+                    ) {
+                        playlistHubs
+                    } else {
+                        libraries.map { (id, name) -> Hub(id, name, emptyList()) }
+                    },
+                )
+            }
         }
-    }
+    HomeSettings(preferences, {}, library != null, library ?: CONTINUE_WATCHING)
 }
 
 @Preview(device = "id:tv_1080p")
@@ -265,7 +338,7 @@ private fun CustomHome(
                     )
                 },
             selected = if (watchlist) 4 else 0,
-            watchlist = watchlist,
+            grid = watchlist,
             onSelect = {},
             onRetry = {},
             restore = null,

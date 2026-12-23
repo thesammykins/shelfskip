@@ -23,9 +23,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,8 +41,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +60,7 @@ import coil3.BitmapImage
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
-import coil3.memory.MemoryCache
+import coil3.decode.DataSource
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -63,7 +68,7 @@ import coil3.request.allowHardware
 import coil3.size.Precision
 
 @Composable
-private fun rememberThumbnailRequest(
+internal fun rememberThumbnailRequest(
     url: String,
     cacheOnly: Boolean,
     size: IntSize? = null,
@@ -72,12 +77,14 @@ private fun rememberThumbnailRequest(
     // Keep successful requests intact when Plex connects. Only cache misses need a network retry.
     var cacheHit by remember(context, url, size) { mutableStateOf(false) }
     val offline = cacheOnly || cacheHit
-    return remember(context, url, offline, size) {
+    val home = LocalHomeArtwork.current
+    return remember(context, url, offline, size, home) {
         ImageRequest
             .Builder(context)
             .data(url)
             .allowHardware(false) // The theme reads the poster pixels.
             .apply {
+                extras[HomeArtwork] = home
                 if (offline) {
                     networkCachePolicy(CachePolicy.DISABLED)
                     listener(onSuccess = { _, _ -> cacheHit = true }, onError = { _, _ -> cacheHit = false })
@@ -96,8 +103,15 @@ fun rememberPosterImage(url: String?): ImageBitmap? {
     val context = LocalContext.current
     val loader = SingletonImageLoader.get(context)
     var image by remember(url) {
-        val cached = url?.let { loader.memoryCache?.get(MemoryCache.Key(it))?.image as? BitmapImage }?.bitmap
-        mutableStateOf(cached?.takeIf { it.config != Bitmap.Config.HARDWARE }?.asImageBitmap())
+        // Each width a card has drawn is its own entry under the same URL.
+        val cached =
+            loader.memoryCache?.let { cache ->
+                cache.keys
+                    .filter { it.key == url }
+                    .mapNotNull { (cache[it]?.image as? BitmapImage)?.bitmap }
+                    .firstOrNull { it.config != Bitmap.Config.HARDWARE }
+            }
+        mutableStateOf(cached?.asImageBitmap())
     }
     LaunchedEffect(url) {
         if (url == null || image != null) return@LaunchedEffect
@@ -115,6 +129,67 @@ fun rememberPosterImage(url: String?): ImageBitmap? {
     return image
 }
 
+/** The still behind a [DetailHero]. It fades in over [standIn], the title's poster, unless it's already in memory. */
+@Composable
+fun HeroArtwork(
+    url: String?,
+    standIn: ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val hero = heroPixels()
+    val edges = LocalHeroEdges.current
+    var loaded by remember(url) { mutableStateOf(false) }
+    var atOnce by remember(url) { mutableStateOf(false) }
+    val fade by key(url) { fadeWhenReady(loaded) }
+    val covered by remember(url) { derivedStateOf { atOnce || fade == 1f } }
+    if (url != null && edges != null && loaded) {
+        // The full picture may be a hardware bitmap, whose pixels can't be read. This decodes its saved file small.
+        LaunchedEffect(url, edges) {
+            val request =
+                ImageRequest
+                    .Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(320, 180)
+                    .build()
+            val result = SingletonImageLoader.get(context).execute(request)
+            edges.picture = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap?.asImageBitmap()
+        }
+        DisposableEffect(url, edges) { onDispose { edges.picture = null } }
+    }
+    Box(modifier.fillMaxSize()) {
+        if (standIn != null && !covered) {
+            val soft = remember(standIn, hero) { standIn.softened(hero) }
+            Image(
+                soft,
+                null,
+                Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+            )
+        }
+        if (url != null) {
+            AsyncImage(
+                remember(context, url, hero) {
+                    ImageRequest
+                        .Builder(context)
+                        .data(url)
+                        .size(hero.width, hero.height)
+                        .build()
+                },
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (atOnce) 1f else fade },
+                contentScale = ContentScale.Crop,
+                onSuccess = {
+                    atOnce = it.result.dataSource == DataSource.MEMORY_CACHE
+                    loaded = true
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun thumbnailTint(): ColorFilter? {
     val brightness = LocalDisplayProfile.current.backdropBrightness
@@ -130,13 +205,18 @@ fun CatalogThumbnail(
     cacheOnly: Boolean = false,
 ) {
     if (url == null) return
+    val done = rememberPending(url)
     AsyncImage(
         rememberThumbnailRequest(url, cacheOnly),
         contentDescription = null,
         modifier = modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
         colorFilter = thumbnailTint(),
-        onSuccess = { (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()?.let(onImage) },
+        onSuccess = {
+            (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()?.let(onImage)
+            done()
+        },
+        onError = { done() },
     )
 }
 
@@ -155,6 +235,7 @@ fun rememberCatalogStill(
     cacheOnly: Boolean,
 ): CatalogStill {
     val bitmap = remember(url, size) { mutableStateOf<ImageBitmap?>(null) }
+    val done = rememberPending(url)
     val painter =
         if (url == null) {
             null
@@ -162,7 +243,11 @@ fun rememberCatalogStill(
             rememberAsyncImagePainter(
                 rememberThumbnailRequest(url, cacheOnly, size),
                 contentScale = ContentScale.Crop,
-                onSuccess = { bitmap.value = (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap() },
+                onSuccess = {
+                    bitmap.value = (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()
+                    done()
+                },
+                onError = { done() },
             )
         }
     return remember(painter, bitmap) { CatalogStill(painter, bitmap) }

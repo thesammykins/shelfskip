@@ -1,5 +1,9 @@
 package com.sammykins.player.feature.collection
 
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +38,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,6 +53,7 @@ import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.PlayerBackground
+import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
@@ -262,6 +269,7 @@ fun CollectionRoute(
     onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
     advance: Boolean,
     onAdvance: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onPartyPlay: ((TitleDetails, String, List<Title>) -> Unit)? = null,
 ) {
@@ -275,6 +283,7 @@ fun CollectionRoute(
         onOpen,
         advance,
         onAdvance,
+        onBack,
         artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
         onPlay = { id, part, ms, details ->
             if (onPartyPlay != null) onPartyPlay(details, part, model.queue) else onPlay(id, part, ms, details)
@@ -292,6 +301,7 @@ fun JellyfinCollection(
     advance: Boolean,
     onAdvance: () -> Unit,
     playbackRevision: Int,
+    onBack: () -> Unit,
     onPlay: (String, String, Long) -> Unit,
 ) {
     val model = viewModel(key = "collection:${server.storageId}:$groupId") { CollectionModel(server, groupId) }
@@ -301,6 +311,7 @@ fun JellyfinCollection(
         onOpen,
         advance,
         onAdvance,
+        onBack,
         artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
         onPlay = { id, part, ms, _ -> onPlay(id, part, ms) },
         playbackRevision = playbackRevision,
@@ -314,6 +325,7 @@ private fun GroupContent(
     onOpen: (Destination) -> Unit,
     advance: Boolean,
     onAdvance: () -> Unit,
+    onBack: () -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onPlay: (String, String, Long, TitleDetails) -> Unit,
     modifier: Modifier = Modifier,
@@ -334,6 +346,7 @@ private fun GroupContent(
         state = state,
         restore = restore,
         onRetry = model::load,
+        onBack = onBack,
         modifier = modifier,
         onPlay = { model.play(it, quality, play) },
         artwork = artwork,
@@ -406,6 +419,7 @@ internal fun CollectionScreen(
     state: CollectionState,
     restore: CollectionFocus?,
     onRetry: () -> Unit,
+    onBack: () -> Unit,
     onPlay: (CollectionFocus) -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
@@ -426,9 +440,10 @@ internal fun CollectionScreen(
                 }
 
                 is CollectionState.Ready -> {
-                    Ready(state, restore, onPlay, artwork, onOpen) { image = it }
+                    Ready(state, restore, onBack, onPlay, artwork, onOpen) { image = it }
                 }
             }
+            if (state !is CollectionState.Ready) FloatingBack(true, onBack, Modifier.catalogInsets())
         }
     }
 }
@@ -437,6 +452,7 @@ internal fun CollectionScreen(
 private fun Ready(
     state: CollectionState.Ready,
     restore: CollectionFocus?,
+    onBack: () -> Unit,
     onPlay: (CollectionFocus) -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
@@ -470,7 +486,8 @@ private fun Ready(
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    Modifier.padding(bottom = 4.dp),
+                    // Room for Back, which floats over the grid on a touch screen.
+                    Modifier.padding(top = if (touch()) 52.dp else 0.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     PlayerText(group.title.name, style = PlayerTheme.type.hero, maxLines = 2)
@@ -555,6 +572,35 @@ private fun Ready(
                 if (requester != null) LaunchedEffect(Unit) { if (!placed) placed = requester.requestFocus() }
             }
         }
+        // Out of the way while the viewer reads down the list, back as soon as they turn round.
+        val visible by remember(grid) {
+            derivedStateOf { !grid.canScrollBackward || !grid.lastScrolledForward }
+        }
+        FloatingBack(visible, onBack)
+    }
+}
+
+/** A TV remote has its own Back button. With TalkBack on this one stays, because it can't reach a hidden button. */
+@Composable
+private fun FloatingBack(
+    visible: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!touch()) return
+    val context = LocalContext.current
+    val explored =
+        remember(context) {
+            context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled ==
+                true
+        }
+    AnimatedVisibility(
+        visible || explored,
+        modifier,
+        enter = fadeIn(PlayerTheme.effects()),
+        exit = fadeOut(PlayerTheme.effects()),
+    ) {
+        PlayerButton(ButtonAction("Back", onBack, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
     }
 }
 

@@ -4,6 +4,7 @@ import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.ResumePart
+import com.sammykins.player.model.SizedArtwork
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.model.copyGroups
@@ -18,6 +19,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
+
+internal val JsonObject.hubId: String get() = text("hubIdentifier") ?: text("key").orEmpty()
 
 /** A complete last-good Home response, with no credentials or playable URLs. */
 class HomeSnapshot private constructor(
@@ -52,7 +55,7 @@ class HomeSnapshot private constructor(
                 } else {
                     row.titles.copyGroups().map { it.mergedTitle() }
                 }
-            Hub(row.id, row.name, titles).takeIf { titles.isNotEmpty() }
+            Hub(row.id, row.name, titles, more = row.more).takeIf { titles.isNotEmpty() }
         }
 
     private val artworkScope = artworkScope(storageId)
@@ -95,6 +98,7 @@ class HomeSnapshot private constructor(
         val id: String,
         val name: String,
         val titles: List<JsonObject>,
+        val more: Boolean = false,
     )
 
     companion object {
@@ -129,11 +133,12 @@ class HomeSnapshot private constructor(
             val shelves =
                 listOf(Row("continueWatching", "Continue Watching", continuing)) +
                     promoted.mapNotNull {
-                        val id = it.text("hubIdentifier") ?: it.text("key").orEmpty()
+                        val id = it.hubId
                         if ("continue" in id.lowercase() || "ondeck" in id.lowercase()) {
                             null
                         } else {
-                            Row(id, it.text("title").orEmpty(), it.rows("Metadata").map(::cardFields))
+                            val titles = it.rows("Metadata").map(::cardFields)
+                            Row(id, it.text("title").orEmpty(), titles, it.text("more") == "true")
                         }
                     }
             val origin =
@@ -237,6 +242,26 @@ internal fun artworkScope(storageId: String) =
     java.util.UUID
         .nameUUIDFromBytes(storageId.toByteArray())
         .toString()
+
+/**
+ * Reads an [artworkUrl] back so the image loader can ask for the pixels a screen draws, as WebP. Null for
+ * any other URL. Plex ignores the quality setting for WebP, so none is sent.
+ */
+fun plexSizedArtwork(url: HttpUrl): SizedArtwork? {
+    if (url.encodedPath != "/photo/:/transcode") return null
+    val width = url.queryParameter("width")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val height = url.queryParameter("height")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    return SizedArtwork(width, height) { size ->
+        url
+            .newBuilder()
+            .setQueryParameter("width", size.toString())
+            .setQueryParameter("height", (size * height / width).toString())
+            .setQueryParameter("upscale", "0")
+            .setQueryParameter("format", "webp")
+            .build()
+            .toString()
+    }
+}
 
 internal fun HttpUrl.artworkUrl(
     artwork: Artwork,

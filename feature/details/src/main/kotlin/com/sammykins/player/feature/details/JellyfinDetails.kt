@@ -1,7 +1,7 @@
 package com.sammykins.player.feature.details
 
 import android.os.Build
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,17 +9,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.CatalogTheme
+import com.sammykins.player.core.designsystem.HeroArtwork
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
-import com.sammykins.player.core.designsystem.WarmArtwork
+import com.sammykins.player.core.designsystem.rememberPosterImage
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.downloads.OfflineSnapshot
@@ -28,6 +28,7 @@ import com.sammykins.player.core.downloads.originalPart
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.skipMarkers
 import com.sammykins.player.jellyfin.withoutCoveredEpisodes
+import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackQuality
@@ -156,13 +157,13 @@ fun JellyfinDetails(
     server: Jellyfin,
     id: String,
     quality: PlaybackQuality,
-    open: (String) -> Unit,
+    open: (Title) -> Unit,
     play: (String, String?, Long) -> Unit,
     downloads: Downloads,
     openDownloads: () -> Unit,
     playbackRevision: Int,
     season: Int?,
-    onOpenShow: (String, Int?) -> Unit,
+    onOpenShow: (Destination.Details) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -185,61 +186,67 @@ fun JellyfinDetails(
     var info by remember { mutableStateOf(false) }
     val reload = { retry = !retry }
     LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
-    WarmArtwork(preview?.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() })
-    androidx.compose.foundation.layout.Box(modifier) {
-        var marking by remember(model, id) { mutableStateOf<Title?>(null) }
-        marking?.let { target -> MarkTitle(target, onWatchChange) { marking = null } }
-        DetailsScreen(
-            model.state,
-            reload,
-            quality,
-            DownloadQuality.Original,
-            { _, _ -> status },
-            { title, part, _ ->
-                if (status == null || status is DownloadState.Failed) model.download(title, part) else openDownloads()
-            },
-            { title, part, offset -> play(title.id, part.id, offset) },
-            { part ->
-                part.tracks
-                    .filterIsInstance<Track.Video>()
-                    .firstOrNull()
-                    ?.let { context.screenOutput(it.format) }
-                    .orEmpty()
-            },
-            info,
-            { info = it },
-            server.storageId,
-            Episodes(
-                select = model::select,
-                open = {
-                    model.returnTo = it.id
-                    open(it.id)
+    // Same colours as the Plex page: from the card's poster while the details load.
+    val loaded = (model.state as? DetailsState.Ready)?.details?.title
+    val poster = (preview?.poster ?: loaded?.poster)?.let { server.artworkUrl(it, 288, 432).toString() }
+    val posterImage = rememberPosterImage(poster)
+    CatalogTheme(posterImage) {
+        Box(modifier) {
+            var marking by remember(model, id) { mutableStateOf<Title?>(null) }
+            marking?.let { target -> MarkTitle(target, onWatchChange) { marking = null } }
+            DetailsScreen(
+                model.state,
+                reload,
+                quality,
+                DownloadQuality.Original,
+                { _, _ -> status },
+                { title, part, _ ->
+                    if (status == null ||
+                        status is DownloadState.Failed
+                    ) {
+                        model.download(title, part)
+                    } else {
+                        openDownloads()
+                    }
                 },
-                play = {
-                    model.returnTo = it.id
-                    play(it.id, null, it.offsetMs)
+                { title, part, offset -> play(title.id, part.id, offset) },
+                { part ->
+                    part.tracks
+                        .filterIsInstance<Track.Video>()
+                        .firstOrNull()
+                        ?.let { context.screenOutput(it.format) }
+                        .orEmpty()
                 },
-                still = { title -> title.still?.let { server.artworkUrl(it, 480, 270).toString() } },
-                returnTo = model.returnTo,
-                mark = { marking = it },
-                save = null,
-                openShow = onOpenShow,
-            ),
-            onBack = onBack,
-            refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
-            onMark = { marking = it },
-            allowDownload = model.original != null,
-            originalOnly = model.original,
-        ) { title ->
-            title.heroArt?.let {
-                AsyncImage(
-                    server.artworkUrl(it, 1920, 1080).toString(),
-                    null,
-                    Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
+                info,
+                { info = it },
+                server.storageId,
+                Episodes(
+                    select = model::select,
+                    open = {
+                        model.returnTo = it.id
+                        open(it)
+                    },
+                    play = {
+                        model.returnTo = it.id
+                        play(it.id, null, it.offsetMs)
+                    },
+                    still = { title -> title.still?.let { server.artworkUrl(it, 480, 270).toString() } },
+                    returnTo = model.returnTo,
+                    mark = { marking = it },
+                    save = null,
+                    // A Jellyfin episode's backdrop is its own, so the show's page waits for the real one.
+                    openShow = { onOpenShow(it.copy(preview = it.preview?.copy(backdrop = null))) },
+                ),
+                onBack = onBack,
+                refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
+                onMark = { marking = it },
+                preview = preview,
+                allowDownload = model.original != null,
+                originalOnly = model.original,
+            ) { title ->
+                HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }
+            if (model.downloadError) PlayerText("Couldn’t start the download")
         }
-        if (model.downloadError) PlayerText("Couldn’t start the download")
     }
 }

@@ -46,6 +46,7 @@ import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.downloads.DownloadsRoute
 import com.sammykins.player.feature.home.HomeRoute
 import com.sammykins.player.feature.home.HomeSettings
+import com.sammykins.player.feature.home.ShelfRoute
 import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.LibraryRoute
@@ -62,12 +63,15 @@ import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.feature.settings.SettingsRoute
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
+import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexShelf
 import com.sammykins.player.shared.HomeActions
 import com.sammykins.player.shared.PlaybackSystemBars
+import com.sammykins.player.shared.SaveLibraries
 import com.sammykins.quest.spatial.HorizonRail
 import com.sammykins.quest.spatial.NowPlaying
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +93,11 @@ private data object Watchlist
 private data object SettingsPage
 
 private data object PartyPage
+
+private data class ShelfPage(
+    val id: String,
+    val name: String,
+)
 
 private class Details(
     val id: String,
@@ -253,6 +262,7 @@ open class LibraryActivity : ComponentActivity() {
                 }
             }
         val server = connected
+        app.SaveLibraries(listOfNotNull(server))
 
         fun disconnect() {
             app.video
@@ -330,7 +340,7 @@ open class LibraryActivity : ComponentActivity() {
         if (browsing && route != PartyPage && (server != null || cached != null || route == Downloads)) {
             val selected =
                 when (route) {
-                    is Home -> PlayerIcons.Home
+                    is Home, is ShelfPage -> PlayerIcons.Home
                     Library -> PlayerIcons.Library
                     Search -> PlayerIcons.Search
                     Downloads -> PlayerIcons.Download
@@ -375,7 +385,7 @@ open class LibraryActivity : ComponentActivity() {
 
                         fun arrive(welcome: HomeArrival) {
                             if (cached != null) return
-                            arrival = welcome.takeIf { freshLaunch }
+                            arrival = welcome.takeIf { freshLaunch || it.setup }
                             freshLaunch = false
                         }
 
@@ -445,6 +455,9 @@ open class LibraryActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onSeeAll = { hub ->
+                                    actions.whenConnected(server, cached) { back.add(ShelfPage(hub.id, hub.name)) }
+                                },
                                 cached = cached,
                                 save = session::saveHome,
                                 preferences = homePreferences,
@@ -467,6 +480,15 @@ open class LibraryActivity : ComponentActivity() {
                         entry<Library> { LibraryRoute(server, tabs, 1, select, open, watched) }
                         entry<Search> { SearchRoute(server, tabs, 2, select) { back.add(Details(it)) } }
                         entry<Watchlist> { WatchlistRoute(server, tabs, 4, select, open) }
+                        entry<ShelfPage> { route ->
+                            val shelf = remember(server) { PlexShelf(server) }
+                            ShelfRoute(
+                                shelf,
+                                Hub(route.id, route.name, emptyList()),
+                                tabs,
+                                select,
+                            ) { _, it -> open(it) }
+                        }
                         entry<PartyPage> {
                             if (party != null) {
                                 PartyRoute(party, settings.playback, {
@@ -501,8 +523,9 @@ open class LibraryActivity : ComponentActivity() {
                                     back.add(Home())
                                 },
                                 onDownloadNetworkChange = { downloads.updateNetworkPolicy() },
+                                artwork = app.artwork,
                                 showUpdates = false,
-                                homeSettings = { HomeSettings(homePreferences) },
+                                homeSettings = { close -> HomeSettings(homePreferences, close) },
                                 onParty = ::openParty,
                             )
                         }
@@ -524,8 +547,8 @@ open class LibraryActivity : ComponentActivity() {
                                         play(Video.Stream(server, id, PlayerStart(part, ms), details))
                                     }
                                 },
-                                onOpenTitle = { back.add(Details(it)) },
-                                onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                onOpenTitle = { back.add(Details(it.id)) },
+                                onOpenShow = { back.add(Details(it.titleId, it.season)) },
                                 onBack = { back.remove(route) },
                                 onOpenPerson = { credit, title -> back.add(Person(credit, title)) },
                                 onWatchChange = watched,
@@ -554,7 +577,7 @@ open class LibraryActivity : ComponentActivity() {
                         }
                         entry<Person> { route ->
                             PersonRoute(server, route.credit, route.title, onBack = { back.remove(route) }) {
-                                back.add(Details(it))
+                                back.add(Details(it.id))
                             }
                         }
                         entry<Group> { group ->
@@ -568,6 +591,7 @@ open class LibraryActivity : ComponentActivity() {
                                 },
                                 advance = app.advance == group.id,
                                 onAdvance = { app.advance = null },
+                                onBack = { back.remove(group) },
                                 onPartyPlay =
                                     activeParty?.let { model ->
                                         { details, part, rest ->

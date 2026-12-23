@@ -9,18 +9,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LibraryQuery
+import com.sammykins.player.model.LibrarySort
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val CONTINUE_WATCHING = "continueWatching"
+internal const val NEXT_UP = "nextUp"
 internal const val WATCHLIST = "account.watchlist"
 internal val limits = listOf(5, 10, 15, 20, null)
+
+/** What a Jellyfin library puts on Home. Plex servers choose this for their own shelves. */
+internal enum class ShelfOrder(
+    val label: String,
+    val query: LibraryQuery,
+) {
+    Added("Recently added", LibraryQuery(LibrarySort.Added)),
+    Released("Recently released", LibraryQuery(LibrarySort.Released)),
+    Unwatched("Unwatched", LibraryQuery(LibrarySort.Added, unwatched = true)),
+    Title("A–Z", LibraryQuery(LibrarySort.Title)),
+}
 
 internal data class Shelf(
     val id: String,
     val visible: Boolean = true,
-    val wide: Boolean = id == CONTINUE_WATCHING,
+    val wide: Boolean = id == CONTINUE_WATCHING || id == NEXT_UP,
     val limit: Int? = null,
+    val order: ShelfOrder = ShelfOrder.Added,
 )
 
 internal data class HomeLayout(
@@ -39,6 +54,13 @@ internal data class HomeLayout(
         return known
     }
 
+    /** A shelf that is missing from [ids], such as during an outage, keeps its place. */
+    fun arranged(ids: List<String>): HomeLayout {
+        val next = ids.iterator()
+        val kept = order.map { if (it in ids) next.next() else it }
+        return copy(order = kept + next.asSequence())
+    }
+
     fun display(hubs: List<Hub>): List<Hub> {
         if (order.isEmpty() && shelves.isEmpty()) return hubs
         val byId = hubs.associateBy { it.id }
@@ -46,7 +68,8 @@ internal data class HomeLayout(
             val hub = byId.getValue(id)
             val settings = shelf(id)
             if (!settings.visible) return@mapNotNull null
-            settings.limit?.let { hub.copy(titles = hub.titles.take(it)) } ?: hub
+            val limit = settings.limit ?: return@mapNotNull hub
+            hub.copy(titles = hub.titles.take(limit), more = hub.more || hub.titles.size > limit)
         }
     }
 
@@ -63,6 +86,7 @@ internal data class HomeLayout(
                             .put("visible", it.visible)
                             .put("wide", it.wide)
                             .put("limit", it.limit)
+                            .put("order", it.order.name)
                     },
                 ),
             ).toString()
@@ -85,6 +109,8 @@ internal data class HomeLayout(
                                 row.getBoolean("visible"),
                                 row.getBoolean("wide"),
                                 row.optInt("limit").takeIf(limits::contains),
+                                // Layouts saved before libraries had a choice of order have none.
+                                ShelfOrder.entries.find { it.name == row.optString("order") } ?: ShelfOrder.Added,
                             )
                         }.associateBy(Shelf::id),
                 )

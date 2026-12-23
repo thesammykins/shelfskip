@@ -72,6 +72,10 @@ internal val LocalRowBleed = staticCompositionLocalOf { 0.dp }
 internal val LocalPlaybackActive = staticCompositionLocalOf { false }
 private val LocalFeedback = staticCompositionLocalOf<Feedback> { error("Feedback requires PlayerTheme") }
 internal val LocalMotion = staticCompositionLocalOf { true }
+
+/** Whether requests here fill Home, whose artwork the "Home only" choice still saves. */
+internal val LocalHomeArtwork = staticCompositionLocalOf { false }
+internal val LocalPendingArtwork = staticCompositionLocalOf<PendingArtwork?> { null }
 internal val LocalBackground = staticCompositionLocalOf<PosterBackground?> { null }
 
 enum class PanelTheme { Material, Glass }

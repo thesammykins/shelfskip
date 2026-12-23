@@ -8,9 +8,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.NavDestination
+import com.sammykins.player.core.designsystem.OpeningHome
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.LibraryListing
+import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import kotlinx.coroutines.Dispatchers
@@ -23,18 +27,29 @@ private class JellyfinHomeModel : ViewModel() {
     var state by mutableStateOf<HomeState>(HomeState.Loading)
     var returnTo: ShelfPosition? = null
 
-    suspend fun refresh(server: Jellyfin) {
+    /** Home hides an empty shelf, but the editor needs it: Unwatched can empty a library that A–Z fills. */
+    var shelves by mutableStateOf(emptyList<Hub>())
+        private set
+
+    suspend fun refresh(
+        server: Jellyfin,
+        layout: HomeLayout,
+    ) {
         repeat(2) { attempt ->
             if (attempt > 0) delay(15_000)
-            val previous = (state as? HomeState.Hubs)?.hubs.orEmpty()
-            val (next, retry) = withContext(Dispatchers.IO) { server.loadHome(previous) }
+            val previous = shelves
+            val (next, read, retry) = withContext(Dispatchers.IO) { server.loadHome(previous, layout) }
             state = next
+            shelves = read
             if (!retry) return
         }
     }
 }
 
-private fun Jellyfin.loadHome(previous: List<Hub>): Pair<HomeState, Boolean> {
+private fun Jellyfin.loadHome(
+    previous: List<Hub>,
+    layout: HomeLayout,
+): Triple<HomeState, List<Hub>, Boolean> {
     var failed = false
     var retry = false
 
@@ -61,22 +76,32 @@ private fun Jellyfin.loadHome(previous: List<Hub>): Pair<HomeState, Boolean> {
         read({ previous.filter { it.id == CONTINUE_WATCHING } }) {
             listOf(Hub(CONTINUE_WATCHING, "Continue Watching", resume()))
         }
+    val nextUp =
+        read({ previous.filter { it.id == NEXT_UP } }) {
+            listOf(Hub(NEXT_UP, "Next Up", nextUp(resume.flatMap { it.titles })))
+        }
     val sections =
-        read({ previous.filterNot { it.id == CONTINUE_WATCHING } }) {
+        read({ previous.filterNot { it.id == CONTINUE_WATCHING || it.id == NEXT_UP } }) {
             libraries().flatMap { library ->
+                // During an outage the old titles stay under the order they were read in.
                 read({ previous.filter { it.id == library.id } }) {
-                    listOf(Hub(library.id, library.name, browse(library).titles.take(20)))
+                    val order = layout.shelf(library.id).order
+                    val page = LibraryListing(this, library, order.query).page()
+                    val titles = page.titles.take(20)
+                    val more = page.nextIndex != null || page.titles.size > titles.size
+                    listOf(Hub(library.id, library.name, titles, order.label, more))
                 }
             }
         }
-    val hubs = (resume + sections).filter { it.titles.isNotEmpty() }
+    val shelves = resume + nextUp + sections
+    val hubs = shelves.filter { it.titles.isNotEmpty() }
     val state =
         when {
             hubs.isNotEmpty() -> HomeState.Hubs(hubs)
             failed -> HomeState.Error
             else -> HomeState.Empty
         }
-    return state to retry
+    return Triple(state, shelves, retry)
 }
 
 @Composable
@@ -87,15 +112,18 @@ fun JellyfinHome(
     onOpen: (Title) -> Unit,
     preferences: HomePreferences,
     playbackRevision: Int,
+    onSeeAll: (Hub) -> Unit,
+    arrival: HomeArrival? = null,
     onResume: (Title) -> Unit,
 ) {
     val model = viewModel(key = server.storageId) { JellyfinHomeModel() }
     var retry by remember { mutableStateOf(false) }
-    LaunchedEffect(server, retry, playbackRevision) { model.refresh(server) }
-    val state = model.state
     val layout = preferences.layout
-    LaunchedEffect(preferences, state) {
-        if (state is HomeState.Hubs) preferences.discover(state.hubs)
+    LaunchedEffect(server, retry, playbackRevision) { model.refresh(server, layout) }
+    val state = model.state
+    val shelves = model.shelves
+    LaunchedEffect(preferences, shelves) {
+        if (shelves.isNotEmpty()) preferences.discover(shelves)
     }
     val display =
         remember(state, layout) {
@@ -111,24 +139,41 @@ fun JellyfinHome(
                 }
             if (visible.isEmpty()) HomeState.Empty else HomeState.Hubs(visible)
         }
-    HomeScreen(
-        display,
-        destinations,
-        0,
-        onSelect,
-        { retry = !retry },
-        model.returnTo,
-        { art, w, h -> server.artworkUrl(art, w, h).toString() },
-        { title, card ->
-            model.returnTo = card
-            onOpen(title)
-        },
-        { title, card ->
-            model.returnTo = card
-            onResume(title)
-        },
-        provider = "Jellyfin",
-        layout = layout,
-        emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { state is HomeState.Hubs },
-    )
+    val artwork = { art: Artwork, w: Int, h: Int -> server.artworkUrl(art, w, h).toString() }
+    OpeningHome(
+        arrival,
+        loading = display == HomeState.Loading,
+        hasTitles = display is HomeState.Hubs,
+        cacheOnly = false,
+        posters = rememberSetupPosters(display, arrival, artwork),
+    ) { frame ->
+        HomeScreen(
+            display,
+            destinations,
+            0,
+            onSelect,
+            { retry = !retry },
+            model.returnTo,
+            artwork,
+            { title, card ->
+                model.returnTo = card
+                onOpen(title)
+            },
+            { title, card ->
+                model.returnTo = card
+                onResume(title)
+            },
+            onSeeAll = { hub, card ->
+                model.returnTo = card
+                onSeeAll(hub)
+            },
+            provider = "Jellyfin",
+            layout = layout,
+            emptyMessage =
+                "Choose Home shelves in More → Settings → Appearance.".takeIf {
+                    state is HomeState.Hubs || shelves.any { layout.shelf(it.id).order == ShelfOrder.Unwatched }
+                },
+            firstFrame = frame,
+        )
+    }
 }

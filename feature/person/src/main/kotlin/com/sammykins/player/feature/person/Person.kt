@@ -102,12 +102,12 @@ fun PersonRoute(
     credit: Credit,
     from: String,
     onBack: () -> Unit,
-    onOpenTitle: (String) -> Unit,
+    onOpenTitle: (Title) -> Unit,
 ) {
     val model = viewModel { PersonModel { server.filmography(credit.job, credit.id, credit.name) } }
     val poster = { art: Artwork -> server.artworkUrl(art, 288, 432).toString() }
     PersonScreen(credit, from, onBack, model.state, model.returnTo, model::load, poster) {
-        model.returnTo = it
+        model.returnTo = it.id
         onOpenTitle(it)
     }
 }
@@ -121,7 +121,7 @@ private fun PersonScreen(
     restore: String?,
     retry: () -> Unit,
     poster: (Artwork) -> String?,
-    open: (String) -> Unit,
+    open: (Title) -> Unit,
 ) {
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     CatalogTheme(image) {
@@ -176,7 +176,7 @@ private fun Filmography(
     titles: List<Title>,
     restore: String?,
     poster: (Artwork) -> String?,
-    open: (String) -> Unit,
+    open: (Title) -> Unit,
     onPoster: (ImageBitmap?) -> Unit,
 ) {
     val groups =
@@ -253,7 +253,7 @@ private fun Filmography(
                             }
                         },
                     url = title.poster?.let(poster),
-                    onClick = { open(title.id) },
+                    onClick = { open(title) },
                     focusModifier =
                         start.onFocusChanged {
                             if (it.isFocused) {

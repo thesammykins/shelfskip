@@ -81,6 +81,7 @@ private fun Preview(
             onSwitchUser = {},
             onParty = {},
             onAirPlay = {},
+            artworkBytes = 116_000_000,
             onPlayWithScreenOff = if (input == Input.Touch) ({}) else null,
         )
     }

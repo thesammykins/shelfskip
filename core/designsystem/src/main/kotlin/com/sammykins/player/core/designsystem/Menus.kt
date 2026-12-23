@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -265,7 +266,10 @@ fun PreferenceRow(
     }
 }
 
-/** A check and a tonal fill identify the current choice even while the remote is pointing elsewhere. */
+/**
+ * A check and a tonal fill identify the current choice even while the remote is pointing elsewhere. An [icon] for
+ * every choice replaces the check.
+ */
 @Composable
 fun ChoiceRow(
     label: String,
@@ -273,6 +277,7 @@ fun ChoiceRow(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = PlayerIcons.Check.takeIf { selected },
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MenuDefaults.selectedItemShape
@@ -301,7 +306,7 @@ fun ChoiceRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (selected) Icon(PlayerIcons.Check, null, Modifier.size(20.dp)) else Spacer(Modifier.size(20.dp))
+                if (icon != null) Icon(icon, null, Modifier.size(20.dp)) else Spacer(Modifier.size(20.dp))
                 FlowRow(
                     Modifier.weight(1f),
                     maxItemsInEachRow = if (touch()) 1 else 2,

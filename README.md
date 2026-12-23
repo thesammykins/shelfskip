@@ -51,7 +51,7 @@ Downloads groups matching Jellyfin series across libraries. Older Plex downloads
 
 On Android, [browse several Plex servers together](docs/android.md#several-plex-servers) in Home, Library and Search. Choose **All servers** or filter to one. Each copy keeps its own place.
 
-In **Settings → Appearance → Home shelves**, you can reorder or hide rows, choose wide cards or posters and add Watchlist to the menu. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
+In **Settings → Appearance → [Home shelves](docs/android.md#home-shelves)**, you can drag rows into order, hide them, choose wide cards or posters and add Watchlist to the menu. On Jellyfin, you can also choose what each library shows first. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
 
 [Library → Live TV](docs/android.md#personal-live-tv) shows channels from your server’s tuner or playlist. Choose a programme that’s on now to watch it. Recording controls require Jellyfin and permission to manage Live TV.
 

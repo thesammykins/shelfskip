@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -74,7 +75,32 @@ class SettingsViewModel(
     private val settings: PlayerSettings,
     private val preferences: LanguagePreferences,
     private val onDownloadNetworkChange: suspend () -> Unit,
+    private val artwork: ArtworkStore,
 ) : ViewModel() {
+    var artworkBytes by mutableLongStateOf(0L)
+        private set
+
+    init {
+        // The size follows a changed choice, and background saving while the page is open.
+        viewModelScope.launch {
+            while (true) {
+                artworkBytes = artwork.size()
+                delay(2_000)
+            }
+        }
+    }
+
+    fun setSavedArtwork(value: SavedArtwork) {
+        viewModelScope.launch { settings.setSavedArtwork(value) }
+    }
+
+    fun clearArtwork() {
+        viewModelScope.launch {
+            artwork.clear()
+            artworkBytes = artwork.size()
+        }
+    }
+
     var languages by mutableStateOf(preferences.defaults)
         private set
 
@@ -280,6 +306,13 @@ class SettingsViewModel(
     }
 }
 
+/** The artwork saved on this device. */
+interface ArtworkStore {
+    suspend fun size(): Long
+
+    suspend fun clear()
+}
+
 /** The Settings screen with its view model. Changes apply at once, because `app` themes from the same store. */
 @Composable
 fun SettingsRoute(
@@ -293,8 +326,9 @@ fun SettingsRoute(
     onSwitchUser: () -> Unit,
     serverId: String,
     onDownloadNetworkChange: suspend () -> Unit,
+    artwork: ArtworkStore,
     showUpdates: Boolean = true,
-    homeSettings: (@Composable () -> Unit)? = null,
+    homeSettings: (@Composable (close: () -> Unit) -> Unit)? = null,
     onParty: (() -> Unit)? = null,
     airPlay: Boolean = false,
     screenOffPlayback: Boolean = false,
@@ -304,7 +338,7 @@ fun SettingsRoute(
     val context = LocalContext.current
     val model =
         viewModel(key = serverId) {
-            SettingsViewModel(settings, LanguagePreferences(context, serverId), onDownloadNetworkChange)
+            SettingsViewModel(settings, LanguagePreferences(context, serverId), onDownloadNetworkChange, artwork)
         }
     val values by model.values.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.loadReport(context) }
@@ -334,6 +368,9 @@ fun SettingsRoute(
         onIntroSkip = model::setIntroSkip,
         onCreditsSkip = model::setCreditsSkip,
         onUnmeteredDownloads = model::setUnmeteredDownloads,
+        onSavedArtwork = model::setSavedArtwork,
+        artworkBytes = model.artworkBytes,
+        onClearArtwork = model::clearArtwork,
         update = model.update,
         onUpdate = if (showUpdates) ({ model.checkOrInstall(context) }) else null,
         homeSettings = homeSettings,

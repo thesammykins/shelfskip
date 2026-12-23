@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,8 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
@@ -108,6 +113,42 @@ private fun ConnectionPreview(
     }
 }
 
+@Preview(device = TV)
+@Preview(widthDp = 411, heightDp = 860)
+@Composable
+private fun SetupPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    val phone = LocalWindowInfo.current.containerSize.run { width < height }
+    PlayerTheme(look.profile, panelTheme = look.theme, input = if (phone) Input.Touch else Input.Remote) {
+        val wall =
+            remember {
+                SetupWall().apply {
+                    offer(listOf(List(17) { "$it" }), complete = false, room = 17)
+                    offer(listOf(List(17) { "$it" }), complete = true, room = 17)
+                    tiles.take(11).forEachIndexed { index, tile ->
+                        val image = ImageBitmap(2, 3)
+                        Canvas(image).drawRect(
+                            0f,
+                            0f,
+                            2f,
+                            3f,
+                            Paint().apply { color = PreviewSeeds[index % PreviewSeeds.size] },
+                        )
+                        tile.image = image
+                        tile.settled = true
+                    }
+                }
+            }
+        ArrivalScreen(
+            "Living room",
+            landing = null,
+            wall = wall,
+            posters = { SetupPosters(wall, emptyList(), complete = true) },
+        ) { 0f }
+    }
+}
+
 @Preview(widthDp = 640, heightDp = 220)
 @Composable
 private fun ServerFocusPreview(
@@ -188,6 +229,47 @@ private fun LanguagesPreview() {
         { it },
         choose = {},
     )
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun ArrangeFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        PlayerBackground {
+            val focus = remember { FocusRequester() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Popover {
+                    Panel {
+                        val scroll = rememberScrollState()
+                        Column(Modifier.panelScroll(scroll).padding(16.dp)) {
+                            ArrangeList(
+                                ids = listOf("Films", "Shows", "Kids"),
+                                name = { it },
+                                open = "Shows",
+                                onOpen = {},
+                                onClose = {},
+                                onArrange = {},
+                                scroll = scroll,
+                                focus = focus,
+                                label = { PlayerText(it, style = PlayerTheme.type.bodyLarge) },
+                                action = { ToolbarButton(PlayerIcons.ShowPassword, null, {}) },
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ChoiceRow("Unwatched", null, true, {}, icon = PlayerIcons.NotWatched)
+                                    ChoiceGroup(listOf(5, 10), 10, { "$it titles" }, {}) {
+                                        PlayerText("$it", style = PlayerTheme.type.label)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        }
+    }
 }
 
 @Preview(widthDp = 360, heightDp = 88)

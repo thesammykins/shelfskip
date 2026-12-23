@@ -2,12 +2,15 @@ package com.sammykins.player.core.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
@@ -34,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -74,7 +79,7 @@ internal object FocusScale {
 }
 
 internal val Pill = RoundedCornerShape(percent = 50)
-private val ButtonHeight = 48.dp
+val ButtonHeight = 48.dp
 
 /** Inline with the title facts until focused or pressed. Keep the full button hit area. */
 @Composable
@@ -199,9 +204,9 @@ fun ButtonGroup(
  * Moves focus a frame after a control appears. Android doesn't announce a control that is already focused the first
  * time it sees it, so a screen reader would stay where it was.
  */
-suspend fun FocusRequester.requestAnnouncedFocus() {
+suspend fun FocusRequester.requestAnnouncedFocus(): Boolean {
     withFrameNanos { }
-    requestFocus()
+    return requestFocus()
 }
 
 /**
@@ -210,6 +215,14 @@ suspend fun FocusRequester.requestAnnouncedFocus() {
  */
 @Composable
 fun fadeInFocused(): EnterTransition = fadeIn(PlayerTheme.effects(), initialAlpha = 0.01f)
+
+/**
+ * Almost 0 until [ready], then a soft fade to 1. Anything ready from the start never fades. Like [fadeInFocused], it
+ * never starts fully transparent, because a button that takes focus then has no name to announce.
+ */
+@Composable
+fun fadeWhenReady(ready: Boolean): State<Float> =
+    animateFloatAsState(if (ready) 1f else 0.01f, if (LocalMotion.current) tween(250) else snap(), label = "Ready")
 
 /** A single button, the same as one in a [ButtonGroup]. */
 @Composable
@@ -368,6 +381,52 @@ fun FilterChip(
                     style = PlayerTheme.type.label,
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+/** A few exclusive choices in one track, each a number or an icon drawn by [face]. [name] is what a screen reader says. */
+@Composable
+fun <T> ChoiceGroup(
+    choices: List<T>,
+    selected: T,
+    name: (T) -> String,
+    onChoose: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    face: @Composable (T) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.background(colors.surfaceContainer, Pill).selectableGroup()) {
+        choices.forEach { choice ->
+            SelectSurface(
+                selected = choice == selected,
+                onClick = { onChoose(choice) },
+                modifier =
+                    Modifier
+                        .heightIn(min = ButtonHeight)
+                        .widthIn(min = ButtonHeight)
+                        .semantics { contentDescription = name(choice) },
+                shape = selectShape(Pill),
+                colors =
+                    selectColors(
+                        containerColor = Color.Transparent,
+                        contentColor = colors.onSurfaceVariant,
+                        focusedContainerColor = colors.inverseSurface,
+                        focusedContentColor = colors.inverseOnSurface,
+                        selectedContainerColor = colors.secondaryContainer,
+                        selectedContentColor = colors.onSecondaryContainer,
+                        focusedSelectedContainerColor = colors.inverseSurface,
+                        focusedSelectedContentColor = colors.inverseOnSurface,
+                    ),
+                scale = selectScale(FocusScale.BUTTON),
+                glow = selectGlow(focusGlow()),
+            ) {
+                Bridged {
+                    Box(
+                        Modifier.align(Alignment.Center).padding(horizontal = 4.dp).clearAndSetSemantics {},
+                    ) { face(choice) }
+                }
             }
         }
     }

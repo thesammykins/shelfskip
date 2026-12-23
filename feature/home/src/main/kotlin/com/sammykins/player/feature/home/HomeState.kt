@@ -35,6 +35,9 @@ internal sealed interface HomeState {
     ) : HomeState
 }
 
+/** The card after a shelf's last title. It opens the rest. */
+internal const val SEE_ALL = "see-all"
+
 /** A title can appear on several shelves. If it leaves this one, take its slot or the new last card. */
 internal data class ShelfPosition(
     val hubId: String,
@@ -43,6 +46,10 @@ internal data class ShelfPosition(
 ) {
     fun indexIn(titles: List<Title>): Int =
         titles.indexOfFirst { it.cardId == titleId }.takeIf { it >= 0 } ?: index.coerceAtMost(titles.lastIndex)
+
+    fun indexIn(hub: Hub): Int = if (titleId == SEE_ALL && hub.more) hub.titles.size else indexIn(hub.titles)
+
+    fun isIn(hub: Hub): Boolean = if (titleId == SEE_ALL) hub.more else hub.titles.any { it.cardId == titleId }
 }
 
 /**
@@ -83,6 +90,10 @@ internal class HomeViewModel(
 
     var returnTo: ShelfPosition? = null
     private var job: Job? = null
+
+    /** Whether the server has answered for every shelf once, or failed to. */
+    var listed by mutableStateOf(false)
+        private set
     private var pendingRefresh: (suspend () -> Unit)? = null
     private var preparedDetails = false
 
@@ -105,6 +116,7 @@ internal class HomeViewModel(
                     val next = pendingRefresh ?: break
                     pendingRefresh = null
                     next()
+                    listed = true
                 }
             }
     }

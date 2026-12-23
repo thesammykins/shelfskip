@@ -56,6 +56,8 @@ import com.sammykins.player.feature.downloads.DownloadsRoute
 import com.sammykins.player.feature.home.HomeRoute
 import com.sammykins.player.feature.home.HomeSettings
 import com.sammykins.player.feature.home.JellyfinHome
+import com.sammykins.player.feature.home.JellyfinShelf
+import com.sammykins.player.feature.home.ShelfRoute
 import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.JellyfinLibrary
@@ -79,6 +81,7 @@ import com.sammykins.player.jellyfin.setWatched
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
+import com.sammykins.player.model.Hub
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.playbackTarget
@@ -89,6 +92,8 @@ import com.sammykins.player.plex.PlexShelf
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.shared.HomeActions
 import com.sammykins.player.shared.PlaybackSystemBars
+import com.sammykins.player.shared.SaveLibraries
+import com.sammykins.player.shared.SaveLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -118,6 +123,14 @@ private data object Search
 private data object DownloadsPage
 
 private data object WatchlistPage
+
+private data class ShelfPage(
+    val id: String,
+    val name: String,
+    val order: String?,
+) {
+    constructor(hub: Hub) : this(hub.id, hub.name, hub.order)
+}
 
 private data object SettingsPage
 
@@ -312,6 +325,7 @@ class MainActivity : ComponentActivity() {
                         }
                     val destinations = remember { tabs.map { it.second } }
                     val homePreferences = rememberHomePreferences(jellyfin.storageId)
+                    app.SaveLibrary(jellyfin)
                     val select: (Int) -> Unit = { index ->
                         val tab = tabs[index].first
                         if (tab == ProfilesPage) {
@@ -396,9 +410,21 @@ class MainActivity : ComponentActivity() {
                                         preview,
                                         homePreferences,
                                         playbackRevision,
+                                        { back.add(ShelfPage(it)) },
+                                        remember { profiles.takeArrival() },
                                     ) {
                                         play(it.id, null, it.offsetMs)
                                     }
+                                }
+                                entry<ShelfPage> { route ->
+                                    JellyfinShelf(
+                                        jellyfin,
+                                        Hub(route.id, route.name, emptyList(), route.order),
+                                        destinations,
+                                        select,
+                                        open,
+                                        playbackRevision,
+                                    )
                                 }
                                 entry<Library> {
                                     JellyfinLibrary(
@@ -419,6 +445,7 @@ class MainActivity : ComponentActivity() {
                                         advance = advance === route,
                                         onAdvance = { advance = null },
                                         playbackRevision = playbackRevision,
+                                        onBack = { back.remove(route) },
                                     ) { id, part, ms ->
                                         if (back.last() === route) playVideo(JellyfinVideo(id, part, ms, queued = true))
                                     }
@@ -453,14 +480,14 @@ class MainActivity : ComponentActivity() {
                                         jellyfin,
                                         route.titleId,
                                         quality,
-                                        details,
+                                        preview,
                                         play,
                                         downloads,
                                         { select(3) },
                                         playbackRevision,
                                         season = route.season,
                                         preview = route.preview,
-                                        onOpenShow = { id, season -> back.add(Details(id, season)) },
+                                        onOpenShow = { back.add(Details(it.titleId, it.season, preview = it.preview)) },
                                         onWatchChange = ::mark,
                                         onBack = { back.remove(route) },
                                     )
@@ -515,7 +542,10 @@ class MainActivity : ComponentActivity() {
                                         profiles::open,
                                         jellyfin.storageId,
                                         onDownloadNetworkChange = downloads::updateNetworkPolicy,
-                                        homeSettings = { HomeSettings(homePreferences, includeWatchlist = false) },
+                                        artwork = app.artwork,
+                                        homeSettings = { close ->
+                                            HomeSettings(homePreferences, close, jellyfin = true)
+                                        },
                                         plex = false,
                                         automaticConversion = true,
                                         airPlay = true,
@@ -534,6 +564,8 @@ class MainActivity : ComponentActivity() {
                 var selected by retain(directory) { mutableStateOf<PlexScope?>(null) }
                 var probes by remember(directory) { mutableIntStateOf(0) }
                 val shelf = remember(listing, selected) { listing?.shelf(selected) }
+
+                app.SaveLibraries(shelf?.sources?.map { it.server } ?: listOfNotNull(connected))
 
                 fun selectServer(id: String?) {
                     selected = id?.let(PlexScope::read)
@@ -772,7 +804,9 @@ class MainActivity : ComponentActivity() {
                                 fun arrive(welcome: HomeArrival) {
                                     if (cached != null) return
                                     arrival =
-                                        welcome.takeIf { freshLaunch && watchIntent?.let(WatchLink::from) == null }
+                                        welcome.takeIf {
+                                            (freshLaunch || it.setup) && watchIntent?.let(WatchLink::from) == null
+                                        }
                                     freshLaunch = false
                                 }
 
@@ -833,6 +867,9 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         },
+                                        onSeeAll = { hub ->
+                                            actions.whenConnected(connected, cached) { back.add(ShelfPage(hub)) }
+                                        },
                                         cached = cached,
                                         save = session::saveHome,
                                         onSwitchServer =
@@ -849,6 +886,15 @@ class MainActivity : ComponentActivity() {
                                             },
                                     )
                                 }
+                            }
+                            entry<ShelfPage> { route ->
+                                ShelfRoute(
+                                    shelf ?: PlexShelf(server()),
+                                    Hub(route.id, route.name, emptyList(), route.order),
+                                    catalogDestinations,
+                                    selectCatalogTab,
+                                    onOpen = ::open,
+                                )
                             }
                             entry<Library> {
                                 LibraryRoute(
@@ -921,8 +967,8 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     },
-                                    onOpenTitle = { open(source, Destination.Details(it)) },
-                                    onOpenShow = { id, season -> open(source, Destination.Details(id, season)) },
+                                    onOpenTitle = { open(source, Destination.Details(it.id, preview = it)) },
+                                    onOpenShow = { open(source, it) },
                                     onBack = { back.remove(route) },
                                     onOpenPerson = {
                                         credit,
@@ -951,7 +997,7 @@ class MainActivity : ComponentActivity() {
                             entry<Person> { route ->
                                 val source = routeServer(route, route.sourceId) ?: return@entry
                                 PersonRoute(source, route.credit, route.title, onBack = { back.remove(route) }) {
-                                    open(source, Destination.Details(it))
+                                    open(source, Destination.Details(it.id, preview = it))
                                 }
                             }
                             entry<Group> { route ->
@@ -978,6 +1024,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     advance = advance === route,
                                     onAdvance = { advance = null },
+                                    onBack = { back.remove(route) },
                                     onPartyPlay =
                                         activeParty?.takeIf { source === connected }?.let { model ->
                                             { details, part, rest ->
@@ -1050,7 +1097,8 @@ class MainActivity : ComponentActivity() {
                                         back.add(HomeSession(viewerSession))
                                     },
                                     onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
-                                    homeSettings = { HomeSettings(homePreferences) },
+                                    artwork = app.artwork,
+                                    homeSettings = { close -> HomeSettings(homePreferences, close) },
                                     onParty = { if (back.last() == SettingsPage) back.add(PartyPage) },
                                     automaticConversion = true,
                                     airPlay = true,

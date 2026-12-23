@@ -1,8 +1,10 @@
 package com.sammykins.player.feature.settings
 
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
@@ -117,7 +120,7 @@ internal fun SettingsScreen(
     onLanguages: (LanguageDefaults) -> Unit = {},
     update: UpdateState = UpdateState.Idle,
     onUpdate: (() -> Unit)? = {},
-    homeSettings: (@Composable () -> Unit)? = null,
+    homeSettings: (@Composable (close: () -> Unit) -> Unit)? = null,
     onParty: (() -> Unit)? = null,
     onParties: (Boolean) -> Unit = {},
     onAirPlay: ((Boolean) -> Unit)? = null,
@@ -126,6 +129,9 @@ internal fun SettingsScreen(
     onIntroSkip: (MarkerSkip) -> Unit = {},
     onCreditsSkip: (MarkerSkip) -> Unit = {},
     onUnmeteredDownloads: (Boolean) -> Unit = {},
+    onSavedArtwork: (SavedArtwork) -> Unit = {},
+    artworkBytes: Long = 0,
+    onClearArtwork: () -> Unit = {},
     report: ReportState? = null,
     onReport: (ReportAction) -> Unit = {},
 ) {
@@ -214,6 +220,20 @@ internal fun SettingsScreen(
                                 Picker("Download network", settings.unmeteredDownloads, { listOf(false, true) }, {
                                     if (it) "Unmetered only" else "Any network"
                                 }, onUnmeteredDownloads)
+                                val artwork = remember { FocusRequester() }
+                                Box(Modifier.focusRequester(artwork)) {
+                                    Picker("Save artwork", settings.savedArtwork, {
+                                        SavedArtwork.entries
+                                    }, SavedArtwork::label, onSavedArtwork)
+                                }
+                                if (artworkBytes > 0) {
+                                    val size = Formatter.formatShortFileSize(LocalContext.current, artworkBytes)
+                                    PreferenceRow("Clear saved artwork", size, {
+                                        // This row goes away once nothing is saved.
+                                        artwork.requestFocus()
+                                        onClearArtwork()
+                                    })
+                                }
                             }
 
                             Category.Appearance -> {
@@ -224,7 +244,7 @@ internal fun SettingsScreen(
                                     if (open) {
                                         val close = { open = false }
                                         PlayerDialog(close) {
-                                            ShelfEditor(close, homeSettings)
+                                            homeSettings(close)
                                         }
                                     }
                                 }
@@ -259,26 +279,6 @@ internal fun SettingsScreen(
         },
         modifier = modifier,
     )
-}
-
-@Composable
-private fun ShelfEditor(
-    close: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val focus = remember { FocusRequester() }
-    Panel {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PlayerButton(ButtonAction("Back", close, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
-                PlayerText("Home shelves", style = PlayerTheme.type.headline)
-            }
-            Column(
-                Modifier.panelScroll().padding(6.dp).focusRequester(focus),
-            ) { content() }
-            LaunchedEffect(Unit) { focus.requestFocus() }
-        }
-    }
 }
 
 @Composable

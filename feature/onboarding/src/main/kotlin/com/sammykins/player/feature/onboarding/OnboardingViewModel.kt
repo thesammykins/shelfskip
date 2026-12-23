@@ -334,10 +334,13 @@ internal class OnboardingViewModel(
         mutableState.value = OnboardingState.Connecting(choice.name)
         val directory = session.directory ?: throw PlexSignInRequired()
         val storageId = directory.scope(choice).storageId
-        val arrival = arrival(choice.name)
+        var arrival = arrival(choice.name)
         if (cachedHome.value.snapshot?.storageId != storageId) {
             cachedHome.value = CachedHome()
-            io { session.cachedHome(storageId) }?.let { cachedHome.value = CachedHome(it, arrival = arrival) }
+            val saved = io { session.cachedHome(storageId) }
+            // This viewer has never opened this server here, so there is no artwork to show yet.
+            if (saved == null) arrival = arrival.copy(setup = true)
+            saved?.let { cachedHome.value = CachedHome(it, arrival = arrival) }
         }
         monitor("plex-identity-start")
         val server = io { directory.connect(choice) }

@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,12 +59,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @Immutable
 data class HomeArrival(
     val serverName: String,
     /** Present until the poster has actually opened, even for an already signed-in viewer. */
     val onFirstReveal: (() -> Unit)?,
+    /** The first connection to this server. Home waits behind a wall of its posters until they are saved. */
+    val setup: Boolean = false,
 )
 
 internal class Landing(
@@ -93,7 +99,8 @@ class FirstFrame internal constructor() {
             if (visible.isEmpty || visible.width < bounds.width - 1 || visible.height < bounds.height - 1) continue
             ready[card.id] = Landing(bitmap, bounds, card.expanded)
         }
-        return ready.values.randomOrNull()
+        // The first item on Home, so the picture lands where the viewer starts.
+        return ready.values.minWithOrNull(compareBy({ it.bounds.top }, { it.bounds.left }))
     }
 }
 
@@ -107,6 +114,8 @@ fun Modifier.openingArtwork(
     return onGloballyPositioned { frame.cards[it] = FirstFrame.Card(id, expanded, image) }
 }
 
+private val SetupLimit = 15.seconds
+
 /** Home mounts once under the connection screen, so neither its initial focus nor a saved scroll moves. */
 @Composable
 fun OpeningHome(
@@ -115,21 +124,36 @@ fun OpeningHome(
     hasTitles: Boolean,
     cacheOnly: Boolean,
     modifier: Modifier = Modifier,
+    /** Poster URLs for each shelf, in order. */
+    posters: List<List<String>> = emptyList(),
+    /** False while more shelves are still being listed. */
+    complete: Boolean = !loading,
     content: @Composable (FirstFrame?) -> Unit,
 ) {
     var opening by remember { mutableStateOf(arrival) }
+    val wall = remember { if (arrival?.setup == true) SetupWall() else null }
+    val deadline = remember { TimeSource.Monotonic.markNow() + SetupLimit }
     val welcome = opening
     val motion = LocalMotion.current
     val feedback = PlayerTheme.feedback
 
-    fun skip() {
+    fun close() {
         opening = null
         feedback.stop()
     }
 
+    // Skipping the wait still opens into Home. Skipping again, or before there is a Home, just closes.
+    fun skip() {
+        if (wall?.waiting == true && !loading) wall.waiting = false else close()
+    }
+
     val frames =
         if (welcome != null &&
-            (if (motion) welcome.onFirstReveal != null && PlayerTheme.hasPosterBackground else cacheOnly)
+            if (motion) {
+                (welcome.onFirstReveal != null || welcome.setup) && PlayerTheme.hasPosterBackground
+            } else {
+                cacheOnly
+            }
         ) {
             remember { FirstFrame() }
         } else {
@@ -153,7 +177,10 @@ fun OpeningHome(
                         Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
                         -> {
                             held = it.key
-                            skip()
+                            val direction =
+                                it.key == Key.DirectionLeft || it.key == Key.DirectionRight ||
+                                    it.key == Key.DirectionUp || it.key == Key.DirectionDown
+                            if (wall?.waiting != true || !direction) skip()
                             true
                         }
 
@@ -168,22 +195,37 @@ fun OpeningHome(
             keys
         } else {
             keys.clearAndSetSemantics {
-                contentDescription = "Connecting to ${welcome.serverName}"
-                onClick("Skip welcome") {
+                contentDescription =
+                    if (wall?.waiting == true) {
+                        "Setting up ${welcome.serverName}"
+                    } else {
+                        "Connecting to ${welcome.serverName}"
+                    }
+                onClick(if (wall?.waiting == true) "Skip" else "Skip welcome") {
                     skip()
                     true
                 }
             }
         }
     Box(modifier.then(cover)) {
-        content(frames)
+        CompositionLocalProvider(LocalPendingArtwork provides wall?.cards, LocalHomeArtwork provides true) {
+            content(frames)
+        }
         if (welcome != null) {
             val elapsed = remember { Animatable(0f) }
             val opacity = remember { Animatable(1f) }
             var landing by remember { mutableStateOf<Landing?>(null) }
-            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { skip() }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { close() }
             LaunchedEffect(loading, frames, motion) {
                 if (loading) return@LaunchedEffect
+                if (wall != null) {
+                    if (hasTitles) {
+                        withTimeoutOrNull(deadline - TimeSource.Monotonic.markNow()) {
+                            snapshotFlow { !wall.waiting || wall.ready }.first { it }
+                        }
+                    }
+                    wall.waiting = false
+                }
                 if (frames != null && !motion) {
                     // Cover the first disk decode, but never wait for Plex on a cache miss.
                     withTimeoutOrNull(100L) {
@@ -216,10 +258,24 @@ fun OpeningHome(
                     modifier =
                         Modifier
                             .onGloballyPositioned { frames?.root = it }
-                            .pointerInput(Unit) { detectTapGestures { skip() } }
+                            .pointerInput(Unit) { detectTapGestures { if (wall?.waiting != true) skip() } }
                             .graphicsLayer { alpha = opacity.value * (1f - smooth(elapsed.value, 700f, 920f)) },
                     landing = landing,
                     elapsed = { elapsed.value },
+                    wall = wall,
+                    posters = {
+                        if (wall != null) {
+                            CompositionLocalProvider(LocalHomeArtwork provides true) {
+                                SetupPosters(
+                                    wall,
+                                    posters,
+                                    complete,
+                                    Modifier.graphicsLayer { alpha = 1f - smooth(elapsed.value, 0f, 300f) },
+                                )
+                            }
+                        }
+                    },
+                    onSkip = ::skip,
                 )
             }
         }
@@ -239,6 +295,9 @@ internal fun ArrivalScreen(
     server: String?,
     landing: Landing?,
     modifier: Modifier = Modifier,
+    wall: SetupWall? = null,
+    posters: @Composable () -> Unit = {},
+    onSkip: () -> Unit = {},
     elapsed: () -> Float,
 ) {
     val art = PlayerTheme.hasPosterBackground
@@ -260,6 +319,7 @@ internal fun ArrivalScreen(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val label = Modifier.graphicsLayer { alpha = 1f - smooth(elapsed(), 0f, 108f) }
     PlayerBackground(modifier) {
+        posters()
         Box(
             Modifier
                 .fillMaxSize()
@@ -273,7 +333,7 @@ internal fun ArrivalScreen(
                         )
                     val symbol = OpeningMark(markWidth.toPx() / 36, landing)
                     onDrawWithContent {
-                        if (art) drawRect(sky, alpha = 1f - smooth(elapsed(), 60f, 565f))
+                        if (art && wall == null) drawRect(sky, alpha = 1f - smooth(elapsed(), 60f, 565f))
                         drawContent()
                         with(symbol) { draw(mark - origin, colors.primary, phase?.value ?: 0f, elapsed()) }
                     }
@@ -302,7 +362,7 @@ internal fun ArrivalScreen(
                     )
                 }
                 LinearWavyProgressIndicator(
-                    progress = { 1f },
+                    progress = { wall?.progress ?: 1f },
                     modifier =
                         label.size(114.dp, 12.dp).clearAndSetSemantics {
                             progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
@@ -314,13 +374,16 @@ internal fun ArrivalScreen(
                 )
                 if (server != null) {
                     PlayerText(
-                        "Connecting to $server",
+                        if (wall?.tiles?.isNotEmpty() == true) "Setting up $server" else "Connecting to $server",
                         label,
                         style = PlayerTheme.type.bodyLarge.copy(textAlign = TextAlign.Center),
                         color = colors.onSurfaceVariant,
                         maxLines = 2,
                     )
                 }
+            }
+            if (wall?.waiting == true) {
+                SkipSetup(onSkip, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
             }
         }
     }

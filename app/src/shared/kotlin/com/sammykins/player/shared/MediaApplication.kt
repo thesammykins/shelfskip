@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Network
+import androidx.core.content.edit
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -31,7 +32,9 @@ import com.sammykins.player.diagnostics.DiagnosticLog
 import com.sammykins.player.diagnostics.Diagnostics
 import com.sammykins.player.feature.onboarding.PlexSession
 import com.sammykins.player.feature.onboarding.savedJellyfin
+import com.sammykins.player.feature.settings.ArtworkStore
 import com.sammykins.player.feature.settings.PlayerSettings
+import com.sammykins.player.feature.settings.SavedArtwork
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
 import com.sammykins.player.jellyfin.subtitles
@@ -44,8 +47,15 @@ import com.sammykins.player.plex.Located
 import com.sammykins.player.plex.PlexHttpException
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
+import com.sammykins.player.plex.plexSizedArtwork
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
@@ -53,6 +63,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import kotlin.math.abs
 
 abstract class MediaApplication :
     Application(),
@@ -84,8 +95,10 @@ abstract class MediaApplication :
             }
         return ImageLoader
             .Builder(context)
-            .diskCache { ArtworkCache(context.cacheDir) }
+            .diskCache { artworkCache }
             .components {
+                add(ArtworkSaver { settings.values.first().savedArtwork })
+                add(ArtworkSizer { plexSizedArtwork(it) ?: jellyfinArtwork?.sizedArtwork(it) })
                 add(
                     OkHttpNetworkFetcherFactory(
                         callFactory = { calls },
@@ -93,6 +106,46 @@ abstract class MediaApplication :
                     ),
                 )
             }.build()
+    }
+
+    // Coil opens this from its own threads, so reading the stored choice there never holds up a frame.
+    private val artworkCache by lazy {
+        ArtworkCache(cacheDir) {
+            when (runBlocking { settings.values.first().savedArtwork }) {
+                SavedArtwork.Library -> LIBRARY_CACHE
+                SavedArtwork.Home -> HOME_CACHE
+                SavedArtwork.None -> 0L
+            }
+        }
+    }
+
+    /** When each library's artwork was last saved in full. */
+    private val savedLibraries by lazy { getSharedPreferences("artwork", MODE_PRIVATE) }
+
+    val artwork =
+        object : ArtworkStore {
+            override suspend fun size() = withContext(Dispatchers.IO) { artworkCache.size }
+
+            override suspend fun clear() =
+                withContext(Dispatchers.IO) {
+                    savedLibraries.edit { clear() }
+                    artworkCache.clear()
+                }
+        }
+
+    internal fun libraryDue(key: String) =
+        abs(System.currentTimeMillis() - savedLibraries.getLong(key, 0L)) > 24 * 60 * 60 * 1000L
+
+    internal fun librarySaved(key: String) = savedLibraries.edit { putLong(key, System.currentTimeMillis()) }
+
+    private fun watchArtworkSetting() {
+        CoroutineScope(Dispatchers.IO).launch {
+            settings.values.map { it.savedArtwork }.distinctUntilChanged().drop(1).collect {
+                // A smaller limit may drop files that a library had counted as saved.
+                savedLibraries.edit { clear() }
+                artworkCache.recheck()
+            }
+        }
     }
 
     /** This box's Plex sign-in, shared by the activity and download jobs. */
@@ -104,6 +157,7 @@ abstract class MediaApplication :
         super.onCreate()
         recordDiagnostics()
         ShowTrackPreferences.preload(this)
+        watchArtworkSetting()
         plexServer = { id -> withContext(Dispatchers.IO) { session.server(id) } }
     }
 

@@ -120,6 +120,7 @@ import com.sammykins.player.core.designsystem.SCRUB_ACROSS_MS
 import com.sammykins.player.core.designsystem.SKIP_MS
 import com.sammykins.player.core.designsystem.ScrubPreview
 import com.sammykins.player.core.designsystem.SkipSignal
+import com.sammykins.player.core.designsystem.SkipTimeline
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
@@ -176,6 +177,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.time.TimeSource
 
 private enum class Controls { Hidden, Dock, Audio, Subtitles, Options, Shelf }
@@ -237,14 +239,6 @@ private enum class Target { Play, Timeline, Audio, Subtitles, Options, Chapters,
 private fun List<Chapter>.at(ms: Long) = indexOfLast { it.startMs <= ms }
 
 private fun List<Chapter>.name(index: Int) = getOrNull(index)?.let { it.name ?: "Chapter ${index + 1}" }
-
-/** Holding an arrow speeds scrubbing up: 10 seconds a step, then 30, then a minute. */
-private fun scrubStep(repeats: Int) =
-    when {
-        repeats < 4 -> 10_000L
-        repeats < 12 -> 30_000L
-        else -> 60_000L
-    }
 
 @Composable
 fun PlayerRoute(
@@ -767,9 +761,10 @@ fun PlayerRoute(
             },
             seek = {
                 mobileBack?.cancel()
-                cue = null
                 model.seek(it)
                 position = it
+                // Nothing rereads the position while paused, so choose the button for the new place here.
+                cue = cueAt(it, markers, title.durationMs, cues, offerNext)
             },
             now = { engine.positionMs },
             // The sheet stays open, so the change can be heard or seen before closing it.
@@ -814,7 +809,11 @@ fun PlayerRoute(
             onTouchLockChange = { model.touchLocked = it },
             next = next?.title,
             countdown = countdown,
-            skip = { engine.seekTo(it.endMs) },
+            skip = {
+                model.seek(it.endMs)
+                position = it.endMs
+                cue = cueAt(it.endMs, markers, title.durationMs, cues, offerNext)
+            },
             playNext = { if (!model.nextCancelled) next?.let(playNext) },
             dismissCue = {
                 when (val shown = shownCue) {
@@ -935,8 +934,16 @@ private fun PlayerScreen(
         }
     }
 
+    val latestSeek by rememberUpdatedState(seek)
+    val latestNow by rememberUpdatedState(now)
+    val arrows = remember { ArrowSkip({ latestNow() }, { latestSeek(it) }) }
+    var aimed by remember { mutableLongStateOf(position) }
+
     // Only while the dock is hidden; the up-next card waits for its episode.
     val shownCue = cue.takeIf { !terminal && controls == Controls.Hidden && (it !is Cue.UpNext || next != null) }
+    // The up-next card needs the space the skipped amount and its timeline use.
+    val upNext = shownCue is Cue.UpNext
+    LaunchedEffect(upNext) { if (upNext) skips.clear() }
     val headsetBack = touch() && mobileBack == null
     val confirmExit =
         mobileBack != null && !videoOnly && !terminal && preview == null &&
@@ -979,12 +986,15 @@ private fun PlayerScreen(
             val key = it.key
             val down = it.type == KeyEventType.KeyDown
             when (key) {
-                // Left or Right starts scrubbing straight away.
+                // Left or Right skips without opening the dock.
                 Key.DirectionLeft, Key.DirectionRight -> {
                     if (down) {
-                        val step = if (key == Key.DirectionLeft) -10_000 else 10_000
-                        preview = (now() + step).coerceIn(0, title.durationMs)
-                        dock(Target.Timeline)
+                        val forward = key == Key.DirectionRight
+                        val (from, to) = arrows.press(forward, it.nativeKeyEvent.repeatCount, title.durationMs)
+                        aimed = to
+                        skips.show(forward, abs(to - from))
+                    } else {
+                        arrows.release()
                     }
                 }
 
@@ -1104,6 +1114,9 @@ private fun PlayerScreen(
             onTouchClose = exit,
             onCast = onCast,
             onPictureInPicture = onPictureInPicture,
+            skipTimeline = {
+                SkipTimeline(aimed, title.durationMs, playing, chapters.drop(1).map { it.startMs.toFloat() / duration })
+            },
             hiddenControls =
                 if (!videoOnly && !terminal && controls == Controls.Hidden) {
                     {
@@ -1681,7 +1694,7 @@ internal fun PlayerPanel(
                             PlayerIcons.ClosePlayer,
                             null,
                             close,
-                            contentDescription = "Back",
+                            contentDescription = "Close",
                         )
                     }
                 }
@@ -1779,18 +1792,19 @@ internal fun TrackSheet(
             }.then(if (emptyAudio) Modifier.focusRequester(start) else Modifier),
         action = if (mobile) PanelAction.Done else PanelAction.Close,
     ) {
-        val heading = @Composable { text: String ->
+        val caption = @Composable { text: String, semantics: Modifier ->
             PlayerText(
                 text,
-                Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
+                semantics.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
                 style = PlayerTheme.type.caption,
                 color = PlayerTheme.colors.onSurfaceVariant,
             )
         }
+        val heading = Modifier.semantics { heading() }
         val focusIf = { on: Boolean -> if (on) Modifier.focusRequester(start) else Modifier }
         if (kind != TrackKind.Subtitles) {
-            if (kind == TrackKind.Both) heading("Audio")
-            if (audio.isEmpty()) heading("No audio tracks")
+            if (kind == TrackKind.Both) caption("Audio", heading)
+            if (audio.isEmpty()) caption("No audio tracks", Modifier)
             val playingAudio = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
             audio.forEachIndexed { i, track ->
                 ChoiceRow(
@@ -1803,7 +1817,7 @@ internal fun TrackSheet(
             }
         }
         if (kind != TrackKind.Audio) {
-            if (kind == TrackKind.Both) heading("Subtitles")
+            if (kind == TrackKind.Both) caption("Subtitles", heading)
             if (lookup != null) ChoiceRow("Find subtitles", null, false, { searching = true })
             val shownSubtitles = subtitles.indexOfFirst { it.selected }
             val focusSubtitles = audio.isEmpty()

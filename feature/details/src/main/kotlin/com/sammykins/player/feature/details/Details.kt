@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -51,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -60,6 +64,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -75,6 +81,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
+import com.sammykins.player.core.designsystem.ButtonHeight
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.Cue
@@ -86,6 +93,7 @@ import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.FormatBadge
 import com.sammykins.player.core.designsystem.FormatLogo
+import com.sammykins.player.core.designsystem.HeroArtwork
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
@@ -103,14 +111,15 @@ import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
 import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.ToolbarButton
-import com.sammykins.player.core.designsystem.WarmArtwork
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.fadeWhenReady
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.rememberPosterImage
+import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
@@ -122,6 +131,7 @@ import com.sammykins.player.core.downloads.offlineMetadata
 import com.sammykins.player.core.downloads.originalPart
 import com.sammykins.player.model.AudioFormat
 import com.sammykins.player.model.Credit
+import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.MediaPart
@@ -623,7 +633,7 @@ internal class DetailsModel(
     fun playEpisode(
         episode: Title,
         quality: PlaybackQuality,
-        openDetails: (String) -> Unit,
+        openDetails: (Title) -> Unit,
         onPlay: (String, String, Long, TitleDetails?) -> Unit,
     ) {
         returnTo = episode.id
@@ -642,7 +652,7 @@ internal class DetailsModel(
                 playError = true
                 return@launch
             }
-            val part = quality.preferred(details.versions) ?: return@launch openDetails(episode.id)
+            val part = quality.preferred(details.versions) ?: return@launch openDetails(episode)
             val title = details.title
             onPlay(
                 part.titleId ?: title.id,
@@ -730,8 +740,8 @@ fun DetailsRoute(
     downloads: Downloads,
     /** Also hands over the details this page read for the title, so the player needn't read them again. */
     onPlay: (titleId: String, partId: String, startMs: Long, resolved: TitleDetails?) -> Unit,
-    onOpenTitle: (String) -> Unit,
-    onOpenShow: (String, Int?) -> Unit,
+    onOpenTitle: (Title) -> Unit,
+    onOpenShow: (Destination.Details) -> Unit,
     onBack: () -> Unit,
     onOpenPerson: (Credit, String) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
@@ -796,9 +806,8 @@ fun DetailsRoute(
     val loaded = (model.state as? DetailsState.Ready)?.details?.title
     // The card's poster is in memory, so colour the page from it rather than wait for the details.
     val poster = (preview?.poster ?: loaded?.poster)?.let { server.artworkUrl(it, 288, 432).toString() }
-    // Fetch the still alongside the details. The page's own request then joins this download.
-    WarmArtwork(preview?.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() })
-    CatalogTheme(rememberPosterImage(poster)) {
+    val posterImage = rememberPosterImage(poster)
+    CatalogTheme(posterImage) {
         Box(modifier) {
             var marking by remember(titleId) { mutableStateOf<Title?>(null) }
             marking?.let { target ->
@@ -839,7 +848,7 @@ fun DetailsRoute(
                     },
                     open = {
                         model.returnTo = it.id
-                        onOpenTitle(it.id)
+                        onOpenTitle(it)
                     },
                     play = { model.playEpisode(it, quality, onOpenTitle, onPlay) },
                     still = { episode -> episode.still?.let { server.artworkUrl(it, 448, 252).toString() } },
@@ -860,6 +869,7 @@ fun DetailsRoute(
                         (model.state as? DetailsState.Ready)?.let { more.load(it.details.title.kind, force = true) }
                     },
                 onMark = { marking = it },
+                preview = preview,
                 restoringExtra = extraIndex >= 0,
                 rows = {
                     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -882,21 +892,14 @@ fun DetailsRoute(
                                 if (remote) model.returnExtra = it.id
                                 onPlayExtra(it.id)
                             },
-                            { onOpenTitle(it.id) },
+                            onOpenTitle,
                             restoreIndex = extraIndex,
                             onRestore = { restoreExtra = null },
                         )
                     }
                 },
             ) { title ->
-                title.heroArt?.let { art ->
-                    AsyncImage(
-                        server.artworkUrl(art, 1920, 1080).toString(),
-                        null,
-                        Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
+                HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }
             model.seasonSave?.let { save ->
                 PlayerDialog(onDismissRequest = model::closeSeasonSave) {
@@ -941,6 +944,8 @@ internal fun DetailsScreen(
     onMark: (Title) -> Unit = {},
     allowDownload: Boolean = true,
     originalOnly: MediaPart? = null,
+    /** The card that opened the page. Its name and artwork fill the hero while the details load. */
+    preview: Title? = null,
     restoringExtra: Boolean = false,
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
@@ -962,9 +967,13 @@ internal fun DetailsScreen(
             picked()
         }
     }
+    val loading = state == DetailsState.Loading && preview != null
+    // One page before and after the details arrive, so the artwork, scroll and Back button carry on.
+    val page = if (loading) DetailsState.Ready(TitleDetails(preview.asOpened(), emptyList())) else state
+    val fade by fadeWhenReady(!loading)
     PlayerBackground {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            when (state) {
+            when (page) {
                 DetailsState.Loading -> {
                     Loading()
                     PlayerButton(back, Modifier.align(Alignment.TopStart).catalogInsets())
@@ -981,13 +990,13 @@ internal fun DetailsScreen(
                 }
 
                 is DetailsState.Ready -> {
-                    val title = state.details.title
-                    LaunchedEffect(title.id) { Log.d("PlayerPerf", "details-ready") }
-                    val versions = state.details.versions
+                    val title = page.details.title
+                    LaunchedEffect(title.id, loading) { if (!loading) Log.d("PlayerPerf", "details-ready") }
+                    val versions = page.details.versions
                     val preferred = quality.preferred(versions)
                     val part = preferred ?: versions.firstNotNullOfOrNull { it.parts.singleOrNull() }
                     val offset = title.offsetMs.coerceIn(0, title.durationMs.coerceAtLeast(0))
-                    picker?.let { action ->
+                    picker?.takeUnless { loading }?.let { action ->
                         PlayerDialog(onDismissRequest = { picker = null }) {
                             VersionChoices(versions, preferred, action, downloadState, {
                                 picker = null
@@ -1034,8 +1043,9 @@ internal fun DetailsScreen(
                     }
                     val actions =
                         buildList {
+                            if (loading) return@buildList
                             // A show plays its up-next episode, named so the viewer knows which.
-                            val next = state.upNext.takeIf { show }
+                            val next = page.upNext.takeIf { show }
                             val number = next?.kind as? TitleKind.Episode
                             if (next != null && number?.season != null && number.episode != null) {
                                 val label = if (next.offsetMs > 0) "Resume" else "Play"
@@ -1163,25 +1173,48 @@ internal fun DetailsScreen(
                             }
                         }
                     if (info) {
-                        Popover { MediaInfo(state.details, part, screenOutput) { showInfo(false) } }
+                        Popover { MediaInfo(page.details, part, screenOutput) { showInfo(false) } }
                         return@Box
                     }
                     val header: @Composable () -> Unit = {
-                        DetailHero(artwork = { artwork(title) }) {
+                        DetailHero(
+                            artwork = {
+                                // A card without a backdrop may yet get one, so keep its poster blurred until then.
+                                val unsure = loading && title.backdrop == null && title.still == null
+                                artwork(if (unsure) title.copy(poster = null) else title)
+                            },
+                            top = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PlayerButton(back)
+                                    ShowLink(title, Modifier.focusRequester(showLink)) {
+                                        returnToShowLink = true
+                                        episodes.openShow(it)
+                                    }
+                                }
+                            },
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Heading(state, part, back, showLink, { id, season ->
-                                    returnToShowLink = true
-                                    episodes.openShow(id, season)
-                                }) { showInfo(true) }
-                                partyStatus?.invoke(state.upNext ?: title)
-                                if (!touch()) ButtonGroup(actions, Modifier.focusRequester(focus).focusRequester(play))
+                                Heading(page, part, loading, { fade }) { showInfo(true) }
+                                if (!loading) partyStatus?.invoke(page.upNext ?: title)
+                                if (loading && !touch()) {
+                                    // Hold the buttons' place, so the name above stays still when they arrive.
+                                    Spacer(Modifier.height(ButtonHeight))
+                                } else if (!touch()) {
+                                    ButtonGroup(
+                                        actions,
+                                        Modifier
+                                            .graphicsLayer { alpha = fade }
+                                            .focusRequester(focus)
+                                            .focusRequester(play),
+                                    )
+                                }
                             }
                         }
                     }
                     DetailShell(
                         actions = actions,
                         touchContent = { scroll, padding ->
-                            TouchDetails(state, episodes, rows, scroll, padding, header)
+                            TouchDetails(page, episodes, rows, scroll, padding, loading, { fade }, header)
                         },
                     ) {
                         val belowEpisodes = remember { FocusRequester() }
@@ -1190,25 +1223,32 @@ internal fun DetailsScreen(
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             header()
-                            if (show) EpisodePicker(state, episodes, focus, belowEpisodes, restoringExtra)
-                            Box(Modifier.focusRequester(belowEpisodes)) { rows() }
+                            if (!loading) {
+                                Column(
+                                    Modifier.graphicsLayer { alpha = fade },
+                                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                                ) {
+                                    if (show) EpisodePicker(page, episodes, focus, belowEpisodes, restoringExtra)
+                                    Box(Modifier.focusRequester(belowEpisodes)) { rows() }
+                                }
+                            }
                         }
-                        val playFirst = show && state.upNext != null && episodes.returnTo == null
-                        LaunchedEffect(state.episodes?.isEmpty(), playFirst) {
-                            if (restoringExtra) return@LaunchedEffect
+                        val playFirst = show && page.upNext != null && episodes.returnTo == null
+                        LaunchedEffect(loading, page.episodes?.isEmpty(), playFirst) {
+                            if (loading || restoringExtra) return@LaunchedEffect
                             when {
                                 restoreShowLink && (title.kind as? TitleKind.Episode)?.showTitleId != null -> {
-                                    showLink.requestFocus()
+                                    showLink.requestAnnouncedFocus()
                                     returnToShowLink = false
                                 }
 
                                 // The season chip shares [focus] as its fallback, so Play needs its own.
                                 playFirst -> {
-                                    play.requestFocus()
+                                    play.requestAnnouncedFocus()
                                 }
 
-                                !show || state.episodes?.isEmpty() == true -> {
-                                    focus.requestFocus()
+                                !show || page.episodes?.isEmpty() == true -> {
+                                    focus.requestAnnouncedFocus()
                                 }
                             }
                         }
@@ -1217,6 +1257,29 @@ internal fun DetailsScreen(
             }
         }
     }
+}
+
+/** What a card already knows about the page it opens. A season opens its show. */
+private fun Title.asOpened(): Title {
+    val season = kind as? TitleKind.Season ?: return this
+    return copy(name = season.show, summary = null, offsetMs = 0, kind = TitleKind.Show(null), watched = false)
+}
+
+/** What an episode knows about its series, or null without the series' name. */
+private fun Title.series(): Title? {
+    val episode = kind as? TitleKind.Episode ?: return null
+    val id = episode.showTitleId ?: return null
+    if (episode.show.isBlank()) return null
+    // Without a series poster, Jellyfin's episodes fall back to their own still.
+    return Title(
+        id,
+        episode.show,
+        0,
+        0,
+        TitleKind.Show(null),
+        poster = poster.takeIf { it != still },
+        backdrop = backdrop,
+    )
 }
 
 /** Keep the toolbar in reach while long seasons scroll lazily below the title. */
@@ -1227,28 +1290,33 @@ private fun TouchDetails(
     rows: @Composable () -> Unit,
     scroll: LazyListState,
     padding: PaddingValues,
+    loading: Boolean,
+    fade: () -> Float,
     banner: @Composable () -> Unit,
 ) {
-    val show = state.details.title.kind is TitleKind.Show
+    val show = !loading && state.details.title.kind is TitleKind.Show
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val start = padding.calculateStartPadding(LocalLayoutDirection.current)
         val end = padding.calculateEndPadding(LocalLayoutDirection.current)
         val gutter = Modifier.padding(start = start, end = end)
+        val details = gutter.graphicsLayer { alpha = fade() }
         val columns = if (maxWidth - start - end >= 600.dp * LocalDensity.current.fontScale) 2 else 1
         val titles = if (show) state.episodes.orEmpty() else emptyList()
         if (titles.isNotEmpty()) {
             // The title and season picker precede the first episode row.
-            PrefetchShelves(scroll, columns) { row, card ->
+            PrefetchShelves(scroll, { StillWidth }, columns) { row, card ->
                 titles.getOrNull((row - 2) * columns + card)?.let(episodes.still)
             }
         }
         LazyColumn(state = scroll, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding())) {
             item("banner") { Box(gutter.padding(top = 16.dp)) { banner() } }
             if (show) {
-                item("seasons") { Box(gutter.padding(top = 20.dp)) { TouchSeasons(state, episodes) } }
+                item("seasons") {
+                    Box(details.padding(top = 20.dp)) { TouchSeasons(state, episodes) }
+                }
             }
             items((titles.size + columns - 1) / columns) { row ->
-                Row(gutter.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(details.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     repeat(columns) { card ->
                         val episode = titles.getOrNull(row * columns + card)
                         if (episode == null) {
@@ -1259,46 +1327,52 @@ private fun TouchDetails(
                     }
                 }
             }
-            item("rows") {
-                Column(gutter.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) { rows() }
+            if (!loading) {
+                item("rows") {
+                    Column(details.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) { rows() }
+                }
             }
         }
     }
 }
 
+/** An episode's way to its series. Without a series to open, [Heading] names it instead. */
+@Composable
+private fun ShowLink(
+    title: Title,
+    modifier: Modifier = Modifier,
+    openShow: (Destination.Details) -> Unit,
+) {
+    val kind = title.kind as? TitleKind.Episode ?: return
+    val showId = kind.showTitleId ?: return
+    PlayerButton(
+        ButtonAction(
+            if (kind.show.isBlank()) "Go to series" else kind.showLabel,
+            { openShow(Destination.Details(showId, kind.season, preview = title.series())) },
+            cue = Cue.Open,
+        ),
+        modifier.semantics { onClick(label = "Go to series", action = null) },
+    )
+}
+
+private val TitleKind.Episode.showLabel get() =
+    listOfNotNull(
+        show.takeIf(String::isNotBlank),
+        season?.let { season -> episode?.let { "S$season E$it" } },
+    ).joinToString(" · ")
+
 @Composable
 private fun Heading(
     state: DetailsState.Ready,
     part: MediaPart?,
-    back: ButtonAction,
-    showLink: FocusRequester,
-    openShow: (String, Int?) -> Unit,
+    loading: Boolean,
+    fade: () -> Float,
     onInfo: () -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val title = state.details.title
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        PlayerButton(back)
-        (title.kind as? TitleKind.Episode)?.let { kind ->
-            val label =
-                listOfNotNull(
-                    kind.show.takeIf(String::isNotBlank),
-                    kind.season?.let { season -> kind.episode?.let { "S$season E$it" } },
-                ).joinToString(" · ")
-            val showId = kind.showTitleId
-            if (showId != null) {
-                PlayerButton(
-                    ButtonAction(
-                        if (kind.show.isBlank()) "Go to series" else label,
-                        { openShow(showId, kind.season) },
-                        cue = Cue.Open,
-                    ),
-                    Modifier.focusRequester(showLink).semantics { onClick(label = "Go to series", action = null) },
-                )
-            } else if (label.isNotEmpty()) {
-                PlayerText(label, style = PlayerTheme.type.title)
-            }
-        }
-    }
+    (title.kind as? TitleKind.Episode)
+        ?.takeIf { it.showTitleId == null && it.showLabel.isNotEmpty() }
+        ?.let { PlayerText(it.showLabel, style = PlayerTheme.type.title) }
     val large = LocalDensity.current.fontScale > 1.3f
     val type = if (large) PlayerTheme.type.headline else PlayerTheme.type.hero
     PlayerText(title.name, style = type, maxLines = 2)
@@ -1306,7 +1380,7 @@ private fun Heading(
     if (meta.isNotEmpty()) PlayerText(meta, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
     val resume = state.upNext ?: title
     ResumeLine(resume.offsetMs, resume.durationMs, Modifier.widthIn(max = 336.dp))
-    if (part == null && title.kind !is TitleKind.Show) {
+    if (!loading && part == null && title.kind !is TitleKind.Show) {
         PlayerText("No single-file original available for this version")
     }
     Row(
@@ -1315,7 +1389,11 @@ private fun Heading(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         title.summary?.let { PlayerText(it, Modifier.weight(1f, fill = false), maxLines = 2) }
-        ToolbarButton(PlayerIcons.Info, null, onInfo)
+        if (loading) {
+            Spacer(Modifier.size(48.dp))
+        } else {
+            ToolbarButton(PlayerIcons.Info, null, onInfo, Modifier.graphicsLayer { alpha = fade() })
+        }
     }
 }
 
@@ -1652,6 +1730,8 @@ private fun SeasonRow(
     }
 }
 
+private val StillWidth = 128.dp
+
 @Composable
 private fun EpisodeRow(
     episode: Title,
@@ -1662,7 +1742,7 @@ private fun EpisodeRow(
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
                 Modifier
-                    .width(128.dp)
+                    .width(StillWidth)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(PlayerTheme.colors.primaryContainer),
@@ -1736,8 +1816,8 @@ internal class Episodes(
     val mark: ((Title) -> Unit)? = {},
     /** Saves the chosen season, or every season when true. */
     val save: ((wholeShow: Boolean) -> Unit)? = {},
-    /** Opens the show an episode belongs to, by its title id. */
-    val openShow: (String, Int?) -> Unit = { _, _ -> },
+    /** Opens the show an episode belongs to. */
+    val openShow: (Destination.Details) -> Unit = {},
 )
 
 private enum class VersionAction { Play, StartOver, Download }
@@ -2020,6 +2100,7 @@ private fun EpisodePicker(
                 val target =
                     returning ?: episodes.indexOfFirst { it.id == state.upNext?.id }.coerceAtLeast(0)
                 val requester = remember { FocusRequester() }
+                val inView = remember { BringIntoViewRequester() }
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = target)
                 PrefetchArtwork(row) { episodes.getOrNull(it)?.let(actions.still) }
                 LazyRow(
@@ -2038,7 +2119,12 @@ private fun EpisodePicker(
                             { actions.open(episode) },
                             { actions.play(episode) },
                             { focused = episode },
-                            focusModifier = if (index == target) card.focusRequester(requester) else card,
+                            focusModifier =
+                                if (index == target) {
+                                    card.bringIntoViewRequester(inView).focusRequester(requester)
+                                } else {
+                                    card
+                                },
                         )
                     }
                 }
@@ -2046,7 +2132,12 @@ private fun EpisodePicker(
                     if (!placed) {
                         if (row.layoutInfo.visibleItemsInfo.none { it.index == target }) row.scrollToItem(target)
                         // With an up-next episode, Play holds focus and the strip only scrolls to it.
-                        placed = (returning == null && state.upNext != null) || requester.requestFocus()
+                        placed = returning == null && state.upNext != null
+                        if (!placed) {
+                            // A screen reader isn't told about a card that takes focus below the screen's edge.
+                            inView.bringIntoView()
+                            placed = requester.requestAnnouncedFocus()
+                        }
                     }
                 }
                 PlayerText(
@@ -2072,31 +2163,38 @@ private fun EpisodeCard(
 ) {
     // A name too long for the card scrolls round while the card has focus.
     var focused by remember { mutableStateOf(false) }
+    val number = (episode.kind as? TitleKind.Episode)?.episode
+    val name = listOfNotNull(number?.let { "$it." }, episode.name).joinToString(" ")
+    val progress = episode.progress()
     Column(modifier.width(200.dp)) {
         MediaCard(
             onClick = onOpen,
             onLongClick = onPlay,
             modifier =
-                focusModifier.fillMaxWidth().onFocusChanged {
-                    focused = it.isFocused
-                    if (it.isFocused) onFocus()
-                },
+                focusModifier
+                    .fillMaxWidth()
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onFocus()
+                    }.semantics { contentDescription = "$name, $progress" },
             aspectRatio = 16f / 9f,
         ) {
             Box(Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer)) {
                 if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
-        val number = (episode.kind as? TitleKind.Episode)?.episode
+        // The card says both lines.
+        val visual = Modifier.clearAndSetSemantics {}
         PlayerText(
-            listOfNotNull(number?.let { "$it." }, episode.name).joinToString(" "),
-            Modifier.padding(top = 8.dp),
+            name,
+            visual.padding(top = 8.dp),
             style = PlayerTheme.type.label,
             marquee = focused,
             maxLines = 1,
         )
         PlayerText(
-            episode.progress(),
+            progress,
+            visual,
             style = PlayerTheme.type.caption,
             color = PlayerTheme.colors.onSurfaceVariant,
             maxLines = 1,
@@ -2111,11 +2209,12 @@ private fun Example(
     info: Boolean = false,
     input: Input = Input.Remote,
     membership: Membership = Membership.Unlisted,
+    preview: Title? = null,
 ) = PlayerTheme(profile, input = input) {
     DetailsScreen(state, {
     }, PlaybackQuality(), DownloadQuality.Original, { _, _ -> null }, { _, _, _ -> }, { _, _, _ -> }, {
         "1080p SDR on this screen"
-    }, info, {}, serverId = "preview", watchlist = membership.action {}, onTogether = {}, rows = {
+    }, info, {}, serverId = "preview", watchlist = membership.action {}, onTogether = {}, preview = preview, rows = {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             CastAndCrew(exampleCredits, null, { null }) {}
             MoreRows(sampleExtras, sampleRelated, { null }, { null }, {}, {})
@@ -2360,6 +2459,15 @@ private fun DetailsGlasses() = Example(movieExample, DisplayProfile.Glasses)
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun DetailsLoading() = Example(DetailsState.Loading)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun DetailsOpening() = Example(DetailsState.Loading, preview = movieExample.details.title)
+
+@Preview(device = "id:pixel_9")
+@Composable
+private fun DetailsOpeningPhone() =
+    Example(DetailsState.Loading, input = Input.Touch, preview = showExample.details.title)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

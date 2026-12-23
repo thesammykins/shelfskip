@@ -7,12 +7,10 @@ import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.merge
-import java.io.IOException
 
 /** A cursor and copy index belong to exactly one server, even for an All Movies query. */
 class ShelfPage internal constructor(
@@ -81,27 +79,10 @@ class ShelfLibrary(
     val libraryRevision get() = sources.map { it.server.libraryRevision }
     val viewingProgressChanges = sources.map { it.server.viewingProgressChanges }.merge()
 
-    private suspend fun <T> read(
+    private suspend fun <T : Any> read(
         selected: Collection<PlexSource> = sources,
         load: suspend (PlexSource) -> T,
-    ): Map<PlexSource, T> =
-        coroutineScope {
-            selected
-                .map { source ->
-                    async(Dispatchers.IO) {
-                        if (!source.active()) return@async null
-                        try {
-                            source to load(source)
-                        } catch (error: IOException) {
-                            source.failed(error)
-                            if (!combined) throw error
-                            null
-                        }
-                    }
-                }.awaitAll()
-                .filterNotNull()
-                .toMap()
-        }
+    ): Map<PlexSource, T> = selected.readEach(combined, load)
 
     suspend fun sections() {
         read { it.server.sections() }

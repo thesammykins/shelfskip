@@ -15,15 +15,22 @@ import java.io.IOException
 
 private const val MIB = 1024L * 1024
 private const val RESERVE = 512 * MIB
-private const val MAX_CACHE = 512 * MIB
+
+/** The most a whole library may take. */
+internal const val LIBRARY_CACHE = 512 * MIB
+
+/** Home alone, with room for shelves that change. */
+internal const val HOME_CACHE = 64 * MIB
 
 /** One Coil journal for both visible and prefetched artwork. Only accessed from the fetchers' IO threads. */
 internal class ArtworkCache(
     private val volume: File,
+    /** The viewer's limit in bytes. Zero saves nothing. */
+    private val limit: () -> Long,
 ) : DiskCache {
     override val directory = volume.resolve("coil3_disk_cache").toOkioPath()
     override val fileSystem = FileSystem.SYSTEM
-    private var disk = open(MAX_CACHE)
+    private var disk = open(LIBRARY_CACHE)
     private val inUse = mutableSetOf<Any>()
     private val maintenance = CoroutineScope(Dispatchers.IO)
     private var trimPending = false
@@ -65,8 +72,8 @@ internal class ArtworkCache(
         try {
             // Count reclaimable artwork once, so filling the cache won't push it into a smaller tier.
             val available = StatFs(volume.absolutePath).availableBytes + occupied
-            val share = (available - RESERVE).coerceAtLeast(0) / 32
-            if (share < 8 * MIB) 0L else share.takeHighestOneBit().coerceAtMost(MAX_CACHE)
+            val share = (available - RESERVE).coerceAtLeast(0) / 16
+            if (share < 8 * MIB) 0L else share.takeHighestOneBit().coerceAtMost(limit())
         } catch (_: IllegalArgumentException) {
             null // StatFs can't read this volume. Don't discard cached posters on a failed probe.
         }
@@ -171,6 +178,13 @@ internal class ArtworkCache(
 
     @Synchronized
     override fun clear() = disk.clear()
+
+    /** Apply a changed [limit] now rather than at the next check. */
+    @Synchronized
+    fun recheck() {
+        nextCheck = 0L
+        maxSize
+    }
 
     @Synchronized
     override fun shutdown() {
