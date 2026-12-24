@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431), the latest release. Anything marked **Not released yet** is coming in the next Android version. The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.442](https://github.com/thesammykins/shelfskip/releases/tag/build-442). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -20,7 +20,7 @@ If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip sho
 
 ### Cuts of a film
 
-**Not released yet:** On Plex and Jellyfin, a film is one card however many files you have. The files need to be on the same server and share a Plex, TMDB, TVDB or IMDb match. A matching name alone never joins two films.
+On Plex and Jellyfin, a film is one card however many files you have. The files need to be on the same server and share a Plex, TMDB, TVDB or IMDb match. A matching name alone never joins two films.
 
 Files within 15 seconds of the shortest one count as the same cut, so your 1080p and 4K copies share a place even if one is tagged **IMAX**. A longer cut keeps its own place. If you pause the extended edition halfway, the theatrical cut still starts from the beginning.
 
@@ -30,9 +30,9 @@ If Plex has put files of different lengths in a single entry, they share one pla
 
 ## Personal Live TV
 
-Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. Live TV appears when your server offers your profile a channel. In 0.1.431, open **Library → Live TV**. Shelfskip doesn’t add Plex’s free channels.
+Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. Live TV appears when your server offers your profile a channel. Shelfskip doesn’t add Plex’s free channels.
 
-**Not released yet:** Open **More → Live TV**. Choose the pin beside it to keep it on the menu bar, and choose it again to take it off.
+Open **More → Live TV**. Choose the pin beside it to keep it on the menu bar, and choose it again to take it off.
 
 - **Watch now:** select a programme that’s on now. If a channel has no listings, choose **Watch live**. Use **Change channel** or **Back** to return to the guide.
 - **Look ahead:** every channel shares one timeline, from now to the end of tomorrow. Drag sideways or press Right to see later, or jump with **Now**, **Tonight** (8 pm) and **Tomorrow** (8 am). On a remote, Up and Down stay at the same time as you change channel. **Back** returns to now first, then leaves the guide.
@@ -43,7 +43,7 @@ Shelfskip saves the pin and your channels on this device for each viewer and ser
 
 Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rewind window depends on your Plex server or, for Jellyfin, the bitrate and free space on your device. Jellyfin keeps up to ten minutes while you stay on the channel. Leaving playback clears that window.
 
-**Not released yet:** When you leave a Jellyfin channel, Shelfskip frees the tuner and leaves anyone else who’s watching or recording it alone. In rare cases, losing the connection just as you leave can still stop their picture or recording. If your connection drops first, it finishes the next time it can reach the server, so open Shelfskip again if the tuner still looks busy. One case remains: if the app or connection stops while a channel is still starting, Jellyfin can keep the tuner in use until the server restarts.
+When you leave a Jellyfin channel, Shelfskip frees the tuner and leaves anyone else who’s watching or recording it alone. In rare cases, losing the connection just as you leave can still stop their picture or recording. If your connection drops first, it finishes the next time it can reach the server, so open Shelfskip again if the tuner still looks busy. One case remains: if the app or connection stops while a channel is still starting, Jellyfin can keep the tuner in use until the server restarts.
 
 If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the picture stops for a few seconds, then returns to live. You can’t rewind past the cut. If it happens again within a minute, the server stays out of reach or something else has taken the tuner, choose **Try again**.
 

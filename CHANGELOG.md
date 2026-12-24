@@ -1,8 +1,6 @@
 # Shelfskip changes
 
-## Unreleased (Android)
-
-These changes are in the source but not in a download yet. The latest Android release is [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431).
+## [0.1.442](https://github.com/thesammykins/shelfskip/releases/tag/build-442) (Android)
 
 - A film you have in both 1080p and 4K is now one card on Plex and Jellyfin, even if one of the files has an edition name. Choose **Play version** to pick a file.
 - [Different cuts of a film](docs/android.md#cuts-of-a-film), such as theatrical and extended, share a card too. **Play version** shows each cut’s name and length, and each one keeps its own place.
