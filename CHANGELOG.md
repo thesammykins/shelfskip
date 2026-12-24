@@ -10,7 +10,7 @@ These changes are in the source but not in a download yet. The latest Android re
 - Put channels on Home. Choose the Home button beside a channel in the guide to add it to a **Live TV** shelf, then select its card to start watching.
 - The Live TV guide lines every channel up on one timeline, from now to the end of tomorrow. Jump ahead with **Now**, **Tonight** or **Tomorrow**. If you use several Plex servers, their channels share one guide, and one server going offline doesn’t hide the rest.
 - If a Jellyfin channel is cut off, such as when a proxy restarts, Shelfskip tunes it again and returns to live within a few seconds.
-- Leaving Live TV on Jellyfin frees the tuner more reliably, including after Android closes the app, your connection drops or you sign out while watching. Before, a server with one tuner could stay busy until it restarted. Anyone else watching or recording the same channel keeps their place.
+- Leaving Live TV on Jellyfin frees the tuner more reliably, including after Android closes the app, your connection drops or you sign out while watching. Before, a server with one tuner could stay busy until it restarted. Anyone else watching or recording the same channel normally keeps their place, but losing the connection just as you leave can still stop them.
 - Jellyfin channels that take more than 10 seconds to start now have up to a minute.
 
 ## [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431) (Android)

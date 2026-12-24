@@ -22,7 +22,8 @@ internal class TunerSession(
     private val name: String,
     private val device: SessionDevice,
 ) : WebSocketListener() {
-    private val attached = CompletableFuture<Unit>()
+    /** Whether Jellyfin tied the socket to the session. False if the socket was refused. */
+    private val attached = CompletableFuture<Boolean>()
     private var socket: WebSocket? = null
     private var playing: JsonObject? = null
     private var released = false
@@ -121,7 +122,7 @@ internal class TunerSession(
             if (session != null && (holds(session) || !stopped) && held) {
                 // An idle session keeps its hold after Jellyfin forgets what it plays. Starting again adds no other.
                 if (!holds(session)) start()
-                stop()
+                if (!hungUp()) stop()
             }
             tuners.forget(name)
         } catch (_: JellyfinError) {
@@ -131,6 +132,21 @@ internal class TunerSession(
         }
         socket?.cancel()
         return true
+    }
+
+    /**
+     * Close the socket and wait for Jellyfin to end the session, which gives up its place exactly once. A stop can't
+     * promise that: if the socket closes just before it arrives, Jellyfin counts both. False if there was no socket,
+     * or Jellyfin hasn't noticed it close, as when the network went first.
+     */
+    private fun hungUp(): Boolean {
+        if (!attached.getNow(false)) return false
+        socket?.close(1000, null)
+        repeat(10) {
+            if (server.session(device) == null) return true
+            Thread.sleep(100)
+        }
+        return false
     }
 
     private fun start() = server.postOnce("Sessions/Playing", checkNotNull(playing), device)
@@ -171,7 +187,7 @@ internal class TunerSession(
         text: String,
     ) {
         if ("ForceKeepAlive" in text) {
-            attached.complete(Unit)
+            attached.complete(true)
             checkIn()
             webSocket.send("""{"MessageType":"KeepAlive"}""")
         } else if ("KeepAlive" in text && outlived.complete(true)) {
@@ -217,7 +233,7 @@ internal class TunerSession(
 
     // A socket that was refused was never holding the stream.
     private fun gone() {
-        if (!attached.complete(Unit)) lost = true
+        if (!attached.complete(false)) lost = true
         outlived.complete(false)
     }
 
