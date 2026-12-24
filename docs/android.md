@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.442](https://github.com/thesammykins/shelfskip/releases/tag/build-442). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -27,6 +27,58 @@ Files within 15 seconds of the shortest one count as the same cut, so your 1080p
 **Play** returns to the cut you stopped partway through most recently. The first time you play a film with more than one cut, Shelfskip asks which one. To change later, open **More actions → Play version**. Each cut shows its length and how much you have left. Edition names come from Plex. Jellyfin doesn’t send them, so you’ll see the lengths instead.
 
 If Plex has put files of different lengths in a single entry, they share one place.
+
+### Films split across files
+
+If a film is stored as several files, Shelfskip plays them in order.
+
+- **Plex:** the parts share one timeline, so you can seek across the whole film. Your audio and subtitle choices carry over, and lower quality and Cast join the parts.
+- **Jellyfin:** each part plays in turn. The parts still to come are listed under **Queue** in the player.
+
+You can’t download a split film.
+
+## Continue Watching
+
+To take a title off Continue Watching, select the cross on its card. On a remote, press Down on the card, then Right. Choose **Undo** to bring it back before you move to another card. The cross appears on wide cards only.
+
+On Plex, the title goes from Continue Watching on all your devices. On Jellyfin, Shelfskip hides it for this viewer on this device until you play it again.
+
+## Library
+
+- **Play or shuffle:** choose the play or shuffle icon in a movie library. Both follow your sort order and filters, and take up to 200 titles. In a TV library, shuffle plays one episode from each show. To shuffle a single show, open **More actions → Shuffle episodes**. These are hidden while you’re in a party.
+- **List titles by name:** on TV, choose the list icon to swap posters for two columns of names. Shelfskip remembers this for each viewer.
+- **Keep a view on Home:** apply a filter, then choose the pin. The view becomes a Home shelf with up to 20 titles and **See all**. Take it off with the same pin, or in [Home shelves](#home-shelves).
+- **Change library from Details:** open **More actions → Libraries**.
+
+## Search
+
+Search looks for people, genres, collections and playlists as well as titles. They appear above the posters. Select one to open its page.
+
+### Describe a title
+
+If you can’t remember what something is called, choose **Describe a title** in Search and type the story, such as “a boy in 1950s Maine befriends a giant metal robot”. Pick from up to five matches, or choose **None of these** and add another detail. A title on your server opens there. For anything else, you can add it to your Watchlist. English descriptions work best.
+
+This needs Plex. **Your words go to Wikipedia, which also sees your IP address.** Shelfskip asks before the first time and sends nothing until you choose **Find**. It uses Wikidata and Plex to match the title, and doesn’t keep the description. Managed and restricted Plex Home viewers don’t see this option. Shelfskip can’t tell if a server owner has limited ratings for a friend’s account.
+
+## Playlists and collections
+
+Open a movie, show or episode and choose **More actions → Add to…**. Pick a playlist or collection, or make a new one. On Jellyfin, a new playlist is private.
+
+To change one, open it and choose the pencil. You can move titles, remove them or delete the whole thing. The titles stay in your library. Only the Plex server’s owner, or a Jellyfin viewer allowed to manage collections, can change a collection.
+
+## Details
+
+On a TV, long episode titles run onto a second line.
+
+**More actions → Customise Details** has four options for this viewer on this device. All are off until you turn them on.
+
+- **Rating** and **File format** add those details under the title.
+- **Hide unwatched pictures and plots** shows an episode’s number instead of its picture and summary until you’ve started it. To look anyway, choose **More actions → Show pictures and plots**. They’re hidden again when you leave.
+- **Theme music** plays a show’s or film’s theme once, if your server has one. It stays quiet if something else is playing.
+
+On Plex, choose **More actions → Rate** to give a title up to five stars. The rating covers every copy on that server. On Jellyfin, **Info** shows the audience and critics’ scores.
+
+If a Plex title needs subtitles, choose **More actions → Find subtitles** before you press Play. The film opens on its first frame and starts once you’ve picked a file.
 
 ## Personal Live TV
 
@@ -78,7 +130,7 @@ After Auto quality lowers the bitrate, Shelfskip starts checking again after a m
 
 Home, Library and Search stay in the main navigation. Choose **More → Profiles** to switch viewers, or **More → Settings** for preferences and updates. On a phone, More opens from the bottom. On a larger screen with a navigation rail, it opens beside the rail. On TV, press OK on More, then use Up and Down to choose a row. Back closes the menu without changing pages.
 
-On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unreachable, you can still open Downloads directly from the connection screen. On Plex, **Party** appears in More when watch parties are enabled. To add **Watchlist**, turn on **More → Settings → Appearance → Home shelves → Watchlist in menu**.
+On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unreachable, you can still open Downloads directly from the connection screen. On Plex, **Party** appears in More when watch parties are enabled. To add **Watchlist**, turn on **More → Settings → Appearance → Home shelves → Watchlist in menu**. Titles your server doesn’t have are dimmed and marked **Unavailable**. Select one to remove it.
 
 ## Home shelves
 
@@ -95,9 +147,11 @@ When a shelf has more titles, its last card is **See all**. It opens the whole s
 
 On Jellyfin, **Next Up** has the next episode of each show you’ve started. A show you paused partway through an episode stays in Continue Watching instead. If you’ve already moved your shelves, look for Next Up at the bottom.
 
+**Suggested for you** shows up to 12 titles you haven’t started that your server relates to the ones you last played. It uses this viewer’s history only, and nothing leaves your server. Hide it like any other shelf.
+
 ## Saved artwork
 
-The first time you connect to a Plex or Jellyfin server, its posters fill the screen while Shelfskip saves Home’s artwork. Home opens when that finishes, or after 15 seconds. Press **OK** or tap **Skip** to go straight there.
+The first time you open a Plex or Jellyfin server in this version, its posters fill the screen while Shelfskip saves Home’s artwork. Home opens when that finishes, or after 15 seconds. Press **OK** or tap **Skip** to go straight there.
 
 Open **More → Settings → Downloads → Save artwork** to choose how much stays on this device.
 
@@ -110,6 +164,10 @@ The limits shrink when storage is low. **Clear saved artwork** removes the saved
 ## Plex library order
 
 On phones and TV, Library follows your Plex favourite order for the connected server. Change favourites in Plex. Shelfskip remembers your last choice on this device for each viewer and server. If that library is unavailable, Shelfskip opens the first available favourite or falls back to server order. Home shelf preferences stay separate.
+
+## TV launcher
+
+On Android TV and Google TV, titles you haven’t finished can appear in the launcher’s own rows, from Plex or Jellyfin. We haven’t checked how the Jellyfin rows look on a physical TV.
 
 ## Several Plex servers
 
@@ -126,7 +184,7 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 - Choose **Switch Plex user** to pick another Plex Home viewer on a linked account. Enter the viewer’s PIN if prompted.
 - Choose **Add Jellyfin account** for another viewer or server. Each saved entry shows the username and server name. Select an entry to switch without signing out.
 - While you use Jellyfin, the Plex entry names the viewer it opens as, such as **Sam · Plex**. It says **Plex** alone when Shelfskip will ask who’s watching.
-- To remove the active Jellyfin login from this device, choose **Sign out of Jellyfin** and confirm the server name.
+- To remove a login from this device, choose **Sign out of Plex** or **Sign out of Jellyfin** and confirm. Your downloads stay.
 
 ## Jellyfin
 
@@ -189,9 +247,20 @@ Shelfskip starts **Quick Connect** automatically. Approve the code in a Jellyfin
 
 If you watch two matching Plex downloads, both resume at your last pause after sync. For example, pause HD at 5:00, then rewind UHD to 1:40 and pause. After syncing, either file opens at 1:40 even without a connection.
 
-On Android 14 or later, open a movie or episode and choose **Download**. Jellyfin offers the original file when the server allows you to download it. Season downloads and smaller converted copies require Plex.
+Open a movie or episode and choose **Download**. For more than one title:
 
-For Jellyfin, choose **Unmetered only** or **Any network** in **More → Settings → Downloads**. This also changes queued downloads unless you picked a network for that transfer. New downloads include chapter times and available external text subtitles. Download older copies again to add those files.
+- **A season or show:** choose the download button beside the season. The panel shows how many episodes fit and has **Whole show**.
+- **A playlist or collection:** open it and choose the download button.
+
+Pick **Original**, **1080p** or **720p**. Set the usual choice in **More → Settings → Downloads → Download quality**. A smaller copy needs a server that can convert it, and on Jellyfin your account must be allowed to download and convert. Jellyfin can’t say how big a converted copy will be, so the size is an estimate. If that download is cut off, it starts again from the beginning.
+
+If an SD card or USB drive is connected, Shelfskip asks where to save and remembers your last choice. We haven’t tested this with a physical card.
+
+In **More → Settings → Downloads**, choose **Unmetered only** or **Any network** under **Download network**. This also changes queued downloads unless you picked a network for that transfer. **Storage limit** caps the space downloads can use, across every viewer on this device.
+
+In **More → Downloads**, pause and resume one transfer, or choose **Pause all**. Downloads work on Android 10 and later. On Android 10 to 13 we’ve tested them in a simulator, not on a physical device.
+
+New downloads include chapter times and available external text subtitles. Download older copies again to add those files.
 
 Open **More → Downloads** with the same viewer and server. If Plex can’t connect at launch, choose **Downloads** on the connection screen. Wait for **Ready offline** before you leave. When the server is unreachable, the list hides transfers and missing files. A local server can still be reachable without internet access.
 
@@ -239,11 +308,33 @@ On a phone or tablet, the first time you turn off the screen during full-screen 
 
 To keep listening for one video, swipe down to open picture-in-picture while it’s playing, then turn off the screen. This works with either setting. Use **Stop** in Android’s media controls to end playback and save your place. Turning the screen back on won’t restart a paused video.
 
-On a remote, press Left or Right while the controls are hidden to skip 10 seconds. The amount appears at the side of the picture with a small timeline, and skips in a row add up. Hold the button to move faster, then let go to jump there. Press **OK** or Up to open the controls. In Live TV and watch parties, Left and Right work as before.
+On a remote, press Left or Right while the controls are hidden to skip. The amount appears at the side of the picture with a small timeline, and skips in a row add up. Hold the button to move faster, then let go to jump there. Press **OK** or Up to open the controls. This also works in Live TV, where Right opens the controls once you’re live, and in watch parties. A guest in a self-hosted party gets the controls instead.
 
-On phones, foldables and tablets, **Back 10 seconds** and **Forward 10 seconds** sit beside Play. Double-tapping either side still skips.
+On phones, foldables and tablets, the skip buttons sit beside Play. Double-tapping either side also skips.
+
+In **Settings → Controls**:
+
+- **Skip back** and **Skip forward** can each be 5, 10 or 30 seconds. This also changes the buttons in picture-in-picture, Android’s media controls and Cast.
+- **Rewind on resume** goes back 3, 5, 10 or 30 seconds when you press Play after a pause. It’s off by default.
+- **Swipe for brightness and volume** is for touch screens. Swipe up or down on the left for brightness and on the right for volume. While it’s on, use the button for picture-in-picture instead of swiping down.
 
 **Up Next** keeps **Play now** and **Cancel** on screen. The countdown lasts at least as long as Android’s **Time to take action** setting asks.
+
+**Still watching?** appears after two hours of episodes, playlists or collections without a button press. Change it to one or three hours, or **Never**, in **Settings → Playback**.
+
+### Queue
+
+When you play a collection or playlist, open **Queue** in the player to jump to a later title. On a remote, press Down. On a touch screen, choose **Chapters and info**.
+
+### Picture and sound
+
+- **Dialogue boost** makes quiet speech louder without raising loud scenes as much. Choose **Low** or **High** under **Playback** in the player, or in Settings. It isn’t available with **Audio passthrough** on.
+- **Picture size** can be **Fit**, **Fill** or **Stretch**. On a touch screen, you can also pinch.
+- **Match frame rate** switches the TV before a film starts, so the picture doesn’t go black partway through the opening. On Android 12 and later it follows the system setting. On Android 10 and 11 it’s off until you turn it on in **Settings → Playback**. We haven’t tested the switch on a physical TV.
+
+### Trailers before films
+
+On Plex, set **Settings → Playback → Trailers before films** to one, two or three. They play when you start a single film from the beginning, and you can skip them. This is off by default. Managed and restricted Plex Home viewers don’t get trailers, because Plex doesn’t give them an age rating.
 
 ## Audio language
 

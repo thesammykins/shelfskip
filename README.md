@@ -2,11 +2,11 @@
 
 **An open-source Plex and Jellyfin client for Android TV, Google TV, phones, foldables, tablets and Android XR, with an experimental [Meta Quest 3 app](#meta-quest-3).**
 
-Watch movies and TV shows from your Plex or Jellyfin server on your device or cast them to a TV. With Plex you can also save a season for a trip or watch with friends.
+Watch movies and TV shows from your Plex or Jellyfin server on your device or cast them to a TV. Save a season or a playlist for a trip. With Plex you can also watch with friends.
 
 **[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-237) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
-The Android APK runs on ARM devices with Android 10 or later, including Android XR. **Offline downloads require Android 14 or later.**
+The Android APK runs on ARM devices with Android 10 or later, including Android XR.
 
 ![Google TV with Inside Orion selected in Continue Watching and 31 minutes left](docs/screenshots/tv.webp)
 
@@ -15,6 +15,10 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 ## Find something you can finish
 
 Choose **Any length** in Continue Watching to cycle through time limits for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Long-press the limit to clear it.
+
+If you’ve finished with a title, [take it off Continue Watching](docs/android.md#continue-watching) with the cross on its card.
+
+In [Search](docs/android.md#search), you can look for people, genres, collections and playlists. If you can’t remember a title, [describe the story](docs/android.md#describe-a-title) instead. **That feature is optional, needs Plex and sends your words to Wikipedia, which also sees your IP address.** Shelfskip asks first, and managed or restricted viewers don’t get it.
 
 ## Phones, foldables and tablets
 
@@ -39,7 +43,7 @@ For [Jellyfin](docs/android.md#jellyfin), pick a nearby server or enter its priv
 
 To [update Android](docs/android.md#updates) from 0.1.259 onwards, open **Settings → App updates → Check for update**. On 202, 208 or 242, download the [Android APK](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk) once and choose **Update**. **Uninstalling removes your downloads.** For Meta Quest 3, use the [separate experimental release](#meta-quest-3).
 
-[Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin on Android 14 or later. When Shelfskip can’t reach your server, **More → Downloads** shows only the files you can play. Jellyfin must allow downloads for your account.
+[Watch offline](docs/android.md#watch-offline) with Plex or Jellyfin. When Shelfskip can’t reach your server, **More → Downloads** shows only the files you can play. Jellyfin must allow downloads for your account.
 
 Downloads groups matching Jellyfin series across libraries. Older Plex downloads show **Watched** as soon as playback reaches the end, even offline.
 
@@ -52,6 +56,8 @@ Downloads groups matching Jellyfin series across libraries. Older Plex downloads
 On Android, [browse several Plex servers together](docs/android.md#several-plex-servers) in Home, Library and Search. Choose **All servers** or filter to one. Each copy keeps its own place.
 
 In **Settings → Appearance → [Home shelves](docs/android.md#home-shelves)**, you can drag rows into order, hide them, choose wide cards or posters and add Watchlist to the menu. On Jellyfin, you can also choose what each library shows first. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
+
+**Suggested for you** on Home lists titles your server relates to what you last played. In Library, you can [play or shuffle a whole library and pin a filtered view to Home](docs/android.md#library). You can also [make and change playlists and collections](docs/android.md#playlists-and-collections).
 
 [Live TV](docs/android.md#personal-live-tv) shows channels from your server’s tuner or playlist. Choose a programme that’s on now to watch it. Recording controls require Jellyfin and permission to manage Live TV.
 
@@ -66,6 +72,8 @@ Shelfskip starts with Original and asks before converting a file it can’t play
 Use your headset or [Android’s media controls](docs/android.md#android-playback-controls) to pause and resume Plex and Jellyfin videos. If you unplug your headphones, the video stays paused until you press Play.
 
 On a phone or tablet, turn on **Settings → Playback → Play with screen off** to keep listening. For one video, open picture-in-picture before you turn off the screen.
+
+Choose how far [each skip goes](docs/android.md#android-playback-controls), rewind a little after a pause, or swipe for brightness and volume. In the player you can boost quiet dialogue, fill the screen and see [what plays next](docs/android.md#queue) in a playlist.
 
 ## Audio language
 
@@ -91,13 +99,15 @@ When a cast episode finishes, **Up Next** offers the next episode on the sending
 
 To try [AirPlay](docs/android.md#airplay-experimental) with a Mac, turn on **Settings → Playback → AirPlay (experimental)**. It’s off by default. The Cast list includes receivers that require an AirPlay password. We haven’t tested password pairing with a real receiver or playback on Apple TV.
 
-## Plex playback and downloads
+## Subtitles and downloads
 
-To search online, open **Subtitles → Find subtitles** and choose a language. Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
+To search online with Plex, open **Subtitles → Find subtitles** and choose a language. You can also do this [before the film starts](docs/android.md#details). Plex saves a result when you select it. Under **Settings → Subtitles → Subtitle provider**, you can choose OpenSubtitles via Stremio instead. Stremio receives the IMDb ID and, for episodes, the season and episode numbers. Browser-only providers search by title and episode and leave Plex as the in-player provider.
 
-Save a movie, an episode, a season or a whole show. For a season, choose a download quality to see the space needed and how many episodes fit. On Android, if you resume an original on internal storage, the estimate counts only the bytes left to download when the source still matches. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
+Save a movie, an episode, a season, a whole show, a playlist or a collection. Choose a download quality to see the space needed and how many titles fit. On Android, if you resume an original on internal storage, the estimate counts only the bytes left to download when the source still matches. Shelfskip can also save external SRT and WebVTT subtitles for the selected file.
 
 On Android, Plex and Jellyfin streams and new downloads also support [external ASS, SSA and SMI subtitles](docs/android.md#external-subtitles). ASS and SSA keep their colours and positions when you play on this device.
+
+You can pause a download, set a storage limit and save to an SD card or USB drive. **We haven’t tested a physical card, or downloads on a physical device with Android 10 to 13.**
 
 If Plex is unreachable, choose **Downloads** on the connection screen. Shelfskip keeps your place locally and syncs progress when it can reach Plex again.
 
