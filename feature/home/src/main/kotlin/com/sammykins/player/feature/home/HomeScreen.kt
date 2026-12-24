@@ -97,6 +97,7 @@ import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
@@ -124,6 +125,7 @@ fun HomeRoute(
     preferences: HomePreferences = rememberHomePreferences(server?.storageId ?: cached?.storageId.orEmpty()),
     shelf: PlexShelf? = null,
     servers: ServerFilter? = null,
+    live: HomeLive? = null,
 ) {
     val model = viewModel(key = server?.storageId ?: cached?.storageId) { HomeViewModel(cached) }
     val restore = remember(model) { model.returnTo }
@@ -160,13 +162,15 @@ fun HomeRoute(
                 }
             }
         }
-    LaunchedEffect(preferences, state) {
-        (state as? HomeState.Hubs)?.let { preferences.discover(it.hubs) }
+    val channels = rememberLiveShelf(live, layout)
+    val all = remember(state, channels) { state.withLive(channels) }
+    LaunchedEffect(preferences, all) {
+        (all as? HomeState.Hubs)?.let { preferences.discover(it.hubs) }
     }
     val display =
-        remember(state, layout) {
-            if (state !is HomeState.Hubs) return@remember state
-            val visible = layout.display(state.hubs)
+        remember(all, layout) {
+            if (all !is HomeState.Hubs) return@remember all
+            val visible = layout.display(all.hubs)
             if (visible.isEmpty()) HomeState.Empty else HomeState.Hubs(visible)
         }
     var resumes by remember { mutableIntStateOf(0) }
@@ -202,7 +206,7 @@ fun HomeRoute(
         HomeScreen(
             state = display,
             layout = layout,
-            emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { state is HomeState.Hubs },
+            emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { all is HomeState.Hubs },
             destinations = destinations,
             selected = selected,
             onSelect = onSelect,
@@ -228,6 +232,11 @@ fun HomeRoute(
             onCardDraw = onCardDraw,
             firstFrame = frame,
             servers = servers,
+            live = channels,
+            onWatch = { channel, card ->
+                model.returnTo = card
+                channels?.onWatch?.invoke(channel)
+            },
         )
     }
 }
@@ -325,6 +334,8 @@ internal fun HomeScreen(
     firstFrame: FirstFrame? = null,
     provider: String = "Plex",
     servers: ServerFilter? = null,
+    live: LiveShelf? = null,
+    onWatch: (LiveChannel<*>, ShelfPosition) -> Unit = { _, _ -> },
 ) {
     val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
     var poster by remember(hubs.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
@@ -394,6 +405,8 @@ internal fun HomeScreen(
                             onResume = onResume,
                             onSeeAll = onSeeAll,
                             firstFrame = firstFrame,
+                            live = live,
+                            onWatch = onWatch,
                         )
                     }
                 }
@@ -465,6 +478,8 @@ private fun Rows(
     onResume: (Title, ShelfPosition) -> Unit,
     onSeeAll: ((Hub, ShelfPosition) -> Unit)?,
     firstFrame: FirstFrame?,
+    live: LiveShelf?,
+    onWatch: (LiveChannel<*>, ShelfPosition) -> Unit,
 ) {
     val hasContinueWatching = firstFrame != null && hubs.any { it.id == CONTINUE_WATCHING }
     var focused by remember { mutableStateOf<ShelfPosition?>(null) }
@@ -623,6 +638,25 @@ private fun Rows(
                         val isTarget = hubIndex == targetHub && index == targetIndex
                         val requester = if (isTarget || (continuing && touch())) remember { FocusRequester() } else null
                         val card = remember(hub.id, title.cardId, index) { ShelfPosition(hub.id, title.cardId, index) }
+                        if (hub.id == LIVE_TV && live != null) {
+                            ChannelCard(
+                                channel = live.channel(title.id),
+                                show = live.airing(title.id),
+                                now = live.now(),
+                                width = width,
+                                onOpen = { onWatch(live.channel(title.id), card) },
+                                onFocus = {
+                                    focused = card
+                                    onPoster(null)
+                                },
+                                modifier = Modifier.padding(top = rowPadding),
+                                focusModifier = if (requester != null) Modifier.focusRequester(requester) else Modifier,
+                            )
+                            if (requester != null) {
+                                LaunchedEffect(placement) { if (!placed) placed = requester.requestFocus() }
+                            }
+                            return@itemsIndexed
+                        }
                         val url = remember(title, wide, artwork) { title.thumbnail(wide, artwork) }
                         val candidate =
                             firstFrame?.takeIf {
@@ -700,7 +734,7 @@ private fun Rows(
 
 /** Brings a focused card's lift and both caption lines into view as one unit. */
 @Composable
-private fun CardColumn(
+internal fun CardColumn(
     focused: Boolean,
     wide: Boolean,
     width: Dp,

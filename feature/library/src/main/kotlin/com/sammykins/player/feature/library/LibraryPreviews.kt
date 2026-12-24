@@ -43,7 +43,6 @@ private fun LibraryPreview(
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
     servers: ServerFilter? = null,
-    onLiveTv: (() -> Unit)? = null,
 ) {
     PlayerTheme(profile = profile, input = input) {
         LibraryScreen(
@@ -64,7 +63,6 @@ private fun LibraryPreview(
             onRetry = {},
             restore = null,
             servers = servers,
-            onLiveTv = onLiveTv,
             onOpenTitle = {},
         )
     }
@@ -86,14 +84,6 @@ private fun FilteredLibraryPreview() =
         input = Input.Touch,
         servers = ServerFilter(mapOf("a" to "Studio", "b" to "Loft"), "b", {}, emptyList(), {}, true, false),
     )
-
-@Preview(widthDp = 960, heightDp = 540)
-@Composable
-private fun LiveLibraryPreview() = LibraryPreview(browse(LibraryState.Page.Empty), onLiveTv = {})
-
-@Preview(widthDp = 360, heightDp = 640)
-@Composable
-private fun LiveOnlyPreview() = LibraryPreview(LibraryState.NoLibraries, input = Input.Touch, onLiveTv = {})
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

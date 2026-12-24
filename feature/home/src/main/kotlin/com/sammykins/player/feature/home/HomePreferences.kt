@@ -8,15 +8,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
+import com.sammykins.player.jellyfin.JellyfinChannelId
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.LiveChannel
+import com.sammykins.player.plex.PlexChannelId
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val CONTINUE_WATCHING = "continueWatching"
 internal const val NEXT_UP = "nextUp"
 internal const val WATCHLIST = "account.watchlist"
+internal const val LIVE_TV = "live.channels"
 internal val limits = listOf(5, 10, 15, 20, null)
 
 /** What a Jellyfin library puts on Home. Plex servers choose this for their own shelves. */
@@ -33,15 +37,27 @@ internal enum class ShelfOrder(
 internal data class Shelf(
     val id: String,
     val visible: Boolean = true,
-    val wide: Boolean = id == CONTINUE_WATCHING || id == NEXT_UP,
+    val wide: Boolean = id == CONTINUE_WATCHING || id == NEXT_UP || id == LIVE_TV,
     val limit: Int? = null,
     val order: ShelfOrder = ShelfOrder.Added,
 )
+
+/** Names a channel in saved layouts. It carries the viewer and server, so it never matches another login's channel. */
+internal val LiveChannel<*>.key: String
+    get() =
+        when (val id = id) {
+            is PlexChannelId -> "${id.storageId}/${id.dvr}/${id.key}"
+            is JellyfinChannelId -> "${id.storageId}/${id.id}"
+            else -> error("Unknown channel")
+        }
 
 internal data class HomeLayout(
     val menu: Boolean = false,
     val shelves: Map<String, Shelf> = emptyMap(),
     val order: List<String> = emptyList(),
+    val livePinned: Boolean = false,
+    /** Each [LiveChannel.key] on Home, in the order they were added. A missing channel keeps its place. */
+    val channels: List<String> = emptyList(),
 ) {
     fun shelf(id: String) = shelves[id] ?: Shelf(id)
 
@@ -61,6 +77,21 @@ internal data class HomeLayout(
         return copy(order = kept + next.asSequence())
     }
 
+    fun toggled(channel: String): HomeLayout {
+        if (channel in channels) return copy(channels = channels - channel)
+        // An order arranged before this shelf existed would put it last. A hidden shelf shows again.
+        val places =
+            if (order.isEmpty() || LIVE_TV in order) {
+                order
+            } else {
+                order.toMutableList().apply { add(indexOf(CONTINUE_WATCHING) + 1, LIVE_TV) }
+            }
+        return copy(channels = channels + channel, order = places, shelves = shelves - LIVE_TV)
+    }
+
+    /** What the Home shelves editor resets to. The menu pin and chosen channels aren't part of the arrangement. */
+    fun cleared() = HomeLayout(livePinned = livePinned, channels = channels)
+
     fun display(hubs: List<Hub>): List<Hub> {
         if (order.isEmpty() && shelves.isEmpty()) return hubs
         val byId = hubs.associateBy { it.id }
@@ -77,6 +108,8 @@ internal data class HomeLayout(
         JSONObject()
             .put("menu", menu)
             .put("order", JSONArray(order))
+            .put("livePinned", livePinned)
+            .put("channels", JSONArray(channels))
             .put(
                 "shelves",
                 JSONArray(
@@ -98,6 +131,8 @@ internal data class HomeLayout(
                 val data = JSONObject(value)
                 val order = data.getJSONArray("order")
                 val rows = data.getJSONArray("shelves")
+                // Layouts saved before Live TV joined the menu have neither of its fields.
+                val channels = data.optJSONArray("channels") ?: JSONArray()
                 HomeLayout(
                     menu = data.getBoolean("menu"),
                     order = List(order.length(), order::getString).distinct(),
@@ -113,6 +148,8 @@ internal data class HomeLayout(
                                 ShelfOrder.entries.find { it.name == row.optString("order") } ?: ShelfOrder.Added,
                             )
                         }.associateBy(Shelf::id),
+                    livePinned = data.optBoolean("livePinned"),
+                    channels = List(channels.length(), channels::getString).distinct(),
                 )
             }.getOrDefault(HomeLayout())
         }
@@ -126,6 +163,13 @@ class HomePreferences internal constructor(
     internal var layout by mutableStateOf(initial)
         private set
     val showWatchlist get() = layout.menu
+    val liveTvPinned get() = layout.livePinned
+
+    fun toggleLiveTvPin() = update(layout.copy(livePinned = !layout.livePinned))
+
+    fun isOnHome(channel: LiveChannel<*>) = channel.key in layout.channels
+
+    fun toggleOnHome(channel: LiveChannel<*>) = update(layout.toggled(channel.key))
 
     internal var names by mutableStateOf(mapOf(CONTINUE_WATCHING to "Continue Watching", WATCHLIST to "Watchlist"))
         private set

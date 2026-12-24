@@ -25,7 +25,7 @@ import com.sammykins.player.jellyfin.tune
 import com.sammykins.player.model.GuideDay
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
-import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +41,8 @@ import java.time.ZoneId
 internal class Station(
     val channel: LiveChannel<*>,
     val listings: (GuideDay) -> List<Programme<*>>,
+    /** Names the server when the guide covers several. */
+    val server: String? = null,
     val tune: () -> Broadcast,
 ) {
     val label = listOf(channel.number, channel.name).filter { it.isNotBlank() }.distinct().joinToString(" ")
@@ -50,6 +52,9 @@ internal sealed interface TvPage {
     data object Loading : TvPage
 
     data object Unavailable : TvPage
+
+    /** The server answered, and offers this viewer no channels. */
+    data object Empty : TvPage
 
     data class Guide(
         val stations: List<Station>,
@@ -94,17 +99,27 @@ internal sealed interface Question {
 internal fun List<JellyfinTimer>.booking(show: Programme<*>): JellyfinTimer? =
     firstOrNull { it.rule == RecordingRule.Once && it.programme == show }
 
+private fun PlexSource.stations(): List<Station> {
+    val tv = server.liveTv
+    return tv.channels().map { channel ->
+        Station(channel, { tv.programmes(channel.id, it) }, name) { Broadcast(tv.tune(channel.id)) }
+    }
+}
+
+/** Opens on the guide, or straight on the [start] channel. */
 internal class LiveTvModel private constructor(
     private val dvr: Jellyfin?,
+    private var start: LiveChannel<*>?,
     private val stations: () -> List<Station>,
 ) : ViewModel() {
-    constructor(server: PlexServer) : this(null, {
-        server.liveTv.channels().map { channel ->
-            Station(channel, { server.liveTv.programmes(channel.id, it) }) { Broadcast(server.liveTv.tune(channel.id)) }
-        }
+    constructor(sources: List<PlexSource>, start: LiveChannel<*>? = null) : this(null, start, {
+        // One server failing doesn't hide the others' channels.
+        val lineups = sources.map { runCatching(it::stations) }
+        if (lineups.isNotEmpty() && lineups.all { it.isFailure }) lineups.first().getOrThrow()
+        lineups.flatMap { it.getOrDefault(emptyList()) }
     })
 
-    constructor(server: Jellyfin, tuners: Tuners) : this(server, {
+    constructor(server: Jellyfin, tuners: Tuners, start: LiveChannel<*>? = null) : this(server, start, {
         server.liveChannels().map { channel ->
             Station(channel, { server.programmes(channel.id, it) }) { Broadcast(server.tune(channel.id, tuners)) }
         }
@@ -116,11 +131,11 @@ internal class LiveTvModel private constructor(
         private set
     var timers by mutableStateOf<List<JellyfinTimer>?>(null)
         private set
-    var tomorrow by mutableStateOf(false)
-        private set
-    var restoreStation = 0
-    var restoreShow: String? = null
+    val place = GuidePlace(Instant.now())
     val tuner = Mutex()
+
+    /** Whether a channel from Home is about to play, so the guide shouldn't show first. */
+    val opening get() = start != null
     private var guide = TvPage.Guide(emptyList())
     private var request: Job? = null
     private val readers = Semaphore(4)
@@ -139,12 +154,16 @@ internal class LiveTvModel private constructor(
             viewModelScope.launch {
                 val channels = withContext(Dispatchers.IO) { runCatching(stations).getOrNull() }
                 if (channels.isNullOrEmpty()) {
-                    page = TvPage.Unavailable
+                    page = if (channels == null) TvPage.Unavailable else TvPage.Empty
                     return@launch
                 }
                 guide = TvPage.Guide(channels)
-                restoreStation = restoreStation.coerceIn(channels.indices)
-                page = guide
+                // A channel the server has since dropped opens the guide instead.
+                val first = channels.indexOfFirst { it.channel.id == start?.id }
+                if (first < 0) start = null
+                val row = if (first < 0) place.station.coerceIn(channels.indices) else first
+                if (row != place.station) place.across(row, emptyList(), Instant.now())
+                page = if (first < 0) guide else TvPage.Watch(channels[first])
                 if (dvr != null) {
                     timers =
                         withContext(Dispatchers.IO) {
@@ -172,16 +191,12 @@ internal class LiveTvModel private constructor(
             }
         if (shows != null) {
             listings[key] = shows
+        } else if (station.server != null) {
+            // The other servers' rows still work, and this channel can still be tried.
+            listings[key] = emptyList()
         } else if (page is TvPage.Guide) {
             page = TvPage.Unavailable
         }
-    }
-
-    fun day(next: Boolean) {
-        if (tomorrow == next) return
-        tomorrow = next
-        restoreStation = 0
-        restoreShow = null
     }
 
     fun select(
@@ -190,8 +205,7 @@ internal class LiveTvModel private constructor(
     ) {
         val now = Instant.now()
         if (show != null && show.end <= now) return
-        restoreStation = guide.stations.indexOf(station)
-        restoreShow = show?.id
+        place.stand(guide.stations.indexOf(station), Block(show, show?.start ?: now, show?.end ?: now), now)
         if (show == null || show.airing(now)) {
             page = TvPage.Watch(station)
         } else {
@@ -265,11 +279,17 @@ internal class LiveTvModel private constructor(
             }
     }
 
+    /** Leaves the player for the guide, even when Back would leave Live TV. */
+    fun changeChannel() {
+        start = null
+        page = guide
+    }
+
     fun back(exit: () -> Unit) {
         when (val prompt = question) {
             Question.Busy -> Unit
             is Question.Overlap -> question = prompt.options
-            null -> if (page is TvPage.Watch || page is TvPage.Saved) page = guide else exit()
+            null -> if (page is TvPage.Saved || (page is TvPage.Watch && start == null)) page = guide else exit()
             else -> question = null
         }
     }

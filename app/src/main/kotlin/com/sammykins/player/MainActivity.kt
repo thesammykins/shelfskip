@@ -53,6 +53,8 @@ import com.sammykins.player.feature.collection.JellyfinCollection
 import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.details.JellyfinDetails
 import com.sammykins.player.feature.downloads.DownloadsRoute
+import com.sammykins.player.feature.home.HomeLive
+import com.sammykins.player.feature.home.HomePreferences
 import com.sammykins.player.feature.home.HomeRoute
 import com.sammykins.player.feature.home.HomeSettings
 import com.sammykins.player.feature.home.JellyfinHome
@@ -62,6 +64,7 @@ import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.JellyfinLibrary
 import com.sammykins.player.feature.library.LibraryRoute
+import com.sammykins.player.feature.livetv.LiveTvFrame
 import com.sammykins.player.feature.livetv.LiveTvRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.onboarding.rememberProfiles
@@ -77,15 +80,21 @@ import com.sammykins.player.feature.search.SearchPage
 import com.sammykins.player.feature.search.SearchRoute
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.feature.settings.SettingsRoute
+import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.JellyfinChannelId
+import com.sammykins.player.jellyfin.liveChannels
+import com.sammykins.player.jellyfin.programmes
 import com.sammykins.player.jellyfin.setWatched
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.playbackTarget
 import com.sammykins.player.plex.HomeSnapshot
+import com.sammykins.player.plex.PlexChannelId
 import com.sammykins.player.plex.PlexScope
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexShelf
@@ -112,10 +121,9 @@ private data class HomeSession(
 
 private data object Library
 
-private data object LiveTvPage
-
-private data class PlexLiveTvPage(
-    val sourceId: String,
+/** The guide, or a [channel] chosen on Home. */
+private data class LiveTvPage(
+    val channel: LiveChannel<*>? = null,
 )
 
 private data object Search
@@ -160,7 +168,9 @@ private data class Group(
     val sourceId: String,
 )
 
-private val allTabs =
+private val LiveChannel<*>.plex get() = id as PlexChannelId
+
+private val allTabs: List<Pair<Any, NavDestination>> =
     listOf(
         Home to NavDestination("Home", PlayerIcons.Home),
         Library to NavDestination("Library", PlayerIcons.Library),
@@ -170,6 +180,20 @@ private val allTabs =
         ProfilesPage to NavDestination("Profiles", PlayerIcons.Account),
         SettingsPage to NavDestination("Settings", PlayerIcons.Settings),
     )
+
+/** Live TV sits after Search, and only for a viewer with channels. */
+private fun MutableList<Pair<Any, NavDestination>>.addLiveTv(preferences: HomePreferences) =
+    add(
+        LiveTvPage() to
+            NavDestination(
+                "Live TV",
+                PlayerIcons.LiveTv,
+                pinned = preferences.liveTvPinned,
+                onPin = preferences::toggleLiveTvPin,
+            ),
+    )
+
+private fun List<Pair<Any, NavDestination>>.indexOfTab(key: Any) = indexOfFirst { it.first == key }
 
 class MainActivity : ComponentActivity() {
     private var watchIntent by mutableStateOf<Intent?>(null)
@@ -260,7 +284,7 @@ class MainActivity : ComponentActivity() {
             val video =
                 when (back.last()) {
                     is Video -> true
-                    LiveTvPage, is PlexLiveTvPage -> watchingLive
+                    is LiveTvPage -> watchingLive
                     PartyPage -> party?.watching == true
                     else -> false
                 }
@@ -283,6 +307,12 @@ class MainActivity : ComponentActivity() {
                 val feedback = PlayerTheme.feedback
                 var viewerSession by retain(applied) { mutableIntStateOf(applied) }
                 val handoff = retain(applied, viewerSession) { PlayerHandoff() }
+
+                // Until the servers answer, a pinned Live TV holds its place on the bar.
+                fun showsLiveTv(
+                    channels: List<LiveChannel<*>>?,
+                    preferences: HomePreferences,
+                ) = channels?.isNotEmpty() ?: preferences.liveTvPinned || back.any { it is LiveTvPage }
 
                 fun qualityFor(source: PlexServer?) =
                     if (source == null || !autoQuality ||
@@ -319,12 +349,20 @@ class MainActivity : ComponentActivity() {
                         bookmarkRetries.tryEmit(Unit)
                         onDispose { app.jellyfinArtwork = null }
                     }
-                    val tabs =
-                        remember {
-                            allTabs.filterNot { it.first == WatchlistPage }
-                        }
-                    val destinations = remember { tabs.map { it.second } }
                     val homePreferences = rememberHomePreferences(jellyfin.storageId)
+                    val liveChannels = rememberLiveChannels(listOf(jellyfin), video, Jellyfin::liveChannels)
+                    val liveTv = showsLiveTv(liveChannels, homePreferences)
+                    val tabs =
+                        remember(liveTv, homePreferences, homePreferences.liveTvPinned) {
+                            buildList {
+                                for (tab in allTabs) {
+                                    if (tab.first == WatchlistPage) continue
+                                    if (tab.first == DownloadsPage && liveTv) addLiveTv(homePreferences)
+                                    add(tab)
+                                }
+                            }
+                        }
+                    val destinations = remember(tabs) { tabs.map { it.second } }
                     app.SaveLibrary(jellyfin)
                     val select: (Int) -> Unit = { index ->
                         val tab = tabs[index].first
@@ -412,6 +450,12 @@ class MainActivity : ComponentActivity() {
                                         playbackRevision,
                                         { back.add(ShelfPage(it)) },
                                         remember { profiles.takeArrival() },
+                                        HomeLive(
+                                            liveChannels.orEmpty(),
+                                            { channel, day ->
+                                                jellyfin.programmes(channel.id as JellyfinChannelId, day)
+                                            },
+                                        ) { back.add(LiveTvPage(it)) },
                                     ) {
                                         play(it.id, null, it.offsetMs)
                                     }
@@ -434,7 +478,7 @@ class MainActivity : ComponentActivity() {
                                         open,
                                         playbackRevision,
                                         ::mark,
-                                    ) { back.add(LiveTvPage) }
+                                    )
                                 }
                                 entry<Group> { route ->
                                     JellyfinCollection(
@@ -450,13 +494,21 @@ class MainActivity : ComponentActivity() {
                                         if (back.last() === route) playVideo(JellyfinVideo(id, part, ms, queued = true))
                                     }
                                 }
-                                entry<LiveTvPage> {
+                                entry<LiveTvPage> { route ->
                                     LiveTvRoute(
                                         jellyfin,
                                         app.tuners,
+                                        route.channel,
+                                        LiveTvFrame(
+                                            destinations,
+                                            tabs.indexOfTab(LiveTvPage()),
+                                            select,
+                                            onHome = homePreferences::isOnHome,
+                                            toggleHome = homePreferences::toggleOnHome,
+                                        ),
                                         settings.playback,
                                         onVideo = { watchingLive = it },
-                                        onBack = { back.remove(LiveTvPage) },
+                                        onBack = { back.remove(route) },
                                         onRecording = { play(it, null, 0) },
                                     )
                                 }
@@ -484,7 +536,7 @@ class MainActivity : ComponentActivity() {
                                         preview,
                                         play,
                                         downloads,
-                                        { select(3) },
+                                        { select(tabs.indexOfTab(DownloadsPage)) },
                                         playbackRevision,
                                         season = route.season,
                                         preview = route.preview,
@@ -497,7 +549,7 @@ class MainActivity : ComponentActivity() {
                                     DownloadsRoute(
                                         downloads,
                                         destinations,
-                                        3,
+                                        tabs.indexOfTab(DownloadsPage),
                                         select,
                                         jellyfin::checkViewer,
                                         onConnect = {
@@ -588,8 +640,9 @@ class MainActivity : ComponentActivity() {
                         null
                     }
                 val browsing = back.last() is HomeSession || back.last() == Library || back.last() == Search
-                LaunchedEffect(directory, probes, browsing) {
-                    if (directory == null || !browsing) return@LaunchedEffect
+                val listsServers = browsing || (back.last() is LiveTvPage && !watchingLive)
+                LaunchedEffect(directory, probes, listsServers) {
+                    if (directory == null || !listsServers) return@LaunchedEffect
                     repeatOnLifecycle(Lifecycle.State.RESUMED) {
                         var except =
                             connected.takeIf {
@@ -754,11 +807,21 @@ class MainActivity : ComponentActivity() {
                 val homePreferences = rememberHomePreferences(cached?.storageId ?: connected?.storageId ?: storageId)
                 val activeParty = party?.takeIf { it.active }
                 val partyLabel = party?.label
+                val liveSources = listing?.shelf(null)?.sources?.map { it.server } ?: listOfNotNull(connected)
+                val liveChannels = rememberLiveChannels(liveSources, video) { it.liveTv.channels() }
+                val liveTv = showsLiveTv(liveChannels, homePreferences)
                 val catalogTabs =
-                    remember(homePreferences.showWatchlist, partyLabel) {
+                    remember(
+                        homePreferences,
+                        homePreferences.showWatchlist,
+                        homePreferences.liveTvPinned,
+                        liveTv,
+                        partyLabel,
+                    ) {
                         buildList {
                             for (tab in allTabs) {
                                 if (tab.first == WatchlistPage && !homePreferences.showWatchlist) continue
+                                if (tab.first == DownloadsPage && liveTv) addLiveTv(homePreferences)
                                 if (tab.first == SettingsPage && partyLabel != null) {
                                     add(PartyPage to NavDestination(partyLabel, PlayerIcons.Party))
                                 }
@@ -843,6 +906,17 @@ class MainActivity : ComponentActivity() {
                                         preferences = homePreferences,
                                         shelf = shelf,
                                         servers = filter,
+                                        live =
+                                            HomeLive(
+                                                liveChannels.orEmpty().filter { channel ->
+                                                    cardServer(channel.plex.storageId) != null
+                                                },
+                                                { channel, day ->
+                                                    val source =
+                                                        resolve(channel.plex.storageId) ?: throw PlexSignInRequired()
+                                                    source.liveTv.programmes(channel.plex, day)
+                                                },
+                                            ) { back.add(LiveTvPage(it)) },
                                         onOpen = { destination ->
                                             val source = cardServer(destination.sourceId)
                                             actions.whenConnected(source, cached) { active ->
@@ -906,12 +980,20 @@ class MainActivity : ComponentActivity() {
                                     onOpen = ::open,
                                     servers = filter,
                                     onWatchChange = ::setWatched,
-                                    onLiveTv = { back.add(PlexLiveTvPage(it.storageId)) },
                                 )
                             }
-                            entry<PlexLiveTvPage> { route ->
+                            entry<LiveTvPage> { route ->
                                 LiveTvRoute(
-                                    routeServer(route, route.sourceId) ?: return@entry,
+                                    (shelf ?: PlexShelf(server())).sources,
+                                    route.channel,
+                                    LiveTvFrame(
+                                        catalogDestinations,
+                                        catalogTabs.indexOfTab(LiveTvPage()),
+                                        selectCatalogTab,
+                                        filter,
+                                        homePreferences::isOnHome,
+                                        homePreferences::toggleOnHome,
+                                    ),
                                     settings.playback,
                                     onVideo = { watchingLive = it },
                                     onBack = { back.remove(route) },
@@ -933,7 +1015,7 @@ class MainActivity : ComponentActivity() {
                                 WatchlistRoute(
                                     server(),
                                     catalogDestinations,
-                                    4,
+                                    catalogTabs.indexOfTab(WatchlistPage),
                                     selectCatalogTab,
                                 ) { open(server(), it) }
                             }
@@ -941,7 +1023,7 @@ class MainActivity : ComponentActivity() {
                                 DownloadsRoute(
                                     downloads,
                                     catalogDestinations,
-                                    3,
+                                    catalogTabs.indexOfTab(DownloadsPage),
                                     selectCatalogTab,
                                     checkServer = { session.server(storageId).sections() },
                                     onPlay = { play(LocalPlayer(it), resolve(storageId)) },

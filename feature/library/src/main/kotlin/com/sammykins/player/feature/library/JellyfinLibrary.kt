@@ -23,7 +23,6 @@ import com.sammykins.player.jellyfin.LibraryListing
 import com.sammykins.player.jellyfin.browseSections
 import com.sammykins.player.jellyfin.groupSize
 import com.sammykins.player.jellyfin.libraryChoices
-import com.sammykins.player.jellyfin.liveChannels
 import com.sammykins.player.jellyfin.watchSeasons
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.LibraryQuery
@@ -189,7 +188,6 @@ fun JellyfinLibrary(
     open: (Destination) -> Unit,
     playbackRevision: Int,
     onWatchChange: suspend (Title, Boolean) -> Unit,
-    onLiveTv: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val model = viewModel(key = server.storageId) { JellyfinLibraryModel(server, context) }
@@ -213,7 +211,6 @@ fun JellyfinLibrary(
         refresh = refreshAction("library") { model.refresh().join() },
         onApply = model::applyQuery,
         onHold = { held = it },
-        onLiveTv = liveEntry(server, onLiveTv) { server.liveChannels().isNotEmpty() },
         choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
     ) { title ->
         title.destination?.let {

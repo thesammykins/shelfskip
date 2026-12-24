@@ -374,6 +374,7 @@ private fun MoreTouchPreview(
         Panel(level = PanelLevel.High) {
             MoreRows(
                 listOf(
+                    NavDestination("Live TV", PlayerIcons.LiveTv, pinned = true, onPin = {}),
                     NavDestination("Downloads", PlayerIcons.Download),
                     NavDestination("Watchlist", PlayerIcons.Bookmark),
                     NavDestination("Profiles", PlayerIcons.Account),
@@ -396,11 +397,12 @@ private fun MoreRemotePreview(
         Panel(Modifier.fillMaxSize(), level = PanelLevel.High) {
             MoreRows(
                 listOf(
+                    NavDestination("Live TV", PlayerIcons.LiveTv, onPin = {}),
                     NavDestination("Downloads", PlayerIcons.Download),
                     NavDestination("Profiles", PlayerIcons.Account),
                     NavDestination("Settings", PlayerIcons.Settings),
                 ),
-                selected = 2,
+                selected = 3,
                 onSelect = {},
             )
         }

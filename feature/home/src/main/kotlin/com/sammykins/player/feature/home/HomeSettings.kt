@@ -3,6 +3,7 @@ package com.sammykins.player.feature.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -107,13 +108,13 @@ internal fun HomeSettings(
                 PlayerButton(ButtonAction("Back", onClose, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
                 PlayerText("Home shelves", Modifier.weight(1f), style = PlayerTheme.type.headline)
                 val before = undo
-                if (before != null || layout != HomeLayout()) {
+                if (before != null || layout != layout.cleared()) {
                     // One button, so the remote stays on it when it changes.
                     ToolbarButton(
                         if (before == null) PlayerIcons.StartOver else PlayerIcons.Undo,
                         null,
                         {
-                            update(before ?: HomeLayout())
+                            update(before ?: layout.cleared())
                             if (before == null) undo = layout
                             open = null
                         },
@@ -136,7 +137,8 @@ internal fun HomeSettings(
                     onOpen = { id ->
                         val shelf = layout.shelf(id)
                         if (!shelf.visible) change(shelf.copy(visible = true))
-                        open = id.takeIf { open != id }
+                        // Channels have one card shape, and the guide chooses them.
+                        open = id.takeIf { open != id && id != LIVE_TV }
                     },
                     onClose = { open = null },
                     onArrange = { update(preferences.layout.arranged(it)) },
@@ -149,7 +151,7 @@ internal fun HomeSettings(
                             names.getValue(id),
                             order,
                             shelf.wide,
-                            names.keys.indexOf(id),
+                            if (id == LIVE_TV) null else names.keys.indexOf(id),
                             Modifier.alpha(if (shelf.visible) 1f else 0.5f),
                         )
                     },
@@ -191,7 +193,7 @@ private fun Modifier.keepHeight(): Modifier {
     }
 }
 
-private val Shelf.isLibrary get() = id != CONTINUE_WATCHING && id != NEXT_UP && id != WATCHLIST
+private val Shelf.isLibrary get() = id != CONTINUE_WATCHING && id != NEXT_UP && id != WATCHLIST && id != LIVE_TV
 
 private val ShelfOrder.icon: ImageVector
     get() =
@@ -287,13 +289,13 @@ private val samples =
         R.drawable.shelf_5,
     )
 
-/** The pictures show the card shape. They start at [first], so neighbours differ. */
+/** The pictures show the card shape. They start at [first], so neighbours differ. Live TV has none. */
 @Composable
 private fun ShelfLabel(
     name: String,
     order: String?,
     wide: Boolean,
-    first: Int,
+    first: Int?,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier) {
@@ -308,7 +310,11 @@ private fun ShelfLabel(
                 92.dp
             }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (pictures > 0.dp) {
+            if (first == null) {
+                Box(Modifier.width(pictures).height(44.dp), contentAlignment = Alignment.Center) {
+                    PlayerIcon(PlayerIcons.LiveTv, null, Modifier.size(28.dp))
+                }
+            } else if (pictures > 0.dp) {
                 Row(
                     Modifier
                         .width(pictures)

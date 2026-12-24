@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -31,6 +31,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -102,17 +104,29 @@ internal fun MoreRows(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         destinations.forEachIndexed { index, destination ->
-            NavItem(
-                destination,
-                selected = index == selected,
-                onClick = { onSelect(index) },
-                labelled = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .then(if (index == initial) Modifier.focusRequester(focus) else Modifier),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NavItem(
+                    destination,
+                    selected = index == selected,
+                    onClick = { onSelect(index) },
+                    labelled = true,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .then(if (index == initial) Modifier.focusRequester(focus) else Modifier),
+                )
+                destination.onPin?.let { pin ->
+                    ToolbarButton(
+                        if (destination.pinned) PlayerIcons.Pin else PlayerIcons.PinOutline,
+                        label = null,
+                        onClick = pin,
+                        modifier = Modifier.semantics { toggleableState = ToggleableState(destination.pinned) },
+                        contentDescription = "Keep ${destination.label} on the menu bar",
+                        cue = Cue.Tap,
+                    )
+                }
+            }
         }
     }
     LaunchedEffect(initial) { focus.requestFocus() }

@@ -27,8 +27,20 @@ internal class TunerSession(
     private var playing: JsonObject? = null
     private var released = false
 
+    /** Jellyfin has ended this session. The stream stops too, unless someone else is watching the channel. */
+    @Volatile
+    var lost = false
+        private set
+
     /** The stop may have arrived. Saved before sending it, in case the app ends before the reply. */
     private var stopped = false
+
+    /**
+     * Whether the socket outlived the last check-in. If a check-in arrives after Jellyfin has ended the session, Jellyfin
+     * starts it again and says it holds the stream, but its place has already gone.
+     */
+    @Volatile
+    private var outlived = CompletableFuture.completedFuture(true)
 
     /**
      * Jellyfin releases the tuner by itself when this socket closes, as it does when Android ends the app. Its first
@@ -76,7 +88,7 @@ internal class TunerSession(
         }
     }
 
-    fun close() = tuners.releases(server).release(::release)
+    fun close() = tuners.releases(server).release { release() }
 
     /** The stream never opened. */
     fun abandon() {
@@ -84,13 +96,29 @@ internal class TunerSession(
     }
 
     /** False when the server can't be reached or may not have received the stop. */
-    @Synchronized
     private fun release(): Boolean {
-        released = true
+        // No check-in starts after this. The last one's answer needs the lock free to get here.
+        val last =
+            synchronized(this) {
+                released = true
+                outlived
+            }
+        val held =
+            try {
+                last.get(5, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                true
+            }
+        return release(held)
+    }
+
+    /** [held] is false when Jellyfin has already given up this session's place. */
+    @Synchronized
+    private fun release(held: Boolean): Boolean {
         try {
             // Jellyfin ended a session it doesn't list, or has restarted. By now the same stream ID can be someone else's.
             val session = server.session(device)
-            if (session != null && (holds(session) || !stopped)) {
+            if (session != null && (holds(session) || !stopped) && held) {
                 // An idle session keeps its hold after Jellyfin forgets what it plays. Starting again adds no other.
                 if (!holds(session)) start()
                 stop()
@@ -130,36 +158,67 @@ internal class TunerSession(
                 put("device", device.id)
                 put("playing", checkNotNull(playing))
                 put("stopped", stopped)
+                put("outlived", outlived.getNow(false))
             },
         )
 
-    /** Jellyfin asks about every 50 seconds. It drops a silent socket after 60, and an idle session after 5 minutes. */
+    /**
+     * Jellyfin asks about every 50 seconds. It drops a silent socket after 60, and an idle session after 5 minutes. It
+     * answers a KeepAlive with its own, so check in first: the answer shows the check-in reached a live session.
+     */
     override fun onMessage(
         webSocket: WebSocket,
         text: String,
     ) {
-        if ("ForceKeepAlive" !in text) return
-        attached.complete(Unit)
-        webSocket.send("""{"MessageType":"KeepAlive"}""")
-        checkIn()
+        if ("ForceKeepAlive" in text) {
+            attached.complete(Unit)
+            checkIn()
+            webSocket.send("""{"MessageType":"KeepAlive"}""")
+        } else if ("KeepAlive" in text && outlived.complete(true)) {
+            settle()
+        }
+    }
+
+    @Synchronized
+    private fun settle() {
+        if (!released) save()
     }
 
     @Synchronized
     private fun checkIn() {
-        if (released) return
+        val playing = playing
+        if (released || playing == null) return
+        outlived = CompletableFuture()
+        save()
         try {
-            server.postOnce("Sessions/Playing/Progress", playing ?: return, device)
+            server.postOnce("Sessions/Playing/Progress", playing, device)
+        } catch (_: NotSent) {
+            outlived.complete(true)
+            save()
         } catch (_: IOException) {
             // The next one is due well inside the five minutes.
         }
+    }
+
+    override fun onClosing(
+        webSocket: WebSocket,
+        code: Int,
+        reason: String,
+    ) {
+        webSocket.close(1000, null)
+        gone()
     }
 
     override fun onFailure(
         webSocket: WebSocket,
         t: Throwable,
         response: Response?,
-    ) {
-        attached.complete(Unit)
+    ) = gone()
+
+    // A socket that was refused was never holding the stream.
+    private fun gone() {
+        if (!attached.complete(Unit)) lost = true
+        outlived.complete(false)
     }
 
     companion object {
@@ -176,6 +235,7 @@ internal class TunerSession(
             return TunerSession(server, tuners, name, SessionDevice(device)).also {
                 it.playing = playing
                 it.stopped = saved["stopped"] != JsonPrimitive(false)
+                it.outlived = CompletableFuture.completedFuture(saved["outlived"] != JsonPrimitive(false))
             }
         }
     }

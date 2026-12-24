@@ -20,8 +20,12 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LiveChannel
+import com.sammykins.player.model.Programme
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.plex.PlexChannelId
+import java.time.Instant
 
 // Made-up titles: no names from a real library.
 private val sampleHubs =
@@ -98,11 +102,14 @@ private fun HomePreview(
     input: Input = Input.Remote,
     servers: ServerFilter? = null,
     grid: Boolean = false,
+    live: LiveShelf? = null,
+    destinations: List<NavDestination> = sampleDestinations,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
         HomeScreen(
-            state = state,
-            destinations = sampleDestinations,
+            state = state.withLive(live),
+            live = live,
+            destinations = destinations,
             selected = 0,
             onSelect = {},
             onRetry = {},
@@ -157,6 +164,53 @@ private fun OfflineSelectionPreview() =
 private fun HomeHubsPreview(
     @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
 ) = HomePreview(HomeState.Hubs(sampleHubs), scene.profile, scene.layout)
+
+private val airingAt = Instant.ofEpochSecond(1_767_640_320)
+
+private fun sampleChannels(listed: Boolean = true): LiveShelf {
+    val shows = mapOf("Coral" to "Estuary", "Range" to "The Coast Road and Everything Beyond It")
+    val channels =
+        shows.keys.mapIndexed { i, name -> LiveChannel(PlexChannelId("a", 1, name), listOf("71", "83")[i], name) }
+    val programmes =
+        channels.associate {
+            it.key to
+                Programme(it.id, "p", shows.getValue(it.name), airingAt.minusSeconds(720), airingAt.plusSeconds(1080))
+        }
+    return LiveShelf(channels, { airingAt }, { programmes[it].takeIf { listed } }) {}
+}
+
+private val pinnedDestinations =
+    sampleDestinations.toMutableList().apply {
+        add(3, NavDestination("Live TV", PlayerIcons.LiveTv, pinned = true, onPin = {}))
+    }
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun HomeLivePreview(
+    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+) = HomePreview(
+    HomeState.Hubs(sampleHubs),
+    scene.profile,
+    scene.layout,
+    restore = ShelfPosition(LIVE_TV, "a/1/Coral", 0),
+    live = sampleChannels(),
+    destinations = pinnedDestinations,
+)
+
+@Preview(device = "id:pixel_9")
+@Preview(widthDp = 360, heightDp = 720, fontScale = 1.6f)
+@Composable
+private fun HomeLivePhonePreview() =
+    HomePreview(
+        HomeState.Empty,
+        input = Input.Touch,
+        live = sampleChannels(),
+        destinations = pinnedDestinations,
+    )
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun HomeLiveUnlistedPreview() = HomePreview(HomeState.Empty, live = sampleChannels(listed = false))
 
 @Preview(device = "id:tv_1080p")
 @Composable
@@ -275,7 +329,7 @@ private fun ShelfEditor(
                     if (library ==
                         null
                     ) {
-                        playlistHubs
+                        playlistHubs.withLive(sampleChannels())
                     } else {
                         libraries.map { (id, name) -> Hub(id, name, emptyList()) }
                     },

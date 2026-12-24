@@ -48,6 +48,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,7 +99,8 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
-// Home, Library and Search always lead the catalogue. Keep the provider's original indices for routing.
+// Home, Library and Search always lead the catalogue, and pinned destinations follow them. Keep the provider's
+// original indices for routing.
 private const val MORE_INDEX = 3
 private val More = NavDestination("More", PlayerIcons.More)
 
@@ -112,12 +114,14 @@ fun ScreenShell(
     content: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val bar = remember(destinations) { destinations.indices.filter { it < MORE_INDEX || destinations[it].pinned } }
     val tabs =
         remember(destinations) {
-            if (destinations.size > MORE_INDEX) destinations.take(MORE_INDEX) + More else destinations
+            bar.map(destinations::get) + listOfNotNull(More.takeIf { destinations.size > MORE_INDEX })
         }
-    NavigationShell(tabs, selected.coerceAtMost(MORE_INDEX), { index ->
-        if (index == MORE_INDEX) expanded = true else onSelect(index)
+    val current = bar.indexOf(selected).takeIf { it >= 0 } ?: tabs.lastIndex
+    NavigationShell(tabs, current, { index ->
+        if (index in bar.indices) onSelect(bar[index]) else expanded = true
     }, selectedFocus, modifier, content)
     if (expanded && destinations.size > MORE_INDEX) {
         MoreMenu(
@@ -157,38 +161,40 @@ private fun NavigationShell(
         if (!currentFocused) selectedFocus.requestFocus()
     }
     // The rail names the focused destination beside itself, so it tracks which one that is and where it sits.
-    var focusedNav by remember(destinations.size) { mutableStateOf<Int?>(null) }
-    val navPlaces = remember(destinations.size) { arrayOfNulls<LayoutCoordinates>(destinations.size) }
+    var focusedNav by remember { mutableStateOf<String?>(null) }
+    val navPlaces = remember { mutableMapOf<String, LayoutCoordinates>() }
     val nav: @Composable (Boolean) -> Unit = { labelled ->
         destinations.forEachIndexed { index, destination ->
-            NavItem(
-                destination,
-                selected = index == selected,
-                onClick = { onSelect(index) },
-                labelled = labelled,
-                modifier =
-                    (
-                        if (index == selected) {
-                            Modifier.focusRequester(selectedFocus).onFocusChanged { currentFocused = it.isFocused }
-                        } else {
-                            Modifier
-                        }
-                    ).onFocusChanged {
-                        if (it.isFocused) {
-                            focusedNav = index
-                        } else if (focusedNav == index) {
-                            focusedNav = null
-                        }
-                    }.onPlaced { navPlaces[index] = it },
-            )
+            val label = destination.label
+            // Pinning adds an item before More. More keeps the focus it had.
+            key(label) {
+                NavItem(
+                    destination,
+                    selected = index == selected,
+                    onClick = { onSelect(index) },
+                    labelled = labelled,
+                    modifier =
+                        (
+                            if (index == selected) {
+                                Modifier.focusRequester(selectedFocus).onFocusChanged { currentFocused = it.isFocused }
+                            } else {
+                                Modifier
+                            }
+                        ).onFocusChanged {
+                            if (it.isFocused) {
+                                focusedNav = label
+                            } else if (focusedNav == label) {
+                                focusedNav = null
+                            }
+                        }.onPlaced { navPlaces[label] = it },
+                )
+            }
         }
     }
     val rail: @Composable () -> Unit = {
         NavRail(
             focused =
-                focusedNav?.let { index ->
-                    navPlaces[index]?.let { destinations[index].label to it }
-                },
+                focusedNav?.let { label -> navPlaces[label]?.let { label to it } },
             modifier = navModifier,
         ) { nav(false) }
     }

@@ -147,6 +147,8 @@ object PlayerIcons {
             "Chapters and info",
             "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z",
         )
+    val HomeOutline =
+        icon("Not on Home", "M12,5.69l5,4.5V18h-2v-6H9v6H7v-7.81l5,-4.5M12,3L2,12h3v8h6v-6h2v6h6v-8h3L12,3z")
     val Home = icon("Home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
     val Party =
         icon(
@@ -169,6 +171,25 @@ object PlayerIcons {
         )
     val Download = icon("Download", "M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z")
     val BookmarkAdd = icon("Add to Watchlist", "M5 3h9v2H7v13l5-2 5 2v-8h2v11l-7-3-7 3zM18 1h2v3h3v2h-3v3h-2V6h-3V4h3z")
+    val LiveTv =
+        icon(
+            "Live TV",
+            "M21,6h-7.59l3.29,-3.29L16,2l-4,4 -4,-4 -0.71,0.71L10.59,6H3c-1.1,0 -2,0.89 -2,2v12c0,1.1 0.9,2 2,2h18" +
+                "c1.1,0 2,-0.9 2,-2V8c0,-1.11 -0.9,-2 -2,-2zM21,20H3V8h18v12zM9,10v8l7,-4z",
+        )
+    val Pin =
+        icon(
+            "Pinned",
+            "M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2" +
+                "h5.97v7l1,1 1,-1v-7H19v-2C17.34,12 16,10.66 16,9z",
+        )
+    val PinOutline =
+        icon(
+            "Not pinned",
+            "M14,4v5c0,1.12 0.37,2.16 1,3H9c0.65,-0.86 1,-1.9 1,-3V4h4M17,2H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5" +
+                "c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3V4h1c0.55,0 1,-0.45 1,-1" +
+                "S17.55,2 17,2z",
+        )
     val Bookmark = icon("On Watchlist", "M5 3h14v18l-7-3-7 3z")
     val BookmarkPending = icon("Checking Watchlist", "M5 3h14v18l-7-3-7 3zM7 5v13l5-2 5 2V5z")
     val BookmarkError = icon("Check Watchlist again", "M5 3h14v18l-7-3-7 3zM11 6v6h2V6zM11 13v2h2v-2z")

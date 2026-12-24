@@ -493,7 +493,6 @@ fun LibraryRoute(
     onSelect: (Int) -> Unit,
     onOpen: (PlexServer, Destination) -> Unit,
     servers: ServerFilter? = null,
-    onLiveTv: ((PlexServer) -> Unit)? = null,
     onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -543,10 +542,6 @@ fun LibraryRoute(
         onHold = { held = it },
         choices = model.server::libraryChoices,
         servers = servers,
-        onLiveTv =
-            shelf.sources.singleOrNull()?.server?.let { server ->
-                liveEntry(server, onLiveTv?.let { open -> { open(server) } }) { server.liveTv.channels().isNotEmpty() }
-            },
     ) { title ->
         title.destination?.let {
             val source = shelf.server(title.source?.storageId) ?: return@let
@@ -554,27 +549,6 @@ fun LibraryRoute(
             onOpen(source, it)
         }
     }
-}
-
-@Composable
-internal fun liveEntry(
-    server: Any,
-    open: (() -> Unit)?,
-    available: () -> Boolean,
-): (() -> Unit)? {
-    if (open == null) return null
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val probe by rememberUpdatedState(available)
-    var visible by remember(server) { mutableStateOf(false) }
-    LaunchedEffect(server, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                visible = withContext(Dispatchers.IO) { runCatching(probe).getOrDefault(false) }
-                delay(60_000)
-            }
-        }
-    }
-    return open.takeIf { visible }
 }
 
 @Composable
@@ -596,7 +570,6 @@ internal fun LibraryScreen(
     onHold: (Title) -> Unit = {},
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
     servers: ServerFilter? = null,
-    onLiveTv: (() -> Unit)? = null,
     onOpenTitle: (Title) -> Unit,
 ) {
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
@@ -640,13 +613,7 @@ internal fun LibraryScreen(
                 }
 
                 LibraryState.NoLibraries -> {
-                    if (onLiveTv == null) {
-                        CatalogMessage("No movie or TV libraries on this server.")
-                    } else {
-                        val first = remember { FocusRequester() }
-                        PlayerButton(ButtonAction("Live TV", onLiveTv, primary = true), Modifier.focusRequester(first))
-                        LaunchedEffect(Unit) { first.requestFocus() }
-                    }
+                    CatalogMessage("No movie or TV libraries on this server.")
                 }
 
                 LibraryState.Error -> {
@@ -663,15 +630,6 @@ internal fun LibraryScreen(
                     val restoreId = titles.getOrNull(restoreIndex)?.cardId
                     var initialFocusSet by remember { mutableStateOf(false) }
                     val sections = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex)
-                    val live = onLiveTv != null
-                    LaunchedEffect(live) {
-                        // The async probe inserts a chip before the keyed section anchored at the start.
-                        if (live && sectionIndex == 0 && sections.firstVisibleItemIndex <= 1 &&
-                            sections.firstVisibleItemScrollOffset == 0 && !sections.isScrollInProgress
-                        ) {
-                            sections.scrollToItem(0)
-                        }
-                    }
                     val page = state.page
                     val feedback = PlayerTheme.feedback
                     LazyRow(
@@ -681,9 +639,6 @@ internal fun LibraryScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                         modifier = Modifier.frostedEdges(sections).focusGroup(),
                     ) {
-                        if (onLiveTv != null) {
-                            item { FilterChip("Live TV", selected = false, onClick = onLiveTv) }
-                        }
                         items(state.sections, key = { it.id }) { section ->
                             FilterChip(
                                 section.name,

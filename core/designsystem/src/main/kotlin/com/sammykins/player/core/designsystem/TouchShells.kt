@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,17 +116,17 @@ internal fun TouchScreenShell(
         BoxWithConstraints(frame) {
             // A taskbar or Quest's Now Playing strip can leave less room than the window reports.
             val compact = useBottomBar(maxWidth, maxHeight)
-            val requesters = remember(destinations.size) { List(destinations.size) { FocusRequester() } }
-            var focused by remember { mutableStateOf<Int?>(null) }
+            val requesters = remember { mutableMapOf<String, FocusRequester>() }
+            var focused by remember { mutableStateOf<String?>(null) }
             // Capture focus before the old bar or rail leaves composition. The page keeps its own focus.
             val restore = remember(compact) { focused }
-            LaunchedEffect(compact) { restore?.let { requesters.getOrNull(it)?.requestFocus() } }
+            LaunchedEffect(compact) { restore?.let { requesters[it]?.requestFocus() } }
 
-            fun navigationFocus(index: Int) =
-                Modifier.focusRequester(requesters[index]).onFocusChanged {
+            fun navigationFocus(label: String) =
+                Modifier.focusRequester(requesters.getOrPut(label) { FocusRequester() }).onFocusChanged {
                     if (it.isFocused) {
-                        focused = index
-                    } else if (focused == index) {
+                        focused = label
+                    } else if (focused == label) {
                         focused = null
                     }
                 }
@@ -143,18 +144,20 @@ internal fun TouchScreenShell(
                     page(Modifier.weight(1f).fillMaxWidth())
                     ShortNavigationBar(containerColor = Color.Transparent) {
                         destinations.forEachIndexed { index, destination ->
-                            ShortNavigationBarItem(
-                                modifier = navigationFocus(index),
-                                selected = index == selected,
-                                onClick = { select(index) },
-                                icon = {
-                                    Icon(
-                                        destination.icon,
-                                        contentDescription = if (iconsOnly) destination.label else null,
-                                    )
-                                },
-                                label = label(destination.label),
-                            )
+                            key(destination.label) {
+                                ShortNavigationBarItem(
+                                    modifier = navigationFocus(destination.label),
+                                    selected = index == selected,
+                                    onClick = { select(index) },
+                                    icon = {
+                                        Icon(
+                                            destination.icon,
+                                            contentDescription = if (iconsOnly) destination.label else null,
+                                        )
+                                    },
+                                    label = label(destination.label),
+                                )
+                            }
                         }
                     }
                 }
@@ -162,14 +165,16 @@ internal fun TouchScreenShell(
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(colors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent)) {
                         destinations.forEachIndexed { index, destination ->
-                            WideNavigationRailItem(
-                                modifier = navigationFocus(index),
-                                selected = index == selected,
-                                onClick = { select(index) },
-                                icon = { Icon(destination.icon, if (iconsOnly) destination.label else null) },
-                                label = label(destination.label),
-                                railExpanded = false,
-                            )
+                            key(destination.label) {
+                                WideNavigationRailItem(
+                                    modifier = navigationFocus(destination.label),
+                                    selected = index == selected,
+                                    onClick = { select(index) },
+                                    icon = { Icon(destination.icon, if (iconsOnly) destination.label else null) },
+                                    label = label(destination.label),
+                                    railExpanded = false,
+                                )
+                            }
                         }
                     }
                     page(Modifier.weight(1f).fillMaxSize())

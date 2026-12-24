@@ -114,6 +114,7 @@ fun JellyfinHome(
     playbackRevision: Int,
     onSeeAll: (Hub) -> Unit,
     arrival: HomeArrival? = null,
+    live: HomeLive? = null,
     onResume: (Title) -> Unit,
 ) {
     val model = viewModel(key = server.storageId) { JellyfinHomeModel() }
@@ -122,14 +123,16 @@ fun JellyfinHome(
     LaunchedEffect(server, retry, playbackRevision) { model.refresh(server, layout) }
     val state = model.state
     val shelves = model.shelves
-    LaunchedEffect(preferences, shelves) {
-        if (shelves.isNotEmpty()) preferences.discover(shelves)
+    val channels = rememberLiveShelf(live, layout)
+    LaunchedEffect(preferences, shelves, channels) {
+        if (shelves.isNotEmpty() || channels != null) preferences.discover(shelves.withLive(channels))
     }
+    val all = remember(state, channels) { state.withLive(channels) }
     val display =
-        remember(state, layout) {
-            if (state !is HomeState.Hubs) return@remember state
+        remember(all, layout) {
+            if (all !is HomeState.Hubs) return@remember all
             val visible =
-                layout.display(state.hubs).map { hub ->
+                layout.display(all.hubs).map { hub ->
                     // A series poster can carry lettering that the wide hero crops behind Resume.
                     if (hub.id == CONTINUE_WATCHING && layout.shelf(hub.id).wide) {
                         hub.copy(titles = hub.titles.map { it.copy(poster = null) })
@@ -171,9 +174,14 @@ fun JellyfinHome(
             layout = layout,
             emptyMessage =
                 "Choose Home shelves in More → Settings → Appearance.".takeIf {
-                    state is HomeState.Hubs || shelves.any { layout.shelf(it.id).order == ShelfOrder.Unwatched }
+                    all is HomeState.Hubs || shelves.any { layout.shelf(it.id).order == ShelfOrder.Unwatched }
                 },
             firstFrame = frame,
+            live = channels,
+            onWatch = { channel, card ->
+                model.returnTo = card
+                channels?.onWatch?.invoke(channel)
+            },
         )
     }
 }

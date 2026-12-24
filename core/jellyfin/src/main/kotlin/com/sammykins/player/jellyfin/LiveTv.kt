@@ -157,6 +157,7 @@ class JellyfinLiveStream internal constructor(
     private val tuner: TunerSession,
 ) : Closeable {
     val calls get() = server.calls
+    val lost get() = tuner.lost
     val url =
         server.url(
             "Videos/$item/stream",

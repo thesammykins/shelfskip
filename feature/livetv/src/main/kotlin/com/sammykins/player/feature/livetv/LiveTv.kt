@@ -3,25 +3,21 @@ package com.sammykins.player.feature.livetv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,20 +31,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
-import com.sammykins.player.core.designsystem.FilterChip
+import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.Loading
-import com.sammykins.player.core.designsystem.MediaProgress
+import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.jellyfin.Jellyfin
@@ -57,45 +52,71 @@ import com.sammykins.player.jellyfin.JellyfinTimer
 import com.sammykins.player.jellyfin.RecordingRule
 import com.sammykins.player.jellyfin.Tuners
 import com.sammykins.player.jellyfin.canDeleteRecording
-import com.sammykins.player.model.Programme
+import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.playback.PlaybackOutput
-import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.PlexSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+/** Where the guide sits in the app: the menu around it and the channels already on Home. */
+@Immutable
+class LiveTvFrame(
+    val destinations: List<NavDestination>,
+    val selected: Int,
+    val onSelect: (Int) -> Unit,
+    val servers: ServerFilter? = null,
+    val onHome: (LiveChannel<*>) -> Boolean,
+    val toggleHome: (LiveChannel<*>) -> Unit,
+)
+
+/** [start] is a channel chosen on Home. It plays at once, and Back leaves instead of opening the guide. */
 @Composable
 fun LiveTvRoute(
-    server: PlexServer,
+    sources: List<PlexSource>,
+    start: LiveChannel<*>?,
+    frame: LiveTvFrame,
     output: PlaybackOutput,
     onVideo: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
-    val model = viewModel(key = server.storageId) { LiveTvModel(server) }
-    LiveTv(model, output, onVideo, onBack, null, {})
+    var watching by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(start) }
+    var shown by remember { mutableStateOf(sources) }
+    // Another server coming or going rebuilds the guide, but never interrupts a channel.
+    LaunchedEffect(sources, watching) { if (!watching) shown = sources }
+    val connections = shown.joinToString(":") { "${it.server.storageId}:${System.identityHashCode(it.server)}" }
+    val model = viewModel(key = connections) { LiveTvModel(shown, opening) }
+    LiveTv(model, frame, output, {
+        watching = it
+        onVideo(it)
+        if (!it) opening = null
+    }, onBack, null, {})
 }
 
 @Composable
 fun LiveTvRoute(
     server: Jellyfin,
     tuners: Tuners,
+    start: LiveChannel<*>?,
+    frame: LiveTvFrame,
     output: PlaybackOutput,
     onVideo: (Boolean) -> Unit,
     onBack: () -> Unit,
     onRecording: (String) -> Unit,
 ) {
-    val model = viewModel(key = server.storageId) { LiveTvModel(server, tuners) }
-    LiveTv(model, output, onVideo, onBack, server, onRecording)
+    val model = viewModel(key = server.storageId) { LiveTvModel(server, tuners, start) }
+    LiveTv(model, frame, output, onVideo, onBack, server, onRecording)
 }
 
 @Composable
 private fun LiveTv(
     model: LiveTvModel,
+    frame: LiveTvFrame,
     output: PlaybackOutput,
     onVideo: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -117,9 +138,10 @@ private fun LiveTv(
     val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
     if (page is TvPage.Watch) {
         val station = page.station
-        DisposableEffect(onVideo) {
-            onVideo(true)
-            onDispose { onVideo(false) }
+        val report by rememberUpdatedState(onVideo)
+        DisposableEffect(Unit) {
+            report(true)
+            onDispose { report(false) }
         }
         LaunchedEffect(station, today) { model.load(station, today) }
         val show = model.listings(station, today)?.firstOrNull { it.airing(now) }
@@ -132,7 +154,7 @@ private fun LiveTv(
             } else {
                 null
             }
-        LivePlayer(station, model.tuner, output, show?.title, record, prompt != null, back)
+        LivePlayer(station, model.tuner, output, show?.title, record, prompt != null, model::changeChannel, back)
     }
     if (prompt != null) {
         RecordingQuestion(
@@ -149,31 +171,38 @@ private fun LiveTv(
     }
     when (page) {
         TvPage.Loading -> {
-            WaitForTv()
+            if (model.opening) WaitForTv() else Framed(frame) { Loading() }
         }
 
         TvPage.Unavailable -> {
-            TvMessage("Server unavailable", "Live TV", back, listOf(ButtonAction("Try again", model::refresh)))
+            Framed(frame) { CatalogMessage("Can’t reach the server.", retry = model::refresh) }
+        }
+
+        TvPage.Empty -> {
+            Framed(frame) { CatalogMessage("No channels on this server.") }
         }
 
         is TvPage.Guide -> {
-            val date = if (model.tomorrow) today.plusDays(1) else today
-            TvGuide(
-                page.stations,
-                now,
-                model.tomorrow,
-                timers,
-                model.restoreStation,
-                model.restoreShow,
-                { station ->
-                    LaunchedEffect(station, date) { model.load(station, date) }
-                    model.listings(station, date)
-                },
-                model::day,
-                model::select,
-                model::saved,
-                back,
-            )
+            val tomorrow = today.plusDays(1)
+            Framed(frame) {
+                TvGuide(
+                    page.stations,
+                    now,
+                    model.place,
+                    timers,
+                    { station ->
+                        model.listings(station, today)?.let { it + model.listings(station, tomorrow).orEmpty() }
+                    },
+                    { station, later ->
+                        model.load(station, today)
+                        if (later) model.load(station, tomorrow)
+                    },
+                    model::select,
+                    model::saved,
+                    frame.onHome,
+                    frame.toggleHome,
+                )
+            }
         }
 
         is TvPage.Saved -> {
@@ -213,6 +242,12 @@ private fun Instant.dateTime(): String =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).format(atZone(ZoneId.systemDefault()))
 
 @Composable
+internal fun Framed(
+    frame: LiveTvFrame,
+    content: @Composable () -> Unit,
+) = CatalogFrame(frame.destinations, frame.selected, frame.onSelect, null, servers = frame.servers, content = content)
+
+@Composable
 private fun Back(
     back: () -> Unit,
     modifier: Modifier = Modifier,
@@ -225,134 +260,6 @@ internal fun WaitForTv() =
     PlayerBackground {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
     }
-
-@Composable
-internal fun TvGuide(
-    stations: List<Station>,
-    now: Instant,
-    tomorrow: Boolean,
-    timers: List<JellyfinTimer>?,
-    restoreStation: Int,
-    restoreShow: String?,
-    listings: @Composable (Station) -> List<Programme<*>>?,
-    day: (Boolean) -> Unit,
-    select: (Station, Programme<*>?) -> Unit,
-    saved: () -> Unit,
-    back: () -> Unit,
-) = PlayerBackground {
-    Column(Modifier.fillMaxSize().catalogInsets(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Back(back)
-            PlayerText("Live TV", Modifier.weight(1f), style = PlayerTheme.type.headline, maxLines = 1)
-            if (timers != null) PlayerButton(ButtonAction("Recordings", saved))
-        }
-        val nextDay = remember { FocusRequester() }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip("Today", !tomorrow, { day(false) })
-            FilterChip("Tomorrow", tomorrow, { day(true) }, Modifier.focusRequester(nextDay))
-        }
-        key(tomorrow) {
-            val scroll = rememberLazyListState(restoreStation)
-            var restored by remember { mutableStateOf(false) }
-            LazyColumn(state = scroll, contentPadding = PaddingValues(vertical = 4.dp)) {
-                itemsIndexed(stations) { index, station ->
-                    val channel = station.channel
-                    val shows = listings(station)?.filter { it.end > now }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.fillParentMaxWidth(.21f).padding(end = 6.dp)) {
-                            if (channel.number.isNotBlank()) {
-                                PlayerText(
-                                    channel.number,
-                                    style = PlayerTheme.type.title,
-                                    color = PlayerTheme.colors.primary,
-                                    maxLines = 1,
-                                )
-                            }
-                            if (channel.name != channel.number) {
-                                PlayerText(channel.name, style = PlayerTheme.type.label, maxLines = 2)
-                            }
-                        }
-                        if (shows == null) {
-                            Loading(Modifier.padding(18.dp))
-                        } else if (tomorrow && shows.isEmpty()) {
-                            PlayerText("No listings", Modifier.padding(16.dp))
-                            if (!restored && index == restoreStation) {
-                                LaunchedEffect(Unit) { restored = nextDay.requestFocus() }
-                            }
-                        } else {
-                            val cells =
-                                buildList {
-                                    if (!tomorrow && shows.none { it.airing(now) }) add(null)
-                                    addAll(shows)
-                                }
-                            val target =
-                                if (index == restoreStation) {
-                                    cells.indexOfFirst { it?.id == restoreShow }.coerceAtLeast(0)
-                                } else {
-                                    0
-                                }
-                            BoxWithConstraints {
-                                val width = ((maxWidth - 20.dp) / 2).coerceAtLeast(118.dp)
-                                val row = rememberLazyListState(target)
-                                LazyRow(
-                                    state = row,
-                                    modifier = Modifier.focusRestorer(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(6.dp),
-                                ) {
-                                    itemsIndexed(cells, key = { _, show -> show?.id ?: "" }) { col, show ->
-                                        val focus = remember { FocusRequester() }
-                                        val scheduled = show != null && timers.orEmpty().booking(show) != null
-                                        ProgrammeCell(
-                                            station,
-                                            show,
-                                            now,
-                                            scheduled,
-                                            Modifier.width(width).focusRequester(focus),
-                                        ) { select(station, show) }
-                                        if (!restored && index == restoreStation && col == target) {
-                                            LaunchedEffect(Unit) { restored = focus.requestFocus() }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProgrammeCell(
-    station: Station,
-    show: Programme<*>?,
-    now: Instant,
-    scheduled: Boolean,
-    modifier: Modifier = Modifier,
-    select: () -> Unit,
-) {
-    val live = show == null || show.airing(now)
-    val at = if (live) "Now" else checkNotNull(show).start.clock()
-    val title = show?.title ?: "Watch live"
-    WideRow(
-        select,
-        modifier.semantics {
-            contentDescription = "${station.label}, $at, $title" + if (scheduled) ", scheduled" else ""
-        },
-        verticalPadding = 9.dp,
-    ) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            PlayerText(if (scheduled) "● $at" else at, style = PlayerTheme.type.label, maxLines = 1)
-            PlayerText(title, maxLines = 2)
-            if (live && show != null) {
-                val elapsed = now.epochSecond - show.start.epochSecond
-                MediaProgress(elapsed.toFloat() / (show.end.epochSecond - show.start.epochSecond).coerceAtLeast(1))
-            }
-        }
-    }
-}
 
 /** A series rule carries the ID of the episode it was made from, which can have a timer of its own. */
 private val JellyfinTimer.row get() = "$rule ${programme.id}"

@@ -30,15 +30,22 @@ If Plex has put files of different lengths in a single entry, they share one pla
 
 ## Personal Live TV
 
-Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. **Library → Live TV** appears when your server offers your profile a channel. Shelfskip doesn’t add Plex’s free channels.
+Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. Live TV appears when your server offers your profile a channel. In 0.1.431, open **Library → Live TV**. Shelfskip doesn’t add Plex’s free channels.
 
-Select a programme marked **Now** to watch immediately. Use **Change channel** or **Back** to return to the guide. Choose **Tomorrow** to see the next day. Swipe along a channel or use Left and Right to see later programmes.
+**Not released yet:** Open **More → Live TV**. Choose the pin beside it to keep it on the menu bar, and choose it again to take it off.
+
+- **Watch now:** select a programme that’s on now. If a channel has no listings, choose **Watch live**. Use **Change channel** or **Back** to return to the guide.
+- **Look ahead:** every channel shares one timeline, from now to the end of tomorrow. Drag sideways or press Right to see later, or jump with **Now**, **Tonight** (8 pm) and **Tomorrow** (8 am). On a remote, Up and Down stay at the same time as you change channel. **Back** returns to now first, then leaves the guide.
+- **Short programmes:** on a remote, a short programme widens when you reach it. On a touch screen, tap it once to widen it and again to open it.
+- **Channels on Home:** choose the Home button beside a channel to add it to a **Live TV** shelf, or to take it off. On a remote, press Left from the first programme to reach the button. Select a card on Home to start watching. Move or hide the shelf in [Home shelves](#home-shelves).
+
+Shelfskip saves the pin and your channels on this device for each viewer and server. If you use several Plex servers, the guide shows the channels from all of them unless you filter to one.
 
 Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rewind window depends on your Plex server or, for Jellyfin, the bitrate and free space on your device. Jellyfin keeps up to ten minutes while you stay on the channel. Leaving playback clears that window.
 
-**Not released yet:** When you leave a Jellyfin channel, Shelfskip frees the tuner without interrupting anyone else who’s watching or recording it. If your connection drops first, it finishes the next time it can reach the server, so open Shelfskip again if the tuner still looks busy. One case remains: if the app or connection stops while a channel is still starting, Jellyfin can keep the tuner in use until the server restarts.
+**Not released yet:** When you leave a Jellyfin channel, Shelfskip frees the tuner and leaves anyone else who’s watching or recording it alone. In rare cases, losing the connection just as you leave can still stop their picture. If your connection drops first, it finishes the next time it can reach the server, so open Shelfskip again if the tuner still looks busy. One case remains: if the app or connection stops while a channel is still starting, Jellyfin can keep the tuner in use until the server restarts.
 
-If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the channel can stop. Choose **Try again**.
+If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the picture stops for a few seconds, then returns to live. You can’t rewind past the cut. If it happens again within a minute, or the server stays out of reach, choose **Try again**.
 
 If you can manage Live TV on Jellyfin, choose **Record** in the player or select a future programme in the guide. **Record series** appears for a series that isn’t booked yet. Cancelling one episode keeps the others booked. Open **Recordings** to cancel a booking, play a recording or delete it from the server if you have permission. Shelfskip can’t schedule recordings on Plex.
 

@@ -505,6 +505,7 @@ fun WideRow(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     verticalPadding: Dp = 14.dp,
+    horizontalPadding: Dp = 20.dp,
     cue: Cue = Cue.Tap,
     content: @Composable () -> Unit,
 ) {
@@ -524,7 +525,7 @@ fun WideRow(
             ),
         scale = clickScale(focusedScale = FocusScale.ROW),
         glow = clickGlow(focusedGlow = focusGlow()),
-    ) { Bridged { Box(Modifier.padding(horizontal = 20.dp, vertical = verticalPadding)) { content() } } }
+    ) { Bridged { Box(Modifier.padding(horizontalPadding, verticalPadding)) { content() } } }
 }
 
 @Composable
@@ -710,11 +711,16 @@ private fun RevealingLabel(
     }
 }
 
-/** One destination in the navigation. */
+/**
+ * One destination in the navigation. The first three are on the bar and the rest are in More. One with [onPin] has a
+ * pin beside it in More, and joins the bar while [pinned].
+ */
 @Immutable
 class NavDestination(
     val label: String,
     val icon: ImageVector,
+    val pinned: Boolean = false,
+    val onPin: (() -> Unit)? = null,
 )
 
 /** A navigation item: icon beside its label when [labelled], otherwise a round icon button. */

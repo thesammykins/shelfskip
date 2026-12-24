@@ -60,7 +60,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,12 +75,20 @@ internal class Broadcast private constructor(
     constructor(plex: PlexLiveStream) : this(Original.Stream(plex.url, plex.calls), plex)
     constructor(jellyfin: JellyfinLiveStream) : this(Original.Stream(jellyfin.url, jellyfin.calls), jellyfin)
 
-    /** The same IO scope owns the tune, any reader, and the release, even if Back interrupts opening. */
+    /** Whether the viewer had it playing, so that a retuned channel doesn't start by itself. */
+    var playing = true
+        private set
+
+    /**
+     * The same IO scope owns the tune, any reader, and the release, even if Back interrupts opening. Returns true if
+     * the stream was cut.
+     */
     suspend fun play(
         context: Context,
         output: PlaybackOutput,
+        autoplay: Boolean,
         display: (OriginalPlayback?) -> Unit,
-    ) {
+    ): Boolean {
         val local =
             if (session is JellyfinLiveStream) {
                 val cache = context.cacheDir
@@ -94,26 +101,23 @@ internal class Broadcast private constructor(
             } else {
                 null
             }
-        local.use { buffer ->
+        playing = autoplay
+        return local.use { buffer ->
             coroutineScope {
                 val reader = buffer?.let { stream.calls.newCall(Request.Builder().url(stream.url).build()) }
-                if (reader != null) {
-                    launch {
-                        try {
-                            reader.execute().use {
-                                if (!it.isSuccessful) throw IOException("Tuner unavailable")
-                                buffer.receive(it.body.byteStream())
-                            }
-                        } catch (e: IOException) {
-                            if (!reader.isCanceled()) throw e
-                        }
-                    }
-                }
+                if (reader != null) launch { buffer.fill(reader) { (session as JellyfinLiveStream).lost } }
                 try {
                     withContext(Dispatchers.Main.immediate) {
                         val normal = output.copy(speed = PlaybackSpeed.Normal)
                         val player =
-                            OriginalPlayback(context, stream, output = normal, liveBuffer = buffer, live = true)
+                            OriginalPlayback(
+                                context,
+                                stream,
+                                output = normal,
+                                autoplay = autoplay,
+                                liveBuffer = buffer,
+                                live = true,
+                            )
                         player.use {
                             display(player)
                             try {
@@ -130,15 +134,30 @@ internal class Broadcast private constructor(
         }
     }
 
-    private suspend fun follow(player: OriginalPlayback) {
+    private suspend fun follow(player: OriginalPlayback): Boolean {
         var last: PlayState? = null
         var sent = 0L
         while (true) {
-            when (player.state.value) {
-                PlaybackState.Ended, is PlaybackState.Failed, PlaybackState.CannotShowHdrCorrectly -> return
-                else -> Unit
+            when (val now = player.state.value) {
+                PlaybackState.Ended -> {
+                    return session is JellyfinLiveStream
+                }
+
+                is PlaybackState.Failed -> {
+                    return session is JellyfinLiveStream &&
+                        now.recovery == PlaybackState.Failed.Recovery.RetryOriginal
+                }
+
+                PlaybackState.CannotShowHdrCorrectly -> {
+                    return false
+                }
+
+                else -> {
+                    Unit
+                }
             }
-            val state = if (player.playWhenReady) PlayState.PLAYING else PlayState.PAUSED
+            playing = player.playWhenReady
+            val state = if (playing) PlayState.PLAYING else PlayState.PAUSED
             if (session is PlexLiveStream && (last != state || System.nanoTime() - sent >= 10_000_000_000L)) {
                 val position = player.positionMs
                 sent = System.nanoTime()
@@ -160,6 +179,7 @@ internal fun LivePlayer(
     title: String?,
     record: ButtonAction?,
     covered: Boolean,
+    guide: () -> Unit,
     back: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -179,9 +199,13 @@ internal fun LivePlayer(
             try {
                 tuner.withLock {
                     withContext(Dispatchers.IO) {
-                        station.tune().use { live ->
-                            ensureActive()
-                            live.play(context, output) { engine = it }
+                        var autoplay = true
+                        keepWatching(station.tune) { live ->
+                            try {
+                                live.play(context, output, autoplay) { engine = it }
+                            } finally {
+                                autoplay = live.playing
+                            }
                         }
                     }
                 }
@@ -210,7 +234,7 @@ internal fun LivePlayer(
         }
 
         else -> {
-            LiveControls(player, title, station.label, record, back)
+            LiveControls(player, title, station.label, record, guide, back)
         }
     }
 }
@@ -231,6 +255,7 @@ private fun LiveControls(
     title: String?,
     channel: String,
     record: ButtonAction?,
+    guide: () -> Unit,
     back: () -> Unit,
 ) {
     fun clock() = LiveClock(player.playWhenReady, player.livePositionMs, player.liveStartMs, player.liveEdgeMs)
@@ -298,7 +323,7 @@ private fun LiveControls(
             onTouchClose = back,
             overlay =
                 if (visible) {
-                    { LiveActions(record, back) }
+                    { LiveActions(record, guide) }
                 } else {
                     null
                 },
@@ -319,7 +344,7 @@ private fun LiveControls(
 @Composable
 internal fun LiveActions(
     record: ButtonAction?,
-    back: () -> Unit,
+    guide: () -> Unit,
 ) {
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 50.dp),
@@ -327,7 +352,7 @@ internal fun LiveActions(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (record != null) PlayerButton(record)
-        PlayerButton(ButtonAction("Change channel", back))
+        PlayerButton(ButtonAction("Change channel", guide))
     }
 }
 
