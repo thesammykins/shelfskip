@@ -453,6 +453,7 @@ class MainActivity : ComponentActivity() {
                                 entry<LiveTvPage> {
                                     LiveTvRoute(
                                         jellyfin,
+                                        app.tuners,
                                         settings.playback,
                                         onVideo = { watchingLive = it },
                                         onBack = { back.remove(LiveTvPage) },

@@ -11,6 +11,7 @@ import com.sammykins.player.jellyfin.JellyfinChannelId
 import com.sammykins.player.jellyfin.JellyfinRecording
 import com.sammykins.player.jellyfin.JellyfinTimer
 import com.sammykins.player.jellyfin.RecordingRule
+import com.sammykins.player.jellyfin.Tuners
 import com.sammykins.player.jellyfin.canManageRecordings
 import com.sammykins.player.jellyfin.canRecordSeries
 import com.sammykins.player.jellyfin.cancel
@@ -103,9 +104,9 @@ internal class LiveTvModel private constructor(
         }
     })
 
-    constructor(server: Jellyfin) : this(server, {
+    constructor(server: Jellyfin, tuners: Tuners) : this(server, {
         server.liveChannels().map { channel ->
-            Station(channel, { server.programmes(channel.id, it) }) { Broadcast(server.tune(channel.id)) }
+            Station(channel, { server.programmes(channel.id, it) }) { Broadcast(server.tune(channel.id, tuners)) }
         }
     })
 

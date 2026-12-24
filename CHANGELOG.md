@@ -6,6 +6,8 @@ These changes are in the source but not in a download yet. The latest Android re
 
 - A film you have in both 1080p and 4K is now one card on Plex and Jellyfin, even if one of the files has an edition name. Choose **Play version** to pick a file.
 - [Different cuts of a film](docs/android.md#cuts-of-a-film), such as theatrical and extended, share a card too. **Play version** shows each cut’s name and length, and each one keeps its own place.
+- Leaving [Live TV on Jellyfin](docs/android.md#personal-live-tv) frees the tuner more reliably, including after Android closes the app, your connection drops or you sign out while watching. Before, a server with one tuner could stay busy until it restarted. Anyone else watching or recording the same channel isn’t interrupted.
+- Jellyfin channels that take more than 10 seconds to start now have up to a minute.
 
 ## [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431) (Android)
 

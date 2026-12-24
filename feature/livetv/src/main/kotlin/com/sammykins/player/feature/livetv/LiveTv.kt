@@ -55,6 +55,7 @@ import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinRecording
 import com.sammykins.player.jellyfin.JellyfinTimer
 import com.sammykins.player.jellyfin.RecordingRule
+import com.sammykins.player.jellyfin.Tuners
 import com.sammykins.player.jellyfin.canDeleteRecording
 import com.sammykins.player.model.Programme
 import com.sammykins.player.playback.PlaybackOutput
@@ -82,12 +83,13 @@ fun LiveTvRoute(
 @Composable
 fun LiveTvRoute(
     server: Jellyfin,
+    tuners: Tuners,
     output: PlaybackOutput,
     onVideo: (Boolean) -> Unit,
     onBack: () -> Unit,
     onRecording: (String) -> Unit,
 ) {
-    val model = viewModel(key = server.storageId) { LiveTvModel(server) }
+    val model = viewModel(key = server.storageId) { LiveTvModel(server, tuners) }
     LiveTv(model, output, onVideo, onBack, server, onRecording)
 }
 

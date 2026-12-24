@@ -8,10 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.Closeable
-import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeParseException
-import kotlin.concurrent.thread
 
 internal val LIVE_ID = Regex("[0-9a-fA-F]{32}")
 
@@ -87,8 +85,11 @@ fun Jellyfin.programmes(
 }
 
 /** Open the server's tuner, never the upstream playlist or the URL in MediaSource.Path. */
-fun Jellyfin.tune(channel: JellyfinChannelId): JellyfinLiveStream {
-    tunerReleases.flush()
+fun Jellyfin.tune(
+    channel: JellyfinChannelId,
+    tuners: Tuners,
+): JellyfinLiveStream {
+    tuners.finish(this)
     checkLiveChannel(channel)
     val info =
         post(
@@ -107,80 +108,43 @@ fun Jellyfin.tune(channel: JellyfinChannelId): JellyfinLiveStream {
         } ?: throw SourceRefused("Jellyfin has no direct live stream")
     val session = info.required("PlaySessionId")
     val id = source.required("Id")
+    val tuner = tuners.session(this, session)
     val opened =
-        post(
-            "LiveStreams/Open",
+        try {
+            tuner.attach()
+            openStream(channel, session, source.required("OpenToken"))
+        } catch (e: Exception) {
+            tuner.abandon()
+            throw e
+        }
+    val live = opened.required("LiveStreamId")
+    tuner.register(channel.id, id, session, live)
+    if (opened["Id"] != JsonPrimitive(id) || opened["IsInfiniteStream"] != JsonPrimitive(true) ||
+        opened["SupportsDirectStream"] != JsonPrimitive(true) || opened["Container"] != JsonPrimitive("ts")
+    ) {
+        tuner.close()
+        throw SourceRefused("Jellyfin did not open the selected live transport stream")
+    }
+    return JellyfinLiveStream(this, channel.id, id, session, live, tuner)
+}
+
+private fun Jellyfin.openStream(
+    channel: JellyfinChannelId,
+    session: String,
+    token: String,
+): JsonObject {
+    val opened =
+        openLiveStream(
             buildJsonObject {
                 put("ItemId", channel.id)
                 put("PlaySessionId", session)
-                put("OpenToken", source.required("OpenToken"))
+                put("OpenToken", token)
                 put("EnableDirectPlay", false)
                 put("EnableDirectStream", true)
             },
         )["MediaSource"] as? JsonObject ?: throw SourceRefused("Jellyfin could not open the tuner")
-    val live = opened.text("LiveStreamId")?.takeIf(String::isNotBlank) ?: throw SourceRefused("Missing live stream ID")
-    if (opened["Id"] != JsonPrimitive(id) || opened["IsInfiniteStream"] != JsonPrimitive(true) ||
-        opened["SupportsDirectStream"] != JsonPrimitive(true) || opened["Container"] != JsonPrimitive("ts")
-    ) {
-        closeLiveStream(live)
-        throw SourceRefused("Jellyfin did not open the selected live transport stream")
-    }
-    return JellyfinLiveStream(this, channel.id, id, session, live)
-}
-
-private fun Jellyfin.closeLiveStream(id: String) = tunerReleases.release(id)
-
-/**
- * Releases that never left this device, such as one made while offline. An unsent release holds the tuner until
- * the server restarts, so send it before the next tune, and keep trying in case there isn't one.
- *
- * Jellyfin shares a stream between viewers and counts them, so a second release takes someone else's place.
- * Drop one that may have arrived, even though that can leave the tuner open.
- */
-internal class TunerReleases(
-    private val send: (String) -> Unit,
-) {
-    private val unsent = ArrayDeque<String>()
-    private var retrying = false
-
-    @Synchronized
-    fun release(id: String) {
-        unsent += id
-        flush()
-    }
-
-    @Synchronized
-    fun flush() {
-        while (unsent.isNotEmpty()) {
-            try {
-                send(unsent.first())
-            } catch (_: NotSent) {
-                return retryLater()
-            } catch (_: IOException) {
-                // It may have arrived, or the server refused it.
-            }
-            unsent.removeFirst()
-        }
-    }
-
-    private fun retryLater() {
-        if (retrying) return
-        retrying = true
-        thread(isDaemon = true, name = "Release tuner") {
-            var wait = 5_000L
-            do {
-                Thread.sleep(wait)
-                wait = (wait * 2).coerceAtMost(60_000)
-            } while (!sent())
-        }
-    }
-
-    @Synchronized
-    private fun sent(): Boolean {
-        flush()
-        if (unsent.isEmpty()) retrying = false
-        return unsent.isEmpty()
-    }
+    if (opened.text("LiveStreamId").isNullOrBlank()) throw SourceRefused("Missing live stream ID")
+    return opened
 }
 
 /** Close after releasing the reader, including when playback never starts. */
@@ -189,7 +153,8 @@ class JellyfinLiveStream internal constructor(
     item: String,
     source: String,
     session: String,
-    private val live: String,
+    live: String,
+    private val tuner: TunerSession,
 ) : Closeable {
     val calls get() = server.calls
     val url =
@@ -206,6 +171,6 @@ class JellyfinLiveStream internal constructor(
     override fun close() {
         if (closed) return
         closed = true
-        server.closeLiveStream(live)
+        tuner.close()
     }
 }

@@ -36,6 +36,10 @@ Select a programme marked **Now** to watch immediately. Use **Change channel** o
 
 Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rewind window depends on your Plex server or, for Jellyfin, the bitrate and free space on your device. Jellyfin keeps up to ten minutes while you stay on the channel. Leaving playback clears that window.
 
+**Not released yet:** When you leave a Jellyfin channel, Shelfskip frees the tuner without interrupting anyone else who’s watching or recording it. If your connection drops first, it finishes the next time it can reach the server, so open Shelfskip again if the tuner still looks busy. One case remains: if the app or connection stops while a channel is still starting, Jellyfin can keep the tuner in use until the server restarts.
+
+If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the channel can stop. Choose **Try again**.
+
 If you can manage Live TV on Jellyfin, choose **Record** in the player or select a future programme in the guide. **Record series** appears for a series that isn’t booked yet. Cancelling one episode keeps the others booked. Open **Recordings** to cancel a booking, play a recording or delete it from the server if you have permission. Shelfskip can’t schedule recordings on Plex.
 
 When Plex marks an advert break in a library recording, choose **Skip adverts** to jump to the end of the break. New downloads keep these markers.

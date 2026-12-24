@@ -12,6 +12,7 @@ import com.sammykins.player.model.mergedTitle
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
@@ -25,6 +26,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okio.BufferedSink
 import java.io.IOException
 import java.time.Instant
@@ -45,6 +48,11 @@ internal class NotSent(
     cause: IOException,
 ) : IOException(cause)
 
+/** Tags a request as another Jellyfin session of the same login. */
+internal class SessionDevice(
+    val id: String,
+)
+
 data class TitlePage(
     val titles: List<Title>,
     val nextIndex: Int?,
@@ -55,11 +63,12 @@ private val httpsClient = OkHttpClient()
 private class Connection(
     address: ServerAddress,
     device: String,
-    token: String? = null,
+    private val token: String? = null,
     network: OkHttpClient.Builder? = null,
 ) {
     val base = address.base
-    private val header =
+
+    private fun header(device: String) =
         buildString {
             append("MediaBrowser Client=\"Shelfskip\", Device=\"Android\", DeviceId=\"$device\", Version=\"1\"")
             if (token != null) append(", Token=\"$token\"")
@@ -79,7 +88,7 @@ private class Connection(
                     request
                         .newBuilder()
                         .removeHeader("Host")
-                        .header("Authorization", header)
+                        .header("Authorization", header(request.tag(SessionDevice::class)?.id ?: device))
                         .build()
                 chain
                     .proceed(signed)
@@ -104,26 +113,55 @@ private class Connection(
     fun request(
         url: HttpUrl,
         body: JsonObject? = null,
+        calls: Call.Factory = this.calls,
     ): JsonObject {
         val request = Request.Builder().url(url)
         if (body != null) request.post(body.toString().toRequestBody("application/json".toMediaType()))
-        return request(request.build())
+        return request(request.build(), calls)
     }
+
+    fun patient(seconds: Long): Call.Factory =
+        (calls as OkHttpClient).newBuilder().readTimeout(seconds, TimeUnit.SECONDS).build()
+
+    /** The pings stop a proxy closing a quiet socket. */
+    fun socket(
+        device: SessionDevice,
+        listener: WebSocketListener,
+    ): WebSocket =
+        (calls as OkHttpClient)
+            .newBuilder()
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+            .newWebSocket(
+                Request
+                    .Builder()
+                    .url(url("socket"))
+                    .tag(SessionDevice::class, device)
+                    .build(),
+                listener,
+            )
 
     /**
      * Post at most once, for a request that must not take effect twice. A new connection has to reach the server
      * first, so losing the network beforehand gives [NotSent]. Any other failure may have come after it arrived.
      */
-    fun postOnce(url: HttpUrl) {
+    fun postOnce(
+        url: HttpUrl,
+        json: JsonObject,
+        device: SessionDevice,
+    ) {
         var sending = false
+        val bytes = json.toString().encodeToByteArray()
         val body =
             object : RequestBody() {
                 override fun contentType(): MediaType = "application/json".toMediaType()
 
+                override fun contentLength() = bytes.size.toLong()
+
                 override fun isOneShot() = true
 
                 override fun writeTo(sink: BufferedSink) {
-                    sink.writeUtf8("{}")
+                    sink.write(bytes)
                 }
             }
         val client =
@@ -132,6 +170,12 @@ private class Connection(
                 .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
                 .eventListener(
                     object : EventListener() {
+                        // After a failure, don't let the system deliver the request once the network returns.
+                        override fun connectionAcquired(
+                            call: Call,
+                            connection: okhttp3.Connection,
+                        ) = connection.socket().setSoLinger(true, 0)
+
                         override fun requestHeadersStart(call: Call) {
                             sending = true
                         }
@@ -143,6 +187,7 @@ private class Connection(
                     Request
                         .Builder()
                         .url(url)
+                        .tag(SessionDevice::class, device)
                         .post(body)
                         .build(),
                 ).execute()
@@ -156,7 +201,10 @@ private class Connection(
         }
     }
 
-    fun request(request: Request): JsonObject =
+    fun request(
+        request: Request,
+        calls: Call.Factory = this.calls,
+    ): JsonObject =
         calls.newCall(request).execute().use {
             if (!it.isSuccessful) {
                 throw JellyfinError(
@@ -181,8 +229,6 @@ class Jellyfin private constructor(
     val serverName = login.required("serverName")
     val userName = login.required("name")
     val calls get() = connection.calls
-    internal val tunerReleases =
-        TunerReleases { connection.postOnce(connection.url("LiveStreams/Close", "liveStreamId" to it)) }
 
     class SignIn(
         address: String,
@@ -277,6 +323,38 @@ class Jellyfin private constructor(
         body: JsonObject,
         vararg query: Pair<String, String>,
     ) = connection.request(connection.url(path, *query), body)
+
+    /** Opening a tuner includes finding the signal and reading the stream, often longer than the usual 10 seconds. */
+    internal fun openLiveStream(body: JsonObject) =
+        connection.request(connection.url("LiveStreams/Open"), body, connection.patient(60))
+
+    internal fun postOnce(
+        path: String,
+        body: JsonObject,
+        device: SessionDevice,
+    ) = connection.postOnce(connection.url(path), body, device)
+
+    internal fun sessionDevice(playSession: String) = SessionDevice("${login.required("device")}-$playSession")
+
+    internal fun socket(
+        device: SessionDevice,
+        listener: WebSocketListener,
+    ) = connection.socket(device, listener)
+
+    /** One of this login's sessions, or null once Jellyfin has ended it. */
+    internal fun session(device: SessionDevice): JsonObject? =
+        calls.newCall(Request.Builder().url(url("Sessions", "deviceId" to device.id)).build()).execute().use {
+            if (!it.isSuccessful) throw JellyfinError(it.code, false)
+            try {
+                Json
+                    .parseToJsonElement(it.body.string())
+                    .jsonArray
+                    .firstOrNull()
+                    ?.jsonObject
+            } catch (e: IllegalArgumentException) {
+                throw IOException(e)
+            }
+        }
 
     internal fun url(
         path: String,
