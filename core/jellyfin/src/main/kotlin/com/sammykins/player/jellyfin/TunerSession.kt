@@ -146,7 +146,8 @@ internal class TunerSession(
             if (server.session(device) == null) return true
             Thread.sleep(100)
         }
-        return false
+        // Look once more right before the stop, so that there's as little time as possible for the two to cross.
+        return server.session(device) == null
     }
 
     private fun start() = server.postOnce("Sessions/Playing", checkNotNull(playing), device)
