@@ -203,23 +203,11 @@ data class PlaybackQuality(
         require(lowest != Resolution.UNKNOWN && highest.ordinal <= lowest.ordinal)
     }
 
+    /** The best file of the cut to resume. Null when the viewer has to choose a cut, or none fits. */
+    fun preferred(details: TitleDetails): MediaPart? = details.resumed?.let { preferred(it.versions) }
+
     fun preferred(versions: List<MediaVersion>): MediaPart? {
         val parts = versions.mapNotNull { it.parts.singleOrNull() }
-        val edition =
-            parts
-                .firstOrNull()
-                ?.edition
-                .orEmpty()
-                .trim()
-        if (parts.any {
-                !it.edition
-                    .orEmpty()
-                    .trim()
-                    .equals(edition, true)
-            }
-        ) {
-            return null
-        }
         val eligible = parts.filter { accepts(it.video?.format?.resolution ?: Resolution.UNKNOWN) }
         if (eligible.size < 2) return eligible.singleOrNull()
         return target().best(eligible)
@@ -481,6 +469,35 @@ data class TitleDetails(
     fun sameFiles(other: TitleDetails) = wholeFiles.let { it != null && it == other.wholeFiles }
 
     fun owner(part: MediaPart): Title = copies.firstOrNull { it.id == part.titleId } ?: title
+
+    /** These details narrowed to each cut: its own files, length, place and the copies that share them. */
+    val cuts: List<TitleDetails>
+        get() {
+            val groups = copies.cuts { it }
+            if (groups.size == 1) return listOf(this)
+            return groups.map { group ->
+                val ids = group.map { it.id }
+                copy(
+                    title = group.mergedTitle { it },
+                    copies = if (group.size > 1) group else emptyList(),
+                    versions = versions.filter { version -> version.parts.any { it.titleId in ids } },
+                )
+            }
+        }
+
+    /** The cut that holds the copy [titleId]. */
+    fun cut(titleId: String?): TitleDetails =
+        cuts.firstOrNull { cut -> cut.title.id == titleId || cut.copies.any { it.id == titleId } } ?: this
+
+    /** The cut Resume returns to, or null when there are several and none has been viewed. */
+    val resumed: TitleDetails?
+        get() {
+            val cuts = cuts
+            return cuts.singleOrNull()
+                ?: cuts
+                    .maxWith(compareBy(resumeOrder) { it.title })
+                    .takeIf { it.title.lastViewedAtMs != null || it.title.offsetMs > 0 || it.title.watched }
+        }
 }
 
 /** The server's current record of a file saved earlier, and the episode after it. */

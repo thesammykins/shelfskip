@@ -35,6 +35,7 @@ import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
+import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.RemoteProgress
 import com.sammykins.player.playback.screenOutput
@@ -49,7 +50,7 @@ private class JellyfinDetailsModel(
     private val progress: PlaybackProgress,
 ) : ViewModel() {
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
-    var original by mutableStateOf<MediaPart?>(null)
+    var originals by mutableStateOf(emptyList<MediaPart>())
     var downloadError by mutableStateOf(false)
     private var starting = false
     private var groups = emptyList<List<Title>>()
@@ -68,18 +69,23 @@ private class JellyfinDetailsModel(
         part: MediaPart,
     ) {
         if (starting) return
-        val versions = (state as DetailsState.Ready).details.versions
-        val chapters = versions.first { part in it.parts }.chapters
+        val details = (state as DetailsState.Ready).details
+        val chapters = details.versions.first { part in it.parts }.chapters
+        // Resume follows the latest viewing of this cut. The rest belongs to the chosen file.
+        val owner =
+            details.owner(part).let {
+                it.copy(offsetMs = title.offsetMs.coerceAtMost(it.durationMs), watched = title.watched)
+            }
         starting = true
         downloadError = false
         viewModelScope.launch {
             try {
                 val snapshot =
                     withContext(Dispatchers.IO) {
-                        val markers = server.skipMarkers(part, chapters, title.durationMs)
-                        val next = optional { server.nextEpisode(title) }
-                        val metadata = offlineMetadata(title, title.id, markers, next, part)
-                        OfflineSnapshot(title.name, metadata, optional { server.poster(title) })
+                        val markers = server.skipMarkers(part, chapters, owner.durationMs)
+                        val next = optional { server.nextEpisode(owner) }
+                        val metadata = offlineMetadata(owner, owner.id, markers, next, part)
+                        OfflineSnapshot(owner.name, metadata, optional { server.poster(owner) })
                     }
                 downloads.start(request(part), snapshot)
                 if (title.kind is TitleKind.Episode) {
@@ -108,7 +114,7 @@ private class JellyfinDetailsModel(
         val result =
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val (details, source) = server.detailsWithDownload(id)
+                    val (details, sources) = server.detailsWithDownloads(id)
                     val episodes =
                         if (details.title.kind is TitleKind.Show) {
                             server
@@ -118,15 +124,17 @@ private class JellyfinDetailsModel(
                         } else {
                             emptyList()
                         }
-                    Triple(details.copy(title = withProgress(details.title)), episodes, source)
+                    val copies = details.copies.map(::withProgress)
+                    val title = if (details.cuts.size > 1) copies.mergedTitle { it } else withProgress(details.title)
+                    Triple(details.copy(title = title, copies = copies), episodes, sources)
                 }.getOrNull()
             }
         if (result == null) {
             state = DetailsState.Failed
             return
         }
-        val (details, episodes, source) = result
-        original = source?.takeIf { Build.VERSION.SDK_INT >= 34 }
+        val (details, episodes, sources) = result
+        originals = if (Build.VERSION.SDK_INT >= 34) sources else emptyList()
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
         val seasons =
@@ -180,8 +188,12 @@ fun JellyfinDetails(
             )
         }
     val rows by downloads.all.collectAsStateWithLifecycle(emptyList())
-    val request = model.original?.let(model::request)
-    val status = rows.lastOrNull { it.part == request }?.state
+
+    fun status(part: MediaPart): DownloadState? {
+        if (part !in model.originals) return null
+        val request = model.request(part)
+        return rows.lastOrNull { it.part == request }?.state
+    }
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val reload = { retry = !retry }
@@ -199,11 +211,10 @@ fun JellyfinDetails(
                 reload,
                 quality,
                 DownloadQuality.Original,
-                { _, _ -> status },
+                { part, _ -> status(part) },
                 { title, part, _ ->
-                    if (status == null ||
-                        status is DownloadState.Failed
-                    ) {
+                    val status = status(part)
+                    if (status == null || status is DownloadState.Failed) {
                         model.download(title, part)
                     } else {
                         openDownloads()
@@ -241,8 +252,8 @@ fun JellyfinDetails(
                 refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
                 onMark = { marking = it },
                 preview = preview,
-                allowDownload = model.original != null,
-                originalOnly = model.original,
+                allowDownload = model.originals.isNotEmpty(),
+                originals = model.originals,
             ) { title ->
                 HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }

@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431), the latest release. Anything marked **Not released yet** is coming in the next Android version. The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -17,6 +17,16 @@ Open an episode and choose **Play version** to pick a file. Shelfskip uses the m
 After Plex syncs both copies, Continue Watching shows one card when the shows match and the episode numbers line up, even if the files have different local IDs. If you pause HD at 3:30 and later rewind UHD to 2:00, the card resumes at 2:00. Both cards can appear while Plex can’t confirm the show match.
 
 If Plex lists one file as episode 1 and another as episodes 1–2, Shelfskip shows them separately. When both files share the same Plex identifier (GUID), Plex stores one bookmark for both, even across libraries. Pausing one can change where the other resumes.
+
+### Cuts of a film
+
+**Not released yet:** On Plex and Jellyfin, a film is one card however many files you have. The files need to be on the same server and share a Plex, TMDB, TVDB or IMDb match. A matching name alone never joins two films.
+
+Files within 15 seconds of the shortest one count as the same cut, so your 1080p and 4K copies share a place even if one is tagged **IMAX**. A longer cut keeps its own place. If you pause the extended edition halfway, the theatrical cut still starts from the beginning.
+
+**Play** returns to the cut you stopped partway through most recently. The first time you play a film with more than one cut, Shelfskip asks which one. To change later, open **More actions → Play version**. Each cut shows its length and how much you have left. Edition names come from Plex. Jellyfin doesn’t send them, so you’ll see the lengths instead.
+
+If Plex has put files of different lengths in a single entry, they share one place.
 
 ## Personal Live TV
 

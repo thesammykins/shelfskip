@@ -312,7 +312,7 @@ class PartyModel internal constructor(
             autoplay = true
             val chosen =
                 if (part == null) {
-                    quality.preferred(resolved.versions)
+                    quality.preferred(resolved.cut(id).versions)
                 } else {
                     resolved.versions.firstNotNullOfOrNull {
                         it.parts.singleOrNull()?.takeIf { file ->
@@ -430,7 +430,7 @@ class PartyModel internal constructor(
         autoplay = play
         fetch({ server.details(queue.title.id) }) { details ->
             val parts = details.versions.mapNotNull { it.parts.singleOrNull() }
-            val preferred = quality.preferred(details.versions)
+            val preferred = quality.preferred(details.cut(queue.title.id).versions)
             when {
                 parts.isEmpty() -> {
                     problem("Original unavailable") { prepare(queue, play) }

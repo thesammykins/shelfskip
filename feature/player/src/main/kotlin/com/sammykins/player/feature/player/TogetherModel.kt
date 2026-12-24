@@ -157,7 +157,9 @@ internal class TogetherModel(
         room: TogetherRoom,
         quality: PlaybackQuality,
     ) {
-        load({ watch(room, quality) }, { server.details(requireNotNull(room.itemId(server))) }) { details ->
+        val item = requireNotNull(room.itemId(server))
+        // Everyone in the room watches the cut it was made for.
+        load({ watch(room, quality) }, { server.details(item).cut(item) }) { details ->
             val part =
                 quality.preferred(details.versions) ?: details.versions.firstNotNullOfOrNull { it.parts.singleOrNull() }
             page =

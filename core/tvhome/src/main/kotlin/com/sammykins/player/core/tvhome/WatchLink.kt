@@ -36,8 +36,8 @@ class WatchLink private constructor(
         withContext(Dispatchers.IO) {
             if (!item.belongsTo(server)) return@withContext null
             val details = server.details(titleId)
-            val part = quality.preferred(details.versions) ?: return@withContext null
-            val title = details.title
+            val part = quality.preferred(details) ?: return@withContext null
+            val title = details.cut(part.titleId).title
             val position = title.offsetMs.takeIf { it in 1 until title.durationMs } ?: return@withContext null
             Resume(part.titleId ?: titleId, part.id, position, details)
         }

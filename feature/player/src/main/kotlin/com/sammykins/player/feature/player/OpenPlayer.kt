@@ -116,7 +116,8 @@ internal fun castQualities(
     buildList {
         val direct = CastDelivery.forPart(original, audio, subtitle)
         val lower = CastDelivery.forPart(original, audio, subtitle, StreamLimit.HD)
-        val versions = details.versions.sortedByDescending { it.parts.singleOrNull()?.id == original.id }
+        val versions =
+            details.cut(original.titleId).versions.sortedByDescending { it.parts.singleOrNull()?.id == original.id }
         if (versions
                 .firstOrNull()
                 ?.parts
@@ -493,12 +494,13 @@ fun OpenPlayer(
                         offline = true
                         return@LaunchedEffect
                     }
-                val part = quality.preferred(resume.versions) ?: return@LaunchedEffect chooseVersion()
+                val part = quality.preferred(resume) ?: return@LaunchedEffect chooseVersion()
                 owner = part.titleId ?: titleId
-                val title = resume.title
+                val cut = resume.cut(owner)
+                val title = cut.title
                 val pending =
                     withContext(Dispatchers.IO) {
-                        PlaybackProgress(context, server.storageId).unsentPlace(resume, resume.owner(part))
+                        PlaybackProgress(context, server.storageId).unsentPlace(cut, resume.owner(part))
                     }
                 val offset =
                     pending

@@ -342,11 +342,10 @@ class Jellyfin private constructor(
                 "limit" to "30",
             ).rows("Items")
         val episodes = rows.filter { it.text("Type") == "Episode" }
-        if (episodes.isEmpty()) return groupedTitles(rows)
-
         // Resume omits finished copies. Read each matching sibling season once, without
         // adding cards for episodes Jellyfin didn't put on this viewer's shelf.
-        val index = currentSeries(episodes.mapNotNull { it.text("SeriesId") })
+        val index =
+            if (episodes.isEmpty()) emptyMap() else currentSeries(episodes.mapNotNull { it.text("SeriesId") })
         val seasons =
             episodes.flatMap { row ->
                 val show = row.text("SeriesId") ?: return@flatMap emptyList()
@@ -357,12 +356,38 @@ class Jellyfin private constructor(
             seasons.distinct().flatMap { (show, season) ->
                 optionalCopy { episodeRows(show, season) }.orEmpty()
             }
-        val cards = rows.mapTo(mutableSetOf()) { it.required("Id") }
-        return (rows + siblings)
-            .episodeGroups(index)
-            .filter { it.first().required("Id") in cards }
-            .map { it.mergedTitle(JsonObject::title) }
-            .filterNot { it.kind is TitleKind.Episode && it.watched && it.offsetMs == 0L }
+        return cards(rows, index, siblings)
+            .map { (_, title) -> title }
+            .filterNot {
+                (it.kind is TitleKind.Episode || it.kind is TitleKind.Movie) && it.watched && it.offsetMs == 0L
+            }
+    }
+
+    /**
+     * One title for each group of copies in [rows], with the IDs it stands for. [siblings] and the films' other
+     * copies add their viewing, but no cards. When [paged], a film keeps one ID whichever page or library lists it.
+     */
+    internal fun cards(
+        rows: List<JsonObject>,
+        series: Map<String, List<String>> = emptyMap(),
+        siblings: List<JsonObject> = emptyList(),
+        paged: Boolean = false,
+    ): List<Pair<List<String>, Title>> {
+        val listed = rows.mapTo(mutableSetOf()) { it.required("Id") }
+        val films = rows.filter { it.text("Type") == "Movie" && it.providers().isNotEmpty() }
+        val index = if (films.isEmpty()) emptyMap() else copyIndex("Movie")
+        val ids = films.flatMapTo(mutableSetOf()) { index[it.required("Id")].orEmpty() }
+        // A rescan may have rematched a film since the index was read.
+        val current = optionalCopy { matchedRows("Movie", ids) }.orEmpty()
+        val links = current.copyLinks()
+        return (rows + siblings + current.filter { it.required("Id") in links })
+            .episodeGroups(series, links)
+            .filter { group -> group.any { it.required("Id") in listed } }
+            .map { group ->
+                val film = group.first().required("Id") in links
+                val copies = if (paged && film) group.sortedBy { it.required("Id") } else group
+                copies.map { it.required("Id") } to copies.mergedTitle(JsonObject::title)
+            }
     }
 
     /**
@@ -378,7 +403,7 @@ class Jellyfin private constructor(
                 "limit" to "60",
             ).rows("Items")
         if (rows.isEmpty()) return emptyList()
-        val index = seriesIndex()
+        val index = copyIndex("Series")
 
         fun show(title: Title) = (title.kind as? TitleKind.Episode)?.showTitleId?.let { index[it]?.first() ?: it }
         val paused = resuming.mapNotNull(::show).toSet()
@@ -399,20 +424,20 @@ class Jellyfin private constructor(
     internal fun groupedTitles(
         rows: List<JsonObject>,
         search: Boolean = false,
+        paged: Boolean = search,
     ): List<Title> {
         val shows = rows.filter { it.text("Type") == "Series" }
         val index =
             if ((search && shows.isNotEmpty()) ||
                 rows.any { it.text("Type") == "Episode" }
             ) {
-                seriesIndex()
+                copyIndex("Series")
             } else {
                 emptyMap()
             }
-        val local = shows.seriesCopies()
-        return rows
-            .episodeGroups(index)
-            .map { it.mergedTitle(JsonObject::title) }
+        val local = shows.copyLinks()
+        return cards(rows, index, paged = paged)
+            .map { (_, title) -> title }
             .map { title ->
                 // Search appends pages by item ID. Keep the same representative across page boundaries.
                 val first = index[title.id]?.first()
@@ -426,13 +451,19 @@ class Jellyfin private constructor(
             }.distinctBy { local[it.id]?.first() ?: it.id }
     }
 
-    private var series = emptyMap<String, List<String>>()
-    private var indexedAt: Long? = null
+    private class CopyIndex(
+        val links: Map<String, List<String>>,
+    ) {
+        private val created = System.nanoTime()
+        val isFresh get() = System.nanoTime() - created < 300_000_000_000L
+    }
+
+    private val indexes = mutableMapOf<String, CopyIndex>()
 
     // Per login, cache only the links. Never cache progress, permissions or media sources.
     @Synchronized
-    private fun seriesIndex(): Map<String, List<String>> {
-        if (indexedAt?.let { System.nanoTime() - it < 300_000_000_000L } == true) return series
+    internal fun copyIndex(type: String): Map<String, List<String>> {
+        indexes[type]?.takeIf { it.isFresh }?.let { return it.links }
         val rows = mutableListOf<JsonObject>()
         optionalCopy {
             do {
@@ -440,7 +471,7 @@ class Jellyfin private constructor(
                     get(
                         "Items",
                         "recursive" to "true",
-                        "includeItemTypes" to "Series",
+                        "includeItemTypes" to type,
                         "fields" to "ProviderIds",
                         "enableImages" to "false",
                         "enableUserData" to "false",
@@ -452,9 +483,9 @@ class Jellyfin private constructor(
                 rows.addAll(batch)
             } while (rows.size < page.required("TotalRecordCount").toInt())
         } ?: return emptyMap()
-        series = rows.filter { it.text("Type") == "Series" }.seriesCopies()
-        indexedAt = System.nanoTime()
-        return series
+        val links = rows.filter { it.text("Type") == type }.copyLinks()
+        indexes[type] = CopyIndex(links)
+        return links
     }
 
     private inline fun <T> optionalCopy(read: () -> T): T? =
@@ -468,24 +499,28 @@ class Jellyfin private constructor(
     // A rescan may have rematched a series since search. Check the small candidate set before
     // using season and episode numbers to associate files from different libraries.
     internal fun currentSeries(shows: List<String>): Map<String, List<String>> {
-        val index = seriesIndex()
+        val index = copyIndex("Series")
         val ids = shows.flatMapTo(mutableSetOf()) { index[it].orEmpty() }
         if (ids.isEmpty()) return emptyMap()
         return optionalCopy { seriesLinks(ids) }.orEmpty()
     }
 
     /** Check current links across the whole set, even if a conflicting series is in a later batch. */
-    fun seriesLinks(ids: Set<String>): Map<String, List<String>> =
+    fun seriesLinks(ids: Set<String>): Map<String, List<String>> = matchedRows("Series", ids).copyLinks()
+
+    private fun matchedRows(
+        type: String,
+        ids: Set<String>,
+    ): List<JsonObject> =
         ids
             .chunked(60)
             .flatMap { batch ->
-                get("Items", "ids" to batch.joinToString(","), "fields" to "ProviderIds")
+                get("Items", "ids" to batch.joinToString(","), "fields" to "Overview,ProviderIds")
                     .rows("Items")
-                    .filter { it.text("Type") == "Series" && it.text("Id") in batch }
+                    .filter { it.text("Type") == type && it.text("Id") in batch }
             }.groupBy { it.required("Id") }
             .values
             .mapNotNull { it.singleOrNull() }
-            .seriesCopies()
 
     private fun episodeRows(
         show: String,
@@ -524,36 +559,52 @@ class Jellyfin private constructor(
     /** User data belongs to this item, even when Details shows a sibling's newer viewing. */
     fun progressTitle(id: String): Title = get("Items/$id").title().also { require(it.id == id) }
 
-    internal fun combinedDetails(item: JsonObject): TitleDetails {
-        val details = item.details()
-        val episode = details.title.kind as? TitleKind.Episode ?: return details
-        val show = episode.showTitleId ?: return details
-        val season = episode.season ?: return details
-        val index = currentSeries(listOf(show))
-        val shows = index[show] ?: return details
-        val candidates =
-            shows.filter { it != show }.flatMap { other ->
-                optionalCopy { episodeRows(other, season.toString()) }.orEmpty()
-            }
-        val group = (listOf(item) + candidates).episodeGroups(index).first()
-        if (group.size == 1) return details
-        val siblings =
-            group.drop(1).mapNotNull { row ->
-                val id = row.required("Id")
-                val copy = optionalCopy { get("Items/$id") } ?: return@mapNotNull null
-                copy.takeIf { it.text("Id") == id && it.text("SeriesId") == row.text("SeriesId") }
-            }
-        val copies = (listOf(item) + siblings).episodeGroups(index).first().map { it.details() }
-        val titles = copies.map { it.title }
-        return details.copy(
+    internal fun combinedDetails(item: JsonObject): TitleDetails = copies(item).combined()
+
+    private fun List<JsonObject>.combined(): TitleDetails {
+        val copies = map { it.details() }
+        if (copies.size == 1) return copies.single()
+        return copies.first().copy(
             title = copies.mergedTitle(TitleDetails::title),
-            copies = titles,
+            copies = copies.map { it.title },
             versions =
                 copies
                     .flatMap { it.versions }
                     .distinctBy { it.parts.single().id }
                     .mapIndexed { i, version -> version.copy(id = i.toLong()) },
         )
+    }
+
+    /** [item], then its copies in the viewer's libraries, read again in case a rescan rematched one. */
+    private fun copies(item: JsonObject): List<JsonObject> {
+        val alone = listOf(item)
+        val id = item.required("Id")
+
+        fun read(ids: List<String>) =
+            alone +
+                ids.filter { it != id }.mapNotNull { other ->
+                    optionalCopy { get("Items/$other") }?.takeIf { it.text("Id") == other }
+                }
+        if (item.text("Type") == "Movie" && item.providers().isNotEmpty()) {
+            val rows = read(copyIndex("Movie")[id] ?: return alone).filter { it.text("Type") == "Movie" }
+            val links = rows.copyLinks()[id] ?: return alone
+            return rows.filter { it.required("Id") in links }
+        }
+        val episode = item.title().kind as? TitleKind.Episode ?: return alone
+        val show = episode.showTitleId ?: return alone
+        val season = episode.season ?: return alone
+        val index = currentSeries(listOf(show))
+        val shows = index[show] ?: return alone
+        val candidates =
+            shows.filter { it != show }.flatMap { other ->
+                optionalCopy { episodeRows(other, season.toString()) }.orEmpty()
+            }
+        val group = (alone + candidates).episodeGroups(index).first()
+        val series = group.associate { it.required("Id") to it.text("SeriesId") }
+        return read(series.keys.toList())
+            .filter { it.text("SeriesId") == series[it.required("Id")] }
+            .episodeGroups(index)
+            .first()
     }
 
     fun onNetwork(
@@ -588,20 +639,25 @@ class Jellyfin private constructor(
         return policy
     }
 
-    // The download endpoint takes an item, not a media source. Never substitute the stream URL.
-    fun detailsWithDownload(id: String): Pair<TitleDetails, MediaPart?> {
-        val item = get("Items/$id")
-        val details = combinedDetails(item)
-        if (item.text("CanDownload") != "true" || item.text("Id") != id ||
-            item.text("Type") !in setOf("Movie", "Episode") || (item.text("PartCount")?.toIntOrNull() ?: 1) > 1
-        ) {
-            return details to null
-        }
+    /**
+     * [id]'s details with the files the viewer may download from it and its copies. The download endpoint takes an
+     * item, not a media source. Never substitute the stream URL.
+     */
+    fun detailsWithDownloads(id: String): Pair<TitleDetails, List<MediaPart>> {
+        val rows = copies(get("Items/$id"))
+        check(rows.first().text("Id") == id)
+        val details = rows.combined()
+        val items =
+            rows
+                .filter {
+                    it.text("CanDownload") == "true" && it.text("Type") in setOf("Movie", "Episode") &&
+                        (it.text("PartCount")?.toIntOrNull() ?: 1) <= 1
+                }.map { it.required("Id") }
+        val parts = details.versions.flatMap { it.parts }
         return details to
-            details
-                .versions
-                .flatMap { it.parts }
-                .singleOrNull { it.titleId == id && it.id == id && (it.size ?: 0) > 0 }
+            items.mapNotNull { item ->
+                parts.singleOrNull { it.titleId == item && it.id == item && (it.size ?: 0) > 0 }
+            }
     }
 
     fun poster(title: Title): ByteArray? {

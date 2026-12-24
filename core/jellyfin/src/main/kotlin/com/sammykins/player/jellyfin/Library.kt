@@ -8,6 +8,7 @@ import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.Resolution
 import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -100,7 +101,7 @@ class LibraryListing(
     private val format = query.hdr || resolution != null
     private val members by lazy {
         query.filters[LibraryFilter.Collection]?.let { choice ->
-            server.group(choice.key).items.mapTo(mutableSetOf()) { it.id }
+            server.groupRows(choice.key).mapTo(mutableSetOf()) { it.required("Id") }
         }
     }
 
@@ -170,7 +171,9 @@ class LibraryListing(
                     "limit" to "60",
                 )
             val rows = result.rows("Items")
-            val titles = server.groupedTitles(rows.filter(::matches))
+            val listed = server.groupedTitles(rows.filter(::matches), paged = true)
+            // The film was watched in a copy this filter left out.
+            val titles = if (query.unwatched) listed.filterNot { it.kind is TitleKind.Movie && it.watched } else listed
             // A local format or membership filter can reject an entire server page.
             offset += rows.size
             if (rows.isEmpty() || offset >= result.required("TotalRecordCount").toInt()) return TitlePage(titles, null)

@@ -121,6 +121,7 @@ import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.rememberPosterImage
 import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.showsFocus
+import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.DownloadVolume
@@ -144,6 +145,7 @@ import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.SeriesAudio
 import com.sammykins.player.playback.ShowTrackPreferences
@@ -229,7 +231,7 @@ internal class DetailsModel(
         if (starting) return
         starting = true
         downloadError = false
-        val details = (state as? DetailsState.Ready)?.details?.takeIf { it.title == title }
+        val details = (state as? DetailsState.Ready)?.details?.takeIf { it.cut(part.titleId).title == title }
         viewModelScope.launch {
             try {
                 readPoster()
@@ -277,7 +279,7 @@ internal class DetailsModel(
         val version = resolved?.versions?.firstOrNull { version -> version.parts.any { it.id == part.id } }
         val owner = resolved?.owner(part) ?: title
         // Resume follows the latest viewing across copies. Identity and completion belong to the selected file.
-        val viewing = resolved?.title ?: title
+        val viewing = resolved?.cut(titleId)?.title ?: title
         val saved = owner.copy(offsetMs = viewing.offsetMs.coerceAtMost(owner.durationMs), watched = viewing.watched)
         val metadata =
             offlineMetadata(saved, titleId, version?.markers.orEmpty(), following, part, resolved?.wholeFiles)
@@ -798,7 +800,7 @@ fun DetailsRoute(
         part: MediaPart,
         output: DownloadQuality,
     ): DownloadState? {
-        val title = (model.state as? DetailsState.Ready)?.details?.title ?: return null
+        val title = (model.state as? DetailsState.Ready)?.details?.cut(part.titleId)?.title ?: return null
         if ((part.size ?: 0) <= 0) return null
         val key = model.request(title, part, output)
         return rows.lastOrNull { it.part == key }?.state
@@ -943,7 +945,8 @@ internal fun DetailsScreen(
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
     onMark: (Title) -> Unit = {},
     allowDownload: Boolean = true,
-    originalOnly: MediaPart? = null,
+    /** The files this viewer may save, only as they are. Null when any file can be saved in any quality. */
+    originals: List<MediaPart>? = null,
     /** The card that opened the page. Its name and artwork fill the hero while the details load. */
     preview: Title? = null,
     restoringExtra: Boolean = false,
@@ -993,26 +996,48 @@ internal fun DetailsScreen(
                     val title = page.details.title
                     LaunchedEffect(title.id, loading) { if (!loading) Log.d("PlayerPerf", "details-ready") }
                     val versions = page.details.versions
-                    val preferred = quality.preferred(versions)
+                    val preferred = quality.preferred(page.details)
                     val part = preferred ?: versions.firstNotNullOfOrNull { it.parts.singleOrNull() }
                     val offset = title.offsetMs.coerceIn(0, title.durationMs.coerceAtLeast(0))
                     picker?.takeUnless { loading }?.let { action ->
                         PlayerDialog(onDismissRequest = { picker = null }) {
-                            VersionChoices(versions, preferred, action, downloadState, {
+                            VersionChoices(page.details, preferred, action, downloadState, {
                                 picker = null
-                            }, downloadQuality, title.durationMs) { choice, output ->
+                            }, downloadQuality, originals) { choice, output ->
                                 picker = null
-                                if (action == VersionAction.Download) {
-                                    onDownload(title, choice, output)
-                                } else {
-                                    onPlay(title, choice, if (action == VersionAction.StartOver) 0 else offset)
+                                val cut = page.details.cut(choice.titleId).title
+                                when (action) {
+                                    VersionAction.Download -> {
+                                        onDownload(cut, choice, output)
+                                    }
+
+                                    VersionAction.StartOver -> {
+                                        onPlay(title, choice, 0)
+                                    }
+
+                                    VersionAction.Play -> {
+                                        val place = cut.offsetMs.coerceIn(0, cut.durationMs.coerceAtLeast(0))
+                                        onPlay(title, choice, place)
+                                    }
+
+                                    VersionAction.Together -> {
+                                        onTogether?.invoke(cut)
+                                    }
                                 }
                             }
                         }
                     }
-                    val source = originalOnly ?: part
+                    val source =
+                        if (originals ==
+                            null
+                        ) {
+                            part
+                        } else {
+                            originals.find { it == part } ?: originals.firstOrNull()
+                        }
                     val download = source?.let { downloadState(it, downloadQuality) }
-                    val downloadSize = downloadQuality.estimate(title.durationMs, source?.size ?: 0)
+                    val sourceTitle = page.details.cut(source?.titleId).title
+                    val downloadSize = downloadQuality.estimate(sourceTitle.durationMs, source?.size ?: 0)
                     val focus = remember { FocusRequester() }
                     val play = remember { FocusRequester() }
                     val showLink = remember { FocusRequester() }
@@ -1083,7 +1108,7 @@ internal fun DetailsScreen(
                             val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
                             if (source != null && allowDownload) {
-                                if (versions.size > 1 && originalOnly == null) {
+                                if ((originals ?: versions).size > 1) {
                                     add(
                                         ButtonAction(
                                             "Download",
@@ -1107,10 +1132,8 @@ internal fun DetailsScreen(
                                                 DownloadState.Unavailable -> "Unavailable"
                                             },
                                             {
-                                                if (originalOnly !=
-                                                    null
-                                                ) {
-                                                    onDownload(title, originalOnly, DownloadQuality.Original)
+                                                if (originals != null) {
+                                                    onDownload(sourceTitle, source, DownloadQuality.Original)
                                                 } else {
                                                     picker = VersionAction.Download
                                                 }
@@ -1164,7 +1187,13 @@ internal fun DetailsScreen(
                                     if (touch()) size else afterPlay,
                                     ButtonAction(
                                         "Watch Together$suffix",
-                                        { onTogether(shared) },
+                                        {
+                                            if (shared == title && page.details.cuts.size > 1) {
+                                                picker = VersionAction.Together
+                                            } else {
+                                                onTogether(shared)
+                                            }
+                                        },
                                         PlayerIcons.Party,
                                         cue = Cue.Open,
                                         revealLabelOnFocus = true,
@@ -1541,7 +1570,9 @@ private fun facts(details: TitleDetails): List<String> {
     val title = details.title
     val year =
         details.year ?: (title.kind as? TitleKind.Movie)?.year ?: (title.kind as? TitleKind.Show)?.year
-    val runtime = title.durationMs.takeIf { title.kind !is TitleKind.Show && it > 0 }?.let(::duration)
+    // With no cut chosen yet, no one length is the film's.
+    val length = title.durationMs.takeIf { title.kind !is TitleKind.Show && it > 0 && details.resumed != null }
+    val runtime = length?.let(::duration)
     val status = "Watched".takeIf { title.watched }
     return listOfNotNull(year?.toString(), details.contentRating, runtime, status) + details.genres.take(3)
 }
@@ -1820,7 +1851,7 @@ internal class Episodes(
     val openShow: (Destination.Details) -> Unit = {},
 )
 
-private enum class VersionAction { Play, StartOver, Download }
+private enum class VersionAction { Play, StartOver, Download, Together }
 
 @Composable
 private fun DownloadChoices(
@@ -1836,27 +1867,47 @@ private fun DownloadChoices(
 
 @Composable
 private fun VersionChoices(
-    versions: List<MediaVersion>,
+    details: TitleDetails,
     preferred: MediaPart?,
     action: VersionAction,
     downloadState: (MediaPart, DownloadQuality) -> DownloadState?,
     close: () -> Unit,
     default: DownloadQuality,
-    durationMs: Long,
+    originals: List<MediaPart>?,
     choose: (MediaPart, DownloadQuality) -> Unit,
 ) {
     var output by remember(default) { mutableStateOf(default) }
-    DialogPanel(if (action == VersionAction.Download) "Download" else "Play version") {
-        if (action == VersionAction.Download) {
+    val durationMs = details.title.durationMs
+    val cuts = details.cuts
+    // Keep one cut's files together, in the order its best file comes.
+    val versions =
+        remember(details) {
+            details.versions
+                .groupBy { v ->
+                    cuts.indexOfFirst { v in it.versions }
+                }.values
+                .flatten()
+        }
+    val lengths = versions.mapNotNull { it.parts.singleOrNull()?.durationMs }
+    // With several lengths the cut comes first, and its files are told apart below it.
+    val byCut = cuts.size > 1 || (lengths.maxOrNull() ?: 0) - (lengths.minOrNull() ?: 0) > 15_000
+    val libraries = versions.mapNotNull { it.library }.distinct().size > 1
+    val name =
+        when (action) {
+            VersionAction.Download -> "Download"
+            VersionAction.Together -> "Watch Together"
+            else -> "Play version"
+        }
+    DialogPanel(name, Modifier.widthIn(max = 560.dp)) {
+        if (action == VersionAction.Download && originals == null) {
             DownloadChoices(output) { output = it }
             if (output != DownloadQuality.Original) {
                 val estimate = if (durationMs > 0) " · about ${gigabytes(output.estimate(durationMs, 0))}" else ""
                 PlayerText("Download: up to ${output.label}$estimate")
             }
         }
-        if (preferred == null &&
-            action != VersionAction.Download
-        ) {
+        // Several cuts are a choice to make, not a sign that none of the files fits.
+        if (preferred == null && details.resumed != null && action != VersionAction.Download) {
             PlayerText("No original matches your playback range.")
         }
         val focus = remember { FocusRequester() }
@@ -1866,7 +1917,7 @@ private fun VersionChoices(
                 (
                     action != VersionAction.Download ||
                         (
-                            (part.size ?: 0) > 0 &&
+                            (part.size ?: 0) > 0 && originals?.contains(part) != false &&
                                 downloadState(part, output)?.let { it !is DownloadState.Failed } != true
                         )
                 )
@@ -1881,18 +1932,17 @@ private fun VersionChoices(
                 ?: versions.indexOfFirst { available(it.parts.singleOrNull()) }
         versions.forEachIndexed { i, version ->
             val part = version.parts.singleOrNull()
-            val label =
-                (
-                    version.parts
-                        .firstOrNull()
-                        ?.badges()
-                        .orEmpty() +
-                        listOfNotNull(
-                            version.library,
-                        )
-                ).joinToString(" · ").ifEmpty {
-                    "Version ${i + 1}"
-                }
+            val file = version.parts.firstOrNull()
+            val cut = details.cut(file?.titleId).title
+            val length = file?.durationMs ?: cut.durationMs
+            val edition = file?.edition?.trim()?.takeIf { it.isNotEmpty() }
+            val facts = file?.badges().orEmpty() + listOfNotNull(version.library.takeIf { libraries })
+            val heading = listOfNotNull(edition, length.takeIf { byCut && it > 0 }?.let(::duration))
+            val label = (heading + facts).joinToString(" · ").ifEmpty { "Version ${i + 1}" }
+            val left =
+                (length - cut.offsetMs)
+                    .takeIf { action == VersionAction.Play && cut.offsetMs > 0 && it > 0 }
+                    ?.let { "${time(it + 999)} left" }
             if (part == null) {
                 PlayerText("$label · Multi-part original")
             } else if (!available(part)) {
@@ -1900,12 +1950,30 @@ private fun VersionChoices(
             } else {
                 val row = Modifier.fillMaxWidth()
                 WideRow({ choose(part, output) }, if (i == first) row.focusRequester(focus) else row) {
-                    Column {
-                        PlayerText(label, style = PlayerTheme.type.label)
-                        if (action == VersionAction.Download) {
-                            val prefix = if (output == DownloadQuality.Original) "" else "Source: "
-                            PlayerText("$prefix${gigabytes(requireNotNull(part.size))}", style = PlayerTheme.type.body)
+                    val beside = left != null && !touch()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(if (beside) Modifier.weight(1f) else Modifier) {
+                            val split = byCut && heading.isNotEmpty()
+                            PlayerText(
+                                if (split) heading.joinToString(" · ") else label,
+                                style = PlayerTheme.type.label,
+                            )
+                            if (split && facts.isNotEmpty()) {
+                                PlayerText(facts.joinToString(" · "), style = PlayerTheme.type.body)
+                            }
+                            if (left != null && !beside) PlayerText(left, style = PlayerTheme.type.body)
+                            if (action == VersionAction.Download) {
+                                val prefix = if (output == DownloadQuality.Original) "" else "Source: "
+                                PlayerText(
+                                    "$prefix${gigabytes(requireNotNull(part.size))}",
+                                    style = PlayerTheme.type.body,
+                                )
+                            }
                         }
+                        if (left != null && beside) PlayerText(left, style = PlayerTheme.type.body)
                     }
                 }
             }
@@ -2422,18 +2490,90 @@ private fun SeriesPhonePreview() =
 @Composable
 private fun VersionsPreview() =
     DialogPreview {
-        val versions = example.details.versions
-        VersionChoices(versions, versions.first().parts.single(), VersionAction.Play, { _, _ -> null }, {
-        }, DownloadQuality.Original, 0) { _, _ -> }
+        VersionChoices(example.details, example.details.onlyPart, VersionAction.Play, { _, _ -> null }, {
+        }, DownloadQuality.Original, null) { _, _ -> }
     }
+
+/** Two cuts of a film, the first stopped partway. */
+private fun cutsExample(
+    editions: List<String?>,
+    minutes: List<Int> = listOf(235, 179),
+    files: Int = 1,
+    offsetMs: Long = 4_324_000,
+): TitleDetails {
+    val titles =
+        editions.indices.map { i ->
+            example.details.title.copy(
+                id = "cut$i",
+                durationMs = minutes[i] * 60_000L,
+                offsetMs = if (i == 0) offsetMs else 0,
+                lastViewedAtMs = offsetMs.takeIf { i == 0 && it > 0 },
+            )
+        }
+    val versions =
+        titles.flatMapIndexed { i, title ->
+            example.details.versions.let { if (files == 2) it else listOf(it[i % 2]) }.map { version ->
+                val part = version.parts.single()
+                val copy =
+                    part.copy(
+                        id = "$i-${part.id}",
+                        titleId = title.id,
+                        edition = editions[i],
+                        durationMs = title.durationMs,
+                    )
+                version.copy(library = "Films", parts = listOf(copy))
+            }
+        }
+    return example.details.copy(title = titles.mergedTitle { it }, copies = titles, versions = versions)
+}
+
+@Composable
+private fun CutChoices(
+    details: TitleDetails,
+    action: VersionAction = VersionAction.Play,
+) = VersionChoices(details, PlaybackQuality().preferred(details), action, { _, _ -> null }, {
+}, DownloadQuality.Original, null) { _, _ -> }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CutsPreview() = DialogPreview { CutChoices(cutsExample(listOf("Extended Edition", "Theatrical"))) }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CutFilesPreview() = DialogPreview { CutChoices(cutsExample(listOf("Extended Edition", null), files = 2)) }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CutsNewPreview() =
+    DialogPreview { CutChoices(cutsExample(listOf(null, "Extended Cut"), listOf(160, 174), offsetMs = 0)) }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun SameCutPreview() = DialogPreview { CutChoices(cutsExample(listOf(null, "IMAX"), listOf(181, 181))) }
+
+@Preview(widthDp = 360, heightDp = 420)
+@Composable
+private fun CutsPhonePreview() =
+    DialogPreview(input = Input.Touch) { CutChoices(cutsExample(listOf("Extended Edition", "Theatrical"))) }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CutsDownloadPreview() =
+    DialogPreview {
+        CutChoices(cutsExample(listOf("Extended Edition", "Theatrical")), VersionAction.Download)
+    }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun DetailsCuts() =
+    Example(DetailsState.Ready(cutsExample(listOf("Extended Edition", "Theatrical"), offsetMs = 0)))
 
 @Preview(widthDp = 480, heightDp = 380)
 @Composable
 private fun DownloadPreview() =
     DialogPreview {
-        val versions = example.details.versions
-        VersionChoices(versions, versions.first().parts.single(), VersionAction.Download, { _, _ -> null }, {
-        }, DownloadQuality.HD, 5_400_000) { _, _ -> }
+        VersionChoices(example.details, example.details.onlyPart, VersionAction.Download, { _, _ -> null }, {
+        }, DownloadQuality.HD, null) { _, _ -> }
     }
 
 @Preview(widthDp = 960, heightDp = 540)

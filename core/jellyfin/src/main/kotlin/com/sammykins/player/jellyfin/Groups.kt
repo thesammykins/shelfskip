@@ -50,6 +50,12 @@ private fun Jellyfin.visibleGroup(id: String): Title =
 /** Count only the visible posters. Jellyfin's ChildCount includes repeats and even restricted episodes. */
 fun Jellyfin.groupSize(id: String): Int {
     visibleGroup(id)
+    val films = copyIndex("Movie")
+    if (films.isNotEmpty()) {
+        return groupItems(
+            id,
+        ).distinctBy { films[it.required("Id")]?.first() ?: it.required("Id") }.size
+    }
     return get(
         "Items",
         "parentId" to id,
@@ -61,21 +67,36 @@ fun Jellyfin.groupSize(id: String): Int {
     ).required("TotalRecordCount").toInt()
 }
 
+private fun Jellyfin.groupItems(id: String): List<JsonObject> =
+    items("Items", "parentId" to id, "recursive" to "false", "fields" to "Overview,ProviderIds")
+        .filter { it.text("Type") in videoTypes }
+        .distinctBy { it.required("Id") }
+        .toList()
+
+/** Every item in a group, before a film's copies share a card. */
+internal fun Jellyfin.groupRows(id: String): List<JsonObject> {
+    visibleGroup(id)
+    return groupItems(id)
+}
+
 fun Jellyfin.group(id: String): TitleGroup {
     val group = visibleGroup(id)
-    val visible =
-        items("Items", "parentId" to id, "recursive" to "false", "fields" to "Overview,ProviderIds")
-            .filter { it.text("Type") in videoTypes }
-            .map { it.title() }
-            .associateBy { it.id }
+    val rows = groupItems(id)
+    val cards = cards(rows)
     if (group.kind is TitleKind.Collection) {
-        return TitleGroup(group.copy(kind = TitleKind.Collection(visible.size)), visible.values.toList())
+        return TitleGroup(group.copy(kind = TitleKind.Collection(cards.size)), cards.map { (_, title) -> title })
     }
+    val visible = rows.map { it.title() }.associateBy { it.id }
+    val card = cards.flatMap { (ids, title) -> ids.map { it to title } }.toMap()
 
     // Playlist entries keep repeats but can include a film or episode outside this viewer's libraries.
     // Take only the order from that endpoint, never metadata or permission to open an item.
     val entries = items("Playlists/$id/Items").mapNotNull { visible[it.text("Id")] }.toList()
-    val posters = entries.distinctBy { it.id }
+    // A card starts the queue at its own entry, so it keeps the ID of the first copy listed.
+    val posters =
+        entries
+            .distinctBy { card.getValue(it.id).id }
+            .map { card.getValue(it.id).copy(id = it.id, guid = it.guid) }
     return TitleGroup(group.copy(kind = TitleKind.Playlist(posters.size)), posters, entries)
 }
 

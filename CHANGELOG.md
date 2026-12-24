@@ -1,5 +1,12 @@
 # Shelfskip changes
 
+## Unreleased (Android)
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431).
+
+- A film you have in both 1080p and 4K is now one card on Plex and Jellyfin, even if one of the files has an edition name. Choose **Play version** to pick a file.
+- [Different cuts of a film](docs/android.md#cuts-of-a-film), such as theatrical and extended, share a card too. **Play version** shows each cut’s name and length, and each one keeps its own place.
+
 ## [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431) (Android)
 
 - [Saved artwork](docs/android.md#saved-artwork) fills up again after an update from an older version. Before, pictures the app no longer used could take all the space and stop new ones saving. It also recovers after Android clears the cache or storage runs low.

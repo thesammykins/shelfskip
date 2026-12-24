@@ -98,11 +98,10 @@ fun JellyfinPlayer(
     val model =
         viewModel {
             JellyfinSource {
-                val (details, downloadable) = server.detailsWithDownload(id)
-                val title = details.title
+                val (details, downloadable) = server.detailsWithDownloads(id)
                 val part =
                     if (partId == null) {
-                        quality.preferred(details.versions)
+                        quality.preferred(details)
                     } else {
                         details.versions.mapNotNull { it.parts.singleOrNull() }.find { it.id == partId }
                     }
@@ -113,7 +112,7 @@ fun JellyfinPlayer(
                     ) {
                         0L
                     } else {
-                        resumePosition(title.copy(id = owner.id, guid = owner.guid))
+                        resumePosition(details.cut(owner.id).title.copy(id = owner.id, guid = owner.guid))
                     }
                 val session = server.open(part, start)
                 val current = session.part
@@ -123,8 +122,8 @@ fun JellyfinPlayer(
                         .singleOrNull()
                         ?.format
                 val saved =
-                    if (downloadable == part && current.key == part.key && current.size == part.size) {
-                        downloads.savedOriginal(server.storageId, id, current, title.guid)
+                    if (part in downloadable && current.key == part.key && current.size == part.size) {
+                        downloads.savedOriginal(server.storageId, owner.id, current, owner.guid)
                     } else {
                         null
                     }

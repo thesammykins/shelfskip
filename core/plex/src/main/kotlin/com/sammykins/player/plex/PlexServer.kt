@@ -21,6 +21,7 @@ import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleGroup
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.copyGroups
+import com.sammykins.player.model.cuts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -1823,7 +1824,8 @@ class PlexServer internal constructor(
             ) {
                 throw IOException("Title changed before reporting progress")
             }
-            for (other in currentCopies(row).drop(1)) {
+            // Another cut keeps its own place.
+            for (other in currentCopies(row).cuts(JsonObject::title).first().drop(1)) {
                 val copy = other.title()
                 sendTimeline(copy, positionMs.coerceAtMost(copy.durationMs), state, "$sessionId-${copy.id}")
             }
@@ -1836,11 +1838,13 @@ class PlexServer internal constructor(
      * Updates [title] and its copies in other libraries, which also clears their bookmarks. Plex ignores
      * a session's first timeline past 90%, which is what a bookmark synced after being offline sends.
      *
-     * Copies with one GUID share a play count, so writing through each of them would count one viewing twice.
+     * Copies with one GUID and edition share a play count, so writing through each of them would count one viewing
+     * twice. Finishing a film counts for the cut that played; [everyCut] is for a viewer marking the title.
      */
     fun setWatched(
         title: Title,
         watched: Boolean,
+        everyCut: Boolean = true,
     ): List<String> {
         val row = metadata(title.id).single()
         if (title.guid != null &&
@@ -1851,7 +1855,8 @@ class PlexServer internal constructor(
         val affected = mutableListOf<String>()
         val keys = mutableListOf<String>()
         val shared = mutableSetOf<String>()
-        for (copy in currentCopies(row)) {
+        val copies = currentCopies(row)
+        for (copy in if (everyCut) copies else copies.cuts(JsonObject::title).first()) {
             val key = requireNotNull(copy.text("ratingKey"))
             val leaves =
                 when (title.kind) {
@@ -1874,7 +1879,7 @@ class PlexServer internal constructor(
                     }
                 }.associate {
                     val id = requireNotNull(it.text("ratingKey"))
-                    id to (it.text("guid") ?: id)
+                    id to (it.text("guid") ?: id) + "\u0000" + it.text("editionTitle").orEmpty()
                 }
             affected += leaves.keys
             // A library can hold episodes the others lack. Write the whole copy only if it repeats none.

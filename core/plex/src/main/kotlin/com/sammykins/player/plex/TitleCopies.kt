@@ -18,7 +18,8 @@ internal fun JsonObject.identities(): List<String> {
         if (kind == "episode" && end != null && end != text("index")) {
             "range:${slot() ?: return emptyList()}"
         } else {
-            val edition = text("editionTitle").orEmpty().trim().lowercase()
+            // A film is one card, and its length tells its cuts apart. A show's editions can number episodes differently.
+            val edition = if (kind == "movie") "" else text("editionTitle").orEmpty().trim().lowercase()
             "$kind:${edition.length}:$edition"
         }
     return (listOfNotNull(text("guid")) + rows("Guid").mapNotNull { it.text("id") })

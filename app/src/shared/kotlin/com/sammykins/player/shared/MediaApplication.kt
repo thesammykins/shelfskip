@@ -231,8 +231,10 @@ abstract class MediaApplication :
     ): OriginalResponse {
         val (id, partId) = original.titleAndPart
         checkViewer()
-        val (details, part) = detailsWithDownload(id)
-        if (part == null) throw DownloadSourceFailure(DownloadFailure.ServerRejected)
+        val (details, downloadable) = detailsWithDownloads(id)
+        val part =
+            downloadable.singleOrNull { it.titleId == id }
+                ?: throw DownloadSourceFailure(DownloadFailure.ServerRejected)
         val source =
             try {
                 JSONObject(snapshot.metadataJson).optString("source")
@@ -276,7 +278,7 @@ abstract class MediaApplication :
             server.locate(titleId, partId, failedKey, saved.opt("rendition") as? String, saved.opt("guid") as? String)
                 as? Located.Found ?: throw DownloadSourceFailure(DownloadFailure.ServerRejected)
         val part = found.part
-        val title = found.details.title
+        val title = found.details.cut(titleId).title
         val version = found.details.versions.single { it.parts.singleOrNull() == part }
         val size = part.size?.takeIf { it > 0 } ?: throw DownloadSourceFailure(DownloadFailure.InvalidResponse)
         val target =

@@ -130,12 +130,14 @@ internal fun PlexServer.sync(
         lateinit var title: Title
         val sent =
             journal.sync(titleId, {
-                val details = details(titleId)
+                val details = details(titleId).cut(titleId)
                 title = details.title
-                title.remote().copy(copies = details.copies.associate { it.id to it.guid })
+                // Plex counts each edition's viewings by itself, so follow the count of the copy that played.
+                val count = details.copies.firstOrNull { it.id == titleId }?.playCount ?: title.playCount
+                title.remote().copy(playCount = count, copies = details.copies.associate { it.id to it.guid })
             }, throughMs) {
                 when (it) {
-                    is Unsent.Watched -> setWatched(title, true)
+                    is Unsent.Watched -> setWatched(title, true, everyCut = false)
                     is Unsent.Position -> report(title, it.ms.coerceAtMost(title.durationMs), PlayState.PAUSED, session)
                 }
             }

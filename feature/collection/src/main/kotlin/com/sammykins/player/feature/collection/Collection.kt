@@ -232,8 +232,12 @@ internal class CollectionModel(
                     withContext(Dispatchers.IO) {
                         try {
                             val details = resolve(title)
-                            val part = quality.preferred(details.versions) ?: return@withContext null
-                            val found = details.title
+                            // A playlist names the file to play. A collection's card stands for every cut.
+                            val listed = details.cut(title.id)
+                            val playlist = ready.group.title.kind is TitleKind.Playlist
+                            val cut = if (playlist || !resume) listed else details.resumed ?: listed
+                            val part = quality.preferred(cut.versions) ?: return@withContext null
+                            val found = cut.title
                             val partway = !found.watched && found.offsetMs in 1 until found.durationMs
                             val resumeAt =
                                 if (resume && partway) {

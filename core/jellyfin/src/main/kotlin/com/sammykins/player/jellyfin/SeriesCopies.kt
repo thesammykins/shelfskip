@@ -28,7 +28,7 @@ fun List<Title>.withoutCoveredEpisodes(): List<Title> {
     }
 }
 
-private fun JsonObject.providers(): Map<String, String> {
+internal fun JsonObject.providers(): Map<String, String> {
     val ids = this["ProviderIds"] as? JsonObject ?: return emptyMap()
     return ids.keys
         .mapNotNull { key ->
@@ -49,7 +49,7 @@ private fun List<JsonObject>.conflict() =
     }
 
 /** A name, even with a year, isn't proof. Reject ambiguous links rather than bridging remakes. */
-internal fun List<JsonObject>.seriesCopies(): Map<String, List<String>> {
+internal fun List<JsonObject>.copyLinks(): Map<String, List<String>> {
     val groups = copyGroups({ it.required("Id") }, { row -> row.providers().map { (key, id) -> "$key:$id" } })
     val result = mutableMapOf<String, List<String>>()
     for (group in groups) {
@@ -69,11 +69,20 @@ private fun JsonObject.slot(series: Map<String, List<String>>): String? {
     return "$group:$season:$number:${text("IndexNumberEnd") ?: number}"
 }
 
-internal fun List<JsonObject>.episodeGroups(series: Map<String, List<String>>): List<List<JsonObject>> =
-    distinctBy { it.required("Id") }.groupBy { it.slot(series) ?: "item:${it.required("Id")}" }.values.flatMap { rows ->
-        if (rows.size > 1 && (rows.distinctBy { it.text("SeriesId") }.size != rows.size || rows.conflict())) {
-            rows.map { listOf(it) }
-        } else {
-            listOf(rows)
+/** [series] and [films] link the IDs of matched copies. A film needs no season or number to match. */
+internal fun List<JsonObject>.episodeGroups(
+    series: Map<String, List<String>>,
+    films: Map<String, List<String>> = emptyMap(),
+): List<List<JsonObject>> =
+    distinctBy { it.required("Id") }
+        .groupBy { row ->
+            val id = row.required("Id")
+            films[id]?.let { "film:${it.first()}" } ?: row.slot(series) ?: "item:$id"
+        }.flatMap { (key, rows) ->
+            val episodes = rows.size > 1 && !key.startsWith("film:")
+            if (episodes && (rows.distinctBy { it.text("SeriesId") }.size != rows.size || rows.conflict())) {
+                rows.map { listOf(it) }
+            } else {
+                listOf(rows)
+            }
         }
-    }
