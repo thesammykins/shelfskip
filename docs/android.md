@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.425](https://github.com/thesammykins/shelfskip/releases/tag/build-425), the latest release. Anything marked **Not released yet** is coming in the next Android version. The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -104,14 +104,14 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 - Choose **Switch Plex user** to pick another Plex Home viewer on a linked account. Enter the viewer’s PIN if prompted.
 - Choose **Add Jellyfin account** for another viewer or server. Each saved entry shows the username and server name. Select an entry to switch without signing out.
-- **Not released yet:** while you use Jellyfin, the Plex entry names the viewer it opens as, such as **Sam · Plex**. It says **Plex** alone when Shelfskip will ask who’s watching.
+- While you use Jellyfin, the Plex entry names the viewer it opens as, such as **Sam · Plex**. It says **Plex** alone when Shelfskip will ask who’s watching.
 - To remove the active Jellyfin login from this device, choose **Sign out of Jellyfin** and confirm the server name.
 
 ## Jellyfin
 
 Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Watch parties require Plex.
 
-**Not released yet:** Jellyfin’s dashboard shows the audio and subtitles you’re using. If two tracks look identical and Shelfskip can’t tell which one is playing, it leaves that track out.
+Jellyfin’s dashboard shows the audio and subtitles you’re using. If two tracks look identical and Shelfskip can’t tell which one is playing, it leaves that track out.
 
 [Arrange Home](#home-shelves) for this viewer, including what each library shows first. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
 
@@ -194,7 +194,7 @@ On Jellyfin, finishing a download updates only the copy you watched. A newer pau
 
 While watching on this device, open **Subtitles**, or **Audio & subtitles** in a watch party, and choose a track. Shelfskip reads external SRT, WebVTT, ASS, SSA and SMI files that Plex or Jellyfin lists for this copy. ASS and SSA keep their colours and positions. If an SMI file has several languages, Shelfskip uses the one the server lists, or the first one in the file if there’s no match.
 
-**Not released yet:** on Jellyfin, a subtitle file shows its language, plus its own title if it has one. Copies you’ve already downloaded keep their old names.
+On Jellyfin, a subtitle file shows its language, plus its own title if it has one. Copies you’ve already downloaded keep their old names.
 
 New [downloads](#watch-offline) keep these tracks. Download an older copy again to pick up missing subtitles or restore ASS and SSA styling. Shelfskip skips files over 4 MiB and external image subtitles.
 

@@ -1,8 +1,6 @@
 # Shelfskip changes
 
-## Unreleased (Android)
-
-These changes are in the source but not in a download yet. The latest Android release is [0.1.425](https://github.com/thesammykins/shelfskip/releases/tag/build-425).
+## [0.1.431](https://github.com/thesammykins/shelfskip/releases/tag/build-431) (Android)
 
 - [Saved artwork](docs/android.md#saved-artwork) fills up again after an update from an older version. Before, pictures the app no longer used could take all the space and stop new ones saving. It also recovers after Android clears the cache or storage runs low.
 - Jellyfin’s dashboard shows the audio and subtitles you’re using, and other Jellyfin apps can start with the same ones.
