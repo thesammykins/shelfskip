@@ -27,6 +27,7 @@ internal class HlsRequest(
     val profile: StreamProfile,
     private val audio: Long,
     private val subtitle: Long? = null,
+    joined: Boolean = false,
 ) {
     init {
         require(subtitle == null || profile is StreamLimit)
@@ -40,7 +41,8 @@ internal class HlsRequest(
             .newBuilder()
             .addQueryParameter("path", "/library/metadata/$title")
             .addQueryParameter("mediaIndex", index.toString())
-            .addQueryParameter("partIndex", "0")
+            // -1 joins the files of a split film.
+            .addQueryParameter("partIndex", if (joined) "-1" else "0")
             .addQueryParameter("session", session)
             .addQueryParameter("transcodeSessionId", session)
             // Without a playback session, even a menu decision replaces this client's active conversion.
@@ -100,7 +102,7 @@ internal class HlsRequest(
                 ?.rows("Media")
                 ?.singleOrNull()
                 ?.rows("Part")
-                ?.singleOrNull()
+                ?.firstOrNull()
                 ?.rows("Stream") ?: return false
         val video = streams.singleOrNull { it.text("streamType") == "1" } ?: return false
         val sound = streams.singleOrNull { it.text("streamType") == "2" } ?: return false

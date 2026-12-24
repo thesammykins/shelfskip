@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
@@ -111,6 +112,7 @@ fun PlayerTheme(
         LocalLayout provides layout,
         LocalGlass provides (panelTheme == PanelTheme.Glass && !reduceTransparency && Build.VERSION.SDK_INT >= 31),
         LocalLiveBlur provides allowLiveBlur,
+        LocalBringIntoViewSpec provides wholePixels(),
     ) {
         FeedbackWindow { PosterTheme(seed = null, content = content) }
     }
@@ -322,6 +324,8 @@ fun PlayerText(
     maxLines: Int = Int.MAX_VALUE,
     marquee: Boolean = false,
     minLines: Int = 1,
+    /** Whether the text was cut short. A [marquee] never is. */
+    onOverflow: ((Boolean) -> Unit)? = null,
 ) {
     val scroll = marquee && LocalMotion.current
     Text(
@@ -343,6 +347,7 @@ fun PlayerText(
         maxLines = if (marquee) 1 else maxLines,
         minLines = if (marquee) 1 else minLines,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
+        onTextLayout = { layout -> if (!marquee) onOverflow?.invoke(layout.hasVisualOverflow) },
     )
 }
 

@@ -113,29 +113,38 @@ class DownloadsViewModel(
         viewModelScope.launch { downloads.retry(id) }
     }
 
+    /** Pauses [ids], or resumes them. */
+    fun pause(
+        ids: Set<Int>,
+        paused: Boolean,
+    ) {
+        viewModelScope.launch { if (paused) downloads.pause(ids) else downloads.resume(ids) }
+    }
+
     fun allowMetered(id: Int) {
         viewModelScope.launch { downloads.allowMetered(id) }
     }
 
-    private suspend fun storage(list: List<Download>): Storage? {
-        val space = downloads.space(DownloadVolume.Internal) ?: return null
-        val taken =
-            list.filter { it.volume == DownloadVolume.Internal }.sumOf {
-                when (val state = it.state) {
-                    is DownloadState.Ready -> it.size
-                    is DownloadState.Downloading -> state.bytes
-                    is DownloadState.WaitingForUnmetered -> state.bytes
-                    else -> 0
+    private suspend fun storage(list: List<Download>): List<Storage> =
+        downloads.places().map { place ->
+            val taken =
+                list.filter { it.volume == place.volume }.sumOf {
+                    when (val state = it.state) {
+                        is DownloadState.Ready -> it.size
+                        is DownloadState.Downloading -> state.bytes
+                        is DownloadState.WaitingForUnmetered -> state.bytes
+                        is DownloadState.Paused -> state.bytes
+                        else -> 0
+                    }
                 }
-            }
-        val used = space.totalBytes - space.freeBytes
-        return Storage(
-            name = "Internal storage",
-            downloadsBytes = taken.coerceAtMost(used),
-            otherBytes = (used - taken).coerceAtLeast(0),
-            freeBytes = space.freeBytes,
-        )
-    }
+            val used = place.totalBytes - place.freeBytes
+            Storage(
+                name = if (place.volume == DownloadVolume.Internal) "Internal storage" else place.name,
+                downloadsBytes = taken.coerceAtMost(used),
+                otherBytes = (used - taken).coerceAtLeast(0),
+                freeBytes = place.freeBytes,
+            )
+        }
 
     private suspend fun Download.toRow(): DownloadRow {
         val poster =
@@ -215,6 +224,7 @@ private fun DownloadState.toStatus(size: Long): RowStatus =
         is DownloadState.WaitingForUnmetered -> RowStatus.WaitingForUnmetered
         is DownloadState.Downloading -> RowStatus.Downloading((bytes.toFloat() / size).coerceIn(0f, 1f))
         DownloadState.Verifying -> RowStatus.Verifying
+        is DownloadState.Paused -> RowStatus.Paused((bytes.toFloat() / size).coerceIn(0f, 1f))
         is DownloadState.Ready -> RowStatus.Ready
         DownloadState.Unavailable -> RowStatus.CardRemoved
         is DownloadState.Failed -> RowStatus.Failed(reason.toReason())
@@ -228,6 +238,7 @@ private fun DownloadFailure.toReason() =
         DownloadFailure.ServerRejected, DownloadFailure.SignInRequired -> FailureReason.ServerRejected
         DownloadFailure.InvalidResponse -> FailureReason.InvalidResponse
         DownloadFailure.NotEnoughSpace -> FailureReason.NotEnoughSpace
+        DownloadFailure.OverLimit -> FailureReason.OverLimit
         DownloadFailure.Storage -> FailureReason.Storage
     }
 
@@ -295,11 +306,13 @@ fun DownloadsRoute(
             when (row.status) {
                 RowStatus.Ready -> onPlay(row.id)
                 is RowStatus.Failed -> model.retry(row.id)
-                else -> Unit
+                is RowStatus.Paused -> model.pause(setOf(row.id), false)
+                else -> if (row.status.canPause) model.pause(setOf(row.id), true)
             }
         },
         onDeleteClick = model::onDeleteClick,
         onCancelDelete = model::cancelDelete,
         onUseMeteredData = model::allowMetered,
+        onPause = model::pause,
     )
 }

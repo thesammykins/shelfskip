@@ -3,6 +3,7 @@ package com.sammykins.player.plex
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.SearchResults
 import com.sammykins.player.model.Title
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /** Number names by machine, never by response order. Reserve the name of the filter itself. */
@@ -55,6 +57,18 @@ data class PlexSource internal constructor(
             still = title.still?.copy(sourceId = source.storageId),
         )
     }
+
+    fun card(found: SearchResults) =
+        SearchResults(
+            found.titles.distinctBy { it.id }.map(::card),
+            groups =
+                found.groups.map {
+                    it.copy(
+                        photo = it.photo?.copy(sourceId = source?.storageId),
+                        source = source,
+                    )
+                },
+        )
 
     suspend fun failed(error: Exception) {
         currentCoroutineContext().ensureActive()
@@ -107,28 +121,55 @@ data class PlexShelf internal constructor(
     fun watchlistTitles(): List<Title> =
         sources.filter { it.active() }.flatMap { source -> source.server.watchlistTitles().map(source::card) }
 
+    private val viewer get() = sources.firstOrNull { it.active() }?.server
+
+    /** Whether this viewer may look for titles beyond their servers. */
+    fun mayDescribe(): Boolean = viewer?.mayDescribe() == true
+
+    /**
+     * Up to five films and series that fit [description]. Its words go to Wikipedia, and nothing else about the viewer
+     * does. A title on one of these servers is that server's copy. The rest are unavailable.
+     */
+    suspend fun describe(description: String): List<Title> {
+        val found = viewer?.described(description, 5) ?: return emptyList()
+        val guids = found.mapNotNull { it.guid }
+        val owned =
+            withContext(Dispatchers.IO) {
+                sources.filter { it.active() }.map { source ->
+                    // A server that doesn't answer can't open its copy either.
+                    val copies = runCatching { source.server.owned(guids) }.getOrDefault(emptyMap())
+                    copies.mapValues { source.card(it.value) }
+                }
+            }
+        return found.map { title -> owned.firstNotNullOfOrNull { it[title.guid] } ?: title }
+    }
+
     /** Publish matches as each server answers. Never wait for a timeout to display another server. */
-    fun search(query: String): Flow<List<Title>> =
+    fun search(query: String): Flow<SearchResults> =
         flow {
-            val results = mutableMapOf<PlexSource, List<Title>>()
+            val results = mutableMapOf<PlexSource, SearchResults>()
             channelFlow {
                 for (source in sources) {
                     launch {
-                        val titles =
+                        val found =
                             try {
                                 source.server.search(query)
                             } catch (error: IOException) {
                                 if (source.name == null) throw error
                                 source.failed(error)
-                                emptyList()
+                                SearchResults(emptyList())
                             }
-                        send(source to titles)
+                        send(source to found)
                     }
                 }
-            }.collect { (source, titles) ->
-                results[source] = titles.distinctBy { it.id }.map(source::card)
-                val visible = sources.filter { it.active() }.flatMap { results[it].orEmpty() }
-                if (visible.isNotEmpty() || results.size == sources.size) emit(visible)
+            }.collect { (source, found) ->
+                results[source] = source.card(found)
+                val visible = sources.filter { it.active() }.mapNotNull { results[it] }
+                val titles = visible.flatMap { it.titles }
+                val groups = visible.flatMap { it.groups }
+                if (titles.isNotEmpty() || groups.isNotEmpty() || results.size == sources.size) {
+                    emit(SearchResults(titles, groups = groups))
+                }
             }
         }
 }

@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.library
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,11 +38,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.TimeSource
 
+internal fun Context.libraryPreferences(server: Jellyfin): SharedPreferences =
+    getSharedPreferences("library-${server.storageId}", Context.MODE_PRIVATE)
+
 internal class JellyfinLibraryModel(
     private val server: Jellyfin,
     context: Context,
 ) : ViewModel() {
-    private val preferences = context.getSharedPreferences("library-${server.storageId}", Context.MODE_PRIVATE)
+    private val preferences = context.libraryPreferences(server)
+    var list by mutableStateOf(preferences.list)
+        private set
     var state by mutableStateOf<LibraryState>(LibraryState.Loading)
         private set
     var restore: String? = null
@@ -80,6 +86,17 @@ internal class JellyfinLibraryModel(
             }.also { request = it }
     }
 
+    fun showAsList(on: Boolean) {
+        list = on
+        preferences.list = on
+    }
+
+    /** Details can choose another library while this page waits behind it. */
+    fun follow() {
+        val last = preferences.all["lastSection"]
+        (state as? Browse)?.sections?.find { it.id == last }?.let(::select)
+    }
+
     fun select(section: LibrarySection) {
         val browse = state as? Browse ?: return
         if (section == browse.section || section !in browse.sections) return
@@ -98,6 +115,11 @@ internal class JellyfinLibraryModel(
         request?.cancel()
         restore = null
         request = viewModelScope.launch { load(browse.copy(page = Page.Loading)) }
+    }
+
+    suspend fun queue(shuffle: Boolean): List<Title> {
+        val browse = state as? Browse ?: return emptyList()
+        return withContext(Dispatchers.IO) { LibraryListing(server, browse.section, browse.query).queue(shuffle) }
     }
 
     fun onViewport(
@@ -187,11 +209,16 @@ fun JellyfinLibrary(
     onSelect: (Int) -> Unit,
     open: (Destination) -> Unit,
     playbackRevision: Int,
+    playTitles: PlayTitles? = null,
+    pins: LibraryPins? = null,
     onWatchChange: suspend (Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val model = viewModel(key = server.storageId) { JellyfinLibraryModel(server, context) }
-    LaunchedEffect(model, playbackRevision) { model.refresh() }
+    LaunchedEffect(model, playbackRevision) {
+        model.follow()
+        model.refresh()
+    }
     val restore = remember(model) { model.restore }
     var held by remember(model) { mutableStateOf<Title?>(null) }
     held?.let { LibraryWatched(server::watchSeasons, it, onWatchChange) { held = null } }
@@ -209,8 +236,12 @@ fun JellyfinLibrary(
         groupSize = { model.sizes.get(it.id) },
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.refresh().join() },
+        playback = playTitles?.actions(model.state, model::queue).orEmpty(),
         onApply = model::applyQuery,
         onHold = { held = it },
+        list = model.list,
+        onList = model::showAsList,
+        pins = pins,
         choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
     ) { title ->
         title.destination?.let {

@@ -5,6 +5,8 @@ plugins {
 
 dependencies {
     api(projects.core.model)
+    // The app’s Application is WorkManager’s configuration provider.
+    api(libs.androidx.work.runtime)
     implementation(projects.core.diagnostics)
     implementation(libs.androidx.room.runtime)
     implementation(libs.kotlinx.coroutines.core)

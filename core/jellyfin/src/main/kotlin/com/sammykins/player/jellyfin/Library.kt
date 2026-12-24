@@ -6,8 +6,10 @@ import com.sammykins.player.model.LibraryFilter
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.QUEUE_LIMIT
 import com.sammykins.player.model.Resolution
 import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import kotlinx.serialization.json.JsonObject
@@ -138,7 +140,22 @@ class LibraryListing(
         return if (row.text("Type") == "Series") id in shows else matchesFormat(row)
     }
 
-    fun page(start: Int = 0): TitlePage {
+    /** The first titles in the query's order, or some of them at random with [shuffle]. */
+    fun queue(shuffle: Boolean): List<Title> {
+        var page = page(shuffle = shuffle)
+        val titles = page.titles.toMutableList()
+        while (titles.size < QUEUE_LIMIT) {
+            page = page(page.nextIndex ?: break, shuffle)
+            titles += page.titles
+        }
+        return titles.distinctBy { it.id }.take(QUEUE_LIMIT)
+    }
+
+    /** Jellyfin reorders every shuffled request, so later pages can repeat a title. */
+    fun page(
+        start: Int = 0,
+        shuffle: Boolean = false,
+    ): TitlePage {
         require(start >= 0)
         val kind = section.kind
         if (kind == SectionKind.Collections || kind == SectionKind.Playlists) {
@@ -162,13 +179,13 @@ class LibraryListing(
                     "includeItemTypes" to kind.types,
                     "collapseBoxSetItems" to "false",
                     "fields" to fields,
-                    "sortBy" to query.sort.field(kind == SectionKind.Shows),
+                    "sortBy" to if (shuffle) "Random" else query.sort.field(kind == SectionKind.Shows),
                     "sortOrder" to if (query.descending) "Descending" else "Ascending",
                     "isPlayed" to if (query.unwatched) "false" else null,
                     "genreIds" to query.filters[LibraryFilter.Genre]?.key,
                     "years" to query.filters[LibraryFilter.Year]?.key,
                     "startIndex" to offset.toString(),
-                    "limit" to "60",
+                    "limit" to if (shuffle) "$QUEUE_LIMIT" else "60",
                 )
             val rows = result.rows("Items")
             val listed = server.groupedTitles(rows.filter(::matches), paged = true)

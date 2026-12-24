@@ -54,6 +54,7 @@ import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
+import com.sammykins.player.model.SearchGroup
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.plex.PlexServer
@@ -106,15 +107,43 @@ fun PersonRoute(
 ) {
     val model = viewModel { PersonModel { server.filmography(credit.job, credit.id, credit.name) } }
     val poster = { art: Artwork -> server.artworkUrl(art, 288, 432).toString() }
-    PersonScreen(credit, from, onBack, model.state, model.returnTo, model::load, poster) {
+    val holder = Holder(credit.name, credit.photo, credit.id?.toInt() ?: 0)
+    PersonScreen(holder, "${credit.job.name} · $from", onBack, model.state, model.returnTo, model::load, poster) {
         model.returnTo = it.id
         onOpenTitle(it)
     }
 }
 
+/** A person or genre found in Search. */
+@Composable
+fun SearchGroupRoute(
+    group: SearchGroup,
+    provider: String,
+    lookup: suspend () -> List<Title>,
+    artwork: (Artwork, Int, Int) -> String?,
+    onBack: () -> Unit,
+    onOpenTitle: (Title) -> Unit,
+) {
+    val model = viewModel { PersonModel(lookup) }
+    val person = group.kind == SearchGroup.Kind.Person
+    val holder = Holder(group.name, group.photo, group.key.hashCode().takeIf { person }, provider)
+    PersonScreen(holder, "Search", onBack, model.state, model.returnTo, model::load, { artwork(it, 288, 432) }) {
+        model.returnTo = it.id
+        onOpenTitle(it)
+    }
+}
+
+/** Whose or what titles a page lists. A person has a photo, or a coloured letter picked by [variant]. */
+private class Holder(
+    val name: String,
+    val photo: Artwork?,
+    val variant: Int?,
+    val provider: String = "Plex",
+)
+
 @Composable
 private fun PersonScreen(
-    credit: Credit,
+    holder: Holder,
     from: String,
     onBack: () -> Unit,
     state: PersonState,
@@ -132,16 +161,16 @@ private fun PersonScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    if (LocalDensity.current.fontScale < 1.6f) {
+                    if (holder.variant != null && LocalDensity.current.fontScale < 1.6f) {
                         Box(Modifier.size(80.dp)) {
-                            Avatar(credit.name.take(1), size = 80.dp, variant = credit.id?.toInt() ?: 0)
-                            CatalogThumbnail(credit.photo?.let(poster), {}, Modifier.clip(CircleShape))
+                            Avatar(holder.name.take(1), size = 80.dp, variant = holder.variant)
+                            CatalogThumbnail(holder.photo?.let(poster), {}, Modifier.clip(CircleShape))
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PlayerText(credit.name, style = PlayerTheme.type.hero, maxLines = 2)
+                        PlayerText(holder.name, style = PlayerTheme.type.hero, maxLines = 2)
                         PlayerButton(
-                            ButtonAction("${credit.job.name} · $from", onBack, PlayerIcons.Back, cue = Cue.Back),
+                            ButtonAction(from, onBack, PlayerIcons.Back, cue = Cue.Back),
                         )
                     }
                 }
@@ -153,7 +182,7 @@ private fun PersonScreen(
 
                         PersonState.Failed -> {
                             val focus = remember { FocusRequester() }
-                            CatalogMessage("Can’t reach Plex.", Modifier.focusRequester(focus), retry)
+                            CatalogMessage("Can’t reach ${holder.provider}.", Modifier.focusRequester(focus), retry)
                             LaunchedEffect(Unit) { focus.requestFocus() }
                         }
 
@@ -285,8 +314,9 @@ private fun Example(
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
 ) {
-    val credit = Credit("Alex Chen", "Keeper", null, Credit.Job.Actor, null)
-    PlayerTheme(profile, input = input) { PersonScreen(credit, "Low Tide", {}, state, null, {}, { null }, {}) }
+    PlayerTheme(profile, input = input) {
+        PersonScreen(Holder("Alex Chen", null, 0), "Actor · Low Tide", {}, state, null, {}, { null }, {})
+    }
 }
 
 @Preview(widthDp = 960, heightDp = 540)

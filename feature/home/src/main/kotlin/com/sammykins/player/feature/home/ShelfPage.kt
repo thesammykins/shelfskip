@@ -29,9 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Titles from a place in the shelf, and where the next ones start. */
-internal typealias ReadShelf = suspend (start: Int) -> Pair<List<Title>, Int?>
-
 /** Everything on one shelf. Coming back from a title reads it again, as far as it had been scrolled. */
 internal class ShelfModel(
     private val shelf: Hub,
@@ -126,10 +123,14 @@ fun ShelfRoute(
     shelf: Hub,
     destinations: List<NavDestination>,
     onSelect: (Int) -> Unit,
+    preferences: HomePreferences,
     onOpen: (PlexServer, Destination) -> Unit,
 ) {
     val source: ReadShelf =
         remember(plex, shelf.id) {
+            preferences.layout.views
+                .find { it.id == shelf.id }
+                ?.let { return@remember plex.titles(it) }
             val listing = PlexHubListing(plex, shelf.id)
             val read: ReadShelf = { start ->
                 if (shelf.id == WATCHLIST) {
@@ -153,9 +154,13 @@ fun JellyfinShelf(
     onSelect: (Int) -> Unit,
     onOpen: (Destination) -> Unit,
     playbackRevision: Int,
+    preferences: HomePreferences,
 ) {
     val source: ReadShelf =
         remember(server, shelf.id, shelf.order) {
+            preferences.layout.views
+                .find { it.id == shelf.id }
+                ?.let { return@remember server.titles(it) }
             // The heading names the order, so the page reads the one it names.
             val order = ShelfOrder.entries.find { it.label == shelf.order } ?: ShelfOrder.Added
             val read: ReadShelf = { start ->

@@ -337,7 +337,7 @@ class PartyModel internal constructor(
         val item = joined?.state?.item
         val host = room?.host == true
         fetch({
-            server.search(query).filter {
+            server.search(query).titles.filter {
                 when (it.kind) {
                     is TitleKind.Show -> host || item?.series != null
                     is TitleKind.Movie -> host || item?.series == null

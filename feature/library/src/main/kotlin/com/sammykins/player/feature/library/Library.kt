@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +33,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,7 +48,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
@@ -69,14 +76,17 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.listPoster
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.core.designsystem.workAction
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.LibraryChoice
 import com.sammykins.player.model.LibraryFilter
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
+import com.sammykins.player.model.LibraryView
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
@@ -97,7 +107,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.UUID
 import kotlin.math.ceil
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -281,6 +290,20 @@ private class LibraryViewModel(
         }
     }
 
+    var list by mutableStateOf(preferences.list)
+        private set
+
+    fun showAsList(on: Boolean) {
+        list = on
+        preferences.list = on
+    }
+
+    /** Details can choose another library while this page waits behind it. */
+    fun follow() {
+        val last = preferences.all["lastSection"]
+        (mutableState.value as? LibraryState.Browse)?.sections?.find { it.id == last }?.let(::select)
+    }
+
     fun loadSections() {
         request?.cancel()
         mutableState.value = LibraryState.Loading
@@ -330,6 +353,11 @@ private class LibraryViewModel(
         preferences.save(current.section.id, query)
         returnTo = null
         loadPage(current.copy(query = query), 0)
+    }
+
+    suspend fun queue(shuffle: Boolean): List<Title> {
+        val current = mutableState.value as? LibraryState.Browse ?: return emptyList()
+        return withContext(Dispatchers.IO) { server.queue(current.section, current.query, shuffle) }
     }
 
     fun onViewport(
@@ -458,6 +486,30 @@ private class LibraryViewModel(
     }
 }
 
+/** Plays the library's titles in order, or shuffled. A show stands for one of its episodes, picked at random. */
+typealias PlayTitles = suspend (titles: List<Title>, shuffle: Boolean, unwatched: Boolean) -> Unit
+
+/** Play and Shuffle for the titles on show. Shows only shuffle: their order is not an order to watch in. */
+@Composable
+internal fun PlayTitles.actions(
+    state: LibraryState,
+    queue: suspend (Boolean) -> List<Title>,
+): List<ButtonAction> {
+    val browse = state as? LibraryState.Browse
+    val unwatched = browse?.query?.unwatched == true
+    val failure = "Couldn’t play this library"
+    val play =
+        workAction("Play these titles", "Starting", PlayerIcons.Play, failure) { this(queue(false), false, unwatched) }
+    val shuffle =
+        workAction("Shuffle", "Shuffling", PlayerIcons.Shuffle, failure) { this(queue(true), true, unwatched) }
+    if (browse?.page !is LibraryState.Page.Titles) return emptyList()
+    return when (browse.section.kind) {
+        SectionKind.Movies, SectionKind.Other -> listOf(play, shuffle)
+        SectionKind.Shows -> listOf(shuffle)
+        SectionKind.Collections, SectionKind.Playlists -> emptyList()
+    }
+}
+
 private fun count(size: Int) = if (size == 1) "1 title" else "$size titles"
 
 private fun Title.yearLabel(year: Int?) =
@@ -493,17 +545,17 @@ fun LibraryRoute(
     onSelect: (Int) -> Unit,
     onOpen: (PlexServer, Destination) -> Unit,
     servers: ServerFilter? = null,
+    playTitles: PlayTitles? = null,
+    pins: LibraryPins? = null,
     onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val connections = shelf.sources.joinToString(":") { "${it.server.storageId}:${System.identityHashCode(it.server)}" }
     val model =
         viewModel(key = "library:$connections") {
-            // Keep existing single-server preferences. A list of machine IDs can exceed the filename limit.
-            val ids = shelf.sources.map { it.server.storageId }.sorted()
-            val id = ids.singleOrNull() ?: "all:${UUID.nameUUIDFromBytes(ids.joinToString(":").toByteArray())}"
-            LibraryViewModel(ShelfLibrary(shelf), context.getSharedPreferences("library-$id", Context.MODE_PRIVATE))
+            LibraryViewModel(ShelfLibrary(shelf), context.libraryPreferences(shelf))
         }
+    LaunchedEffect(model) { model.follow() }
     val state by key(model) { model.state.collectAsStateWithLifecycle() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, lifecycle) {
@@ -538,10 +590,14 @@ fun LibraryRoute(
         groupSize = { (it.kind as? TitleKind.Playlist)?.size ?: model.sizes.get(it.cardId) },
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.check(manual = true) },
+        playback = playTitles?.actions(state, model::queue).orEmpty(),
         onApply = model::applyQuery,
         onHold = { held = it },
         choices = model.server::libraryChoices,
         servers = servers,
+        list = model.list,
+        onList = model::showAsList,
+        pins = pins,
     ) { title ->
         title.destination?.let {
             val source = shelf.server(title.source?.storageId) ?: return@let
@@ -566,10 +622,14 @@ internal fun LibraryScreen(
     groupSize: suspend (Title) -> Int? = { null },
     countsRevision: Int = 0,
     refresh: ButtonAction = ButtonAction("Refresh library", {}, PlayerIcons.Refresh, iconOnly = true),
+    playback: List<ButtonAction> = emptyList(),
     onApply: (LibraryQuery) -> Unit = {},
     onHold: (Title) -> Unit = {},
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
     servers: ServerFilter? = null,
+    list: Boolean = false,
+    onList: (Boolean) -> Unit = {},
+    pins: LibraryPins? = null,
     onOpenTitle: (Title) -> Unit,
 ) {
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
@@ -584,6 +644,9 @@ internal fun LibraryScreen(
     }
     var bitmap by remember(titles.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     val readGroupSize by rememberUpdatedState(groupSize)
+    // Play or Shuffle, when the viewer last chose one of those. A queue that ends comes back to it.
+    var playedFrom by rememberSaveable { mutableStateOf<Int?>(null) }
+    val returnTo = remember { playedFrom.takeIf { it in playback.indices } }
     CatalogFrame(
         destinations,
         selected,
@@ -592,7 +655,12 @@ internal fun LibraryScreen(
         servers = servers,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The icons move to a second line when a narrow screen can’t fit them beside the names.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (!touch() || state !is LibraryState.Browse) {
                     PlayerText("Library", Modifier.weight(1f), style = PlayerTheme.type.headline, maxLines = 1)
                 }
@@ -600,12 +668,36 @@ internal fun LibraryScreen(
                     state.section.kind != SectionKind.Collections && state.section.kind != SectionKind.Playlists
                 ) {
                     val section = state.section
-                    // Measure Refresh before the controls on a narrow screen.
-                    Box(if (touch()) Modifier.weight(1f, fill = false) else Modifier) {
-                        key(section.id) { LibraryControls(state.query, { choices(section, it) }, onApply) }
+                    key(section.id) { LibraryControls(state.query, { choices(section, it) }, onApply) }
+                }
+                if (state is LibraryState.Browse) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        playback.forEachIndexed { index, action ->
+                            val focus = remember { FocusRequester() }
+                            PlayerButton(
+                                action,
+                                Modifier.focusRequester(focus).onFocusChanged { if (it.isFocused) playedFrom = index },
+                            )
+                            if (index == returnTo) LaunchedEffect(Unit) { focus.requestFocus() }
+                        }
+                        if (!touch() && state.page is LibraryState.Page.Titles) {
+                            val icon = if (list) PlayerIcons.Grid else PlayerIcons.List
+                            PlayerButton(
+                                ButtonAction(icon.name, { onList(!list) }, icon, iconOnly = true, cue = Cue.Tap),
+                            )
+                        }
+                        if (pins != null && state.query.filterCount > 0) {
+                            val view = LibraryView(state.section, state.query)
+                            val on = pins.isOnHome(view)
+                            val name = if (on) "Unpin from Home" else "Pin to Home"
+                            val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
+                            PlayerButton(
+                                ButtonAction(name, { pins.toggle(view) }, icon, iconOnly = true, cue = Cue.Tap),
+                            )
+                        }
+                        PlayerButton(refresh)
                     }
                 }
-                if (state is LibraryState.Browse) PlayerButton(refresh)
             }
             when (state) {
                 LibraryState.Loading -> {
@@ -625,10 +717,16 @@ internal fun LibraryScreen(
                     val sectionIndex = state.sections.indexOf(state.section)
                     val restoreIndex =
                         remember(titles, restore) {
-                            if (restore == null) -1 else titles.indexOfFirst { it.cardId == restore }
+                            if (restore == null ||
+                                returnTo != null
+                            ) {
+                                -1
+                            } else {
+                                titles.indexOfFirst { it.cardId == restore }
+                            }
                         }
                     val restoreId = titles.getOrNull(restoreIndex)?.cardId
-                    var initialFocusSet by remember { mutableStateOf(false) }
+                    var initialFocusSet by remember { mutableStateOf(returnTo != null) }
                     val sections = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex)
                     val page = state.page
                     val feedback = PlayerTheme.feedback
@@ -640,16 +738,24 @@ internal fun LibraryScreen(
                         modifier = Modifier.frostedEdges(sections).focusGroup(),
                     ) {
                         items(state.sections, key = { it.id }) { section ->
+                            val chosen = section == state.section
+                            val reveal = remember { BringIntoViewRequester() }
+                            var size by remember { mutableStateOf(IntSize.Zero) }
                             FilterChip(
                                 section.name,
-                                selected = section == state.section,
+                                selected = chosen,
                                 onClick = { onSection(section) },
-                                modifier = if (section == state.section) Modifier.focusRequester(initial) else Modifier,
+                                modifier =
+                                    (if (chosen) Modifier.focusRequester(initial) else Modifier)
+                                        .bringIntoViewRequester(reveal)
+                                        .onSizeChanged { size = it },
                             )
-                            if (section == state.section) {
+                            if (chosen) {
                                 LaunchedEffect(Unit) {
                                     if (restoreId == null && !initialFocusSet) initialFocusSet = initial.requestFocus()
                                 }
+                                // A tap on a name at the edge shows the rest of it, once its tick has made it wider.
+                                if (touch()) LaunchedEffect(size) { reveal.bringIntoView() }
                             }
                         }
                         if (page is LibraryState.Page.Titles) {
@@ -715,7 +821,17 @@ internal fun LibraryScreen(
                                         }.filterNotNull().collect { (index, columns) -> onViewport(index, columns) }
                                     }
                                 }
-                                CatalogGrid(grid, horizontalPadding = 10.dp) { rows ->
+                                // The title the viewer was on keeps its focus when the view changes.
+                                var shownAsList by remember { mutableStateOf(list) }
+                                LaunchedEffect(list) {
+                                    if (shownAsList == list) return@LaunchedEffect
+                                    shownAsList = list
+                                    val index = focusedIndex.takeIf { it >= 0 } ?: return@LaunchedEffect
+                                    grid.scrollToItem(index)
+                                    withFrameNanos {}
+                                    posters[index]?.requestFocus()
+                                }
+                                CatalogGrid(grid, horizontalPadding = 10.dp, list = list) { rows ->
                                     itemsIndexed(page.items, key = { _, item -> item.cardId }) { position, item ->
                                         var image by remember { mutableStateOf<ImageBitmap?>(null) }
                                         val requester =
@@ -733,6 +849,7 @@ internal fun LibraryScreen(
                                         CatalogPoster(
                                             title = item.name,
                                             asRow = rows,
+                                            rowPoster = if (list) listPoster else 75.dp,
                                             subtitle =
                                                 item
                                                     .caption(
@@ -762,7 +879,10 @@ internal fun LibraryScreen(
                                                         },
                                                     ).ifEmpty { null },
                                             url = remember(item.poster, poster) { poster(item) },
-                                            onClick = { onOpenTitle(item) },
+                                            onClick = {
+                                                playedFrom = null
+                                                onOpenTitle(item)
+                                            },
                                             onLongClick =
                                                 if (item.kind is TitleKind.Movie ||
                                                     item.kind is TitleKind.Show

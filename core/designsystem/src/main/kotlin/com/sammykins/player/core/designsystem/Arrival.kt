@@ -67,9 +67,11 @@ data class HomeArrival(
     val serverName: String,
     /** Present until the poster has actually opened, even for an already signed-in viewer. */
     val onFirstReveal: (() -> Unit)?,
-    /** The first connection to this server. Home waits behind a wall of its posters until they are saved. */
-    val setup: Boolean = false,
-)
+    /** Present when Home should wait behind a wall of its posters until they are saved. Called once the wall shows. */
+    val onWall: (() -> Unit)? = null,
+) {
+    val setup get() = onWall != null
+}
 
 internal class Landing(
     val image: ImageBitmap,
@@ -216,6 +218,7 @@ fun OpeningHome(
             val opacity = remember { Animatable(1f) }
             var landing by remember { mutableStateOf<Landing?>(null) }
             LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { close() }
+            LaunchedEffect(Unit) { welcome.onWall?.invoke() }
             LaunchedEffect(loading, frames, motion) {
                 if (loading) return@LaunchedEffect
                 if (wall != null) {
@@ -270,6 +273,7 @@ fun OpeningHome(
                                     wall,
                                     posters,
                                     complete,
+                                    cacheOnly,
                                     Modifier.graphicsLayer { alpha = 1f - smooth(elapsed.value, 0f, 300f) },
                                 )
                             }

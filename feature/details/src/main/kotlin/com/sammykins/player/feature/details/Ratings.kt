@@ -59,6 +59,18 @@ internal fun TitleFacts(
     }
 }
 
+private fun TitleRating.site() =
+    when (source) {
+        "imdb" -> "IMDb"
+        "rottentomatoes" -> "Rotten Tomatoes"
+        "tmdb", "themoviedb" -> "TMDB"
+        else -> source.replaceFirstChar { it.uppercase() }
+    }
+
+private fun TitleRating.score() = if (source == "imdb") "%.1f".format(value) else "${(value * 10).roundToInt()}%"
+
+internal fun TitleRating.label() = "${site()} ${score()}"
+
 @Composable
 private fun Ratings(ratings: List<TitleRating>) {
     val context = LocalContext.current
@@ -66,24 +78,23 @@ private fun Ratings(ratings: List<TitleRating>) {
     var scan by remember(ratings) { mutableStateOf<String?>(null) }
     FlowRow {
         ratings.forEach { rating ->
-            val (site, logo) =
-                when (rating.source) {
-                    "imdb" -> "IMDb" to R.drawable.imdb
-                    "rottentomatoes" -> "Rotten Tomatoes" to R.drawable.rottentomatoes
-                    "tmdb", "themoviedb" -> "TMDB" to R.drawable.themoviedatabase
-                    else -> rating.source.replaceFirstChar { it.uppercase() } to null
+            val site = rating.site()
+            val score = rating.score()
+            val logo =
+                when (site) {
+                    "IMDb" -> R.drawable.imdb
+                    "Rotten Tomatoes" -> R.drawable.rottentomatoes
+                    "TMDB" -> R.drawable.themoviedatabase
+                    else -> null
                 }
-            val score =
-                if (rating.source ==
-                    "imdb"
-                ) {
-                    "%.1f".format(rating.value)
-                } else {
-                    "${(rating.value * 10).roundToInt()}%"
-                }
+            // Jellyfin says neither whose score it is nor where to read about it.
+            if (logo == null && rating.reviews == null) {
+                PlayerText(rating.label(), Modifier.padding(end = 12.dp), color = PlayerTheme.colors.onSurfaceVariant)
+                return@forEach
+            }
             val label =
                 when {
-                    logo == null -> "$site $score"
+                    logo == null -> rating.label()
                     rating.source == "rottentomatoes" && rating.audience -> "Fans $score"
                     else -> score
                 }

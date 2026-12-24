@@ -70,6 +70,11 @@ sealed interface DownloadState {
 
     data object Verifying : DownloadState
 
+    /** Stopped by the viewer until they resume it. */
+    data class Paused(
+        val bytes: Long,
+    ) : DownloadState
+
     data class Ready(
         val file: Path,
         val lastModifiedMs: Long = file.toFile().lastModified(),
@@ -88,6 +93,7 @@ enum class DownloadFailure {
     ServerRejected,
     InvalidResponse,
     NotEnoughSpace,
+    OverLimit,
     Storage,
     SignInRequired,
     ConversionRefused,

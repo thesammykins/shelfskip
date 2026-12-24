@@ -66,6 +66,13 @@ private val Rows =
         ),
         DownloadRow(4, "Velvet Hour", 22_300_000_000, RowStatus.Queued, poster(Color(0xFF8E3E8E), Color(0xFF181020))),
         DownloadRow(
+            6,
+            "Night Ferry",
+            12_400_000_000,
+            RowStatus.Paused(0.18f),
+            poster(Color(0xFF2F6E8E), Color(0xFF0C1620)),
+        ),
+        DownloadRow(
             5,
             "Fieldwork",
             9_800_000_000,
@@ -148,7 +155,7 @@ private fun Preview(
 private fun DownloadsListPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(Rows, InternalStorage, offline = false))
+    Preview(profile, DownloadsState.Ready(Rows, listOf(InternalStorage), offline = false))
 }
 
 @Preview(device = TV)
@@ -156,7 +163,7 @@ private fun DownloadsListPreview(
 private fun ShowsPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(Shows, InternalStorage, offline = false))
+    Preview(profile, DownloadsState.Ready(Shows, listOf(InternalStorage), offline = false))
 }
 
 @Preview(device = TV)
@@ -165,7 +172,7 @@ private fun RefusedPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
     val refused = Rows[1].copy(status = RowStatus.Failed(FailureReason.ConversionRefused))
-    Preview(profile, DownloadsState.Ready(listOf(refused), InternalStorage, offline = false))
+    Preview(profile, DownloadsState.Ready(listOf(refused), listOf(InternalStorage), offline = false))
 }
 
 @Preview(widthDp = 360, heightDp = 800)
@@ -174,7 +181,7 @@ private fun MeteredPhonePreview() {
     val waiting = Rows[3].copy(status = RowStatus.WaitingForUnmetered)
     Preview(
         DisplayProfile.Tv,
-        DownloadsState.Ready(listOf(waiting), InternalStorage, offline = false),
+        DownloadsState.Ready(listOf(waiting), listOf(InternalStorage), offline = false),
         input = Input.Touch,
     )
 }
@@ -182,7 +189,11 @@ private fun MeteredPhonePreview() {
 @Preview(widthDp = 1280, heightDp = 800)
 @Composable
 private fun TabletPreview() =
-    Preview(DisplayProfile.Tv, DownloadsState.Ready(Rows, InternalStorage, offline = false), input = Input.Touch)
+    Preview(
+        DisplayProfile.Tv,
+        DownloadsState.Ready(Rows, listOf(InternalStorage), offline = false),
+        input = Input.Touch,
+    )
 
 @Preview(widthDp = 360, heightDp = 740)
 @Preview(widthDp = 320, heightDp = 720, fontScale = 1.6f)
@@ -196,14 +207,14 @@ private fun ConfirmTouchPreview() =
 @Preview(widthDp = 360, heightDp = 800)
 @Composable
 private fun ShowsTouchPreview() =
-    Preview(DisplayProfile.Tv, DownloadsState.Ready(Shows, InternalStorage, false), input = Input.Touch)
+    Preview(DisplayProfile.Tv, DownloadsState.Ready(Shows, listOf(InternalStorage), false), input = Input.Touch)
 
 @Preview(widthDp = 360, heightDp = 800)
 @Composable
 private fun RemovalFailurePreview() =
     Preview(
         DisplayProfile.Tv,
-        DownloadsState.Ready(Shows, InternalStorage, false, removalFailures = 1),
+        DownloadsState.Ready(Shows, listOf(InternalStorage), false, removalFailures = 1),
         input = Input.Touch,
     )
 
@@ -212,7 +223,7 @@ private fun RemovalFailurePreview() =
 private fun RevealedPreview() =
     Preview(
         DisplayProfile.Tv,
-        DownloadsState.Ready(Shows, InternalStorage, false),
+        DownloadsState.Ready(Shows, listOf(InternalStorage), false),
         input = Input.Touch,
         revealedKey = "Ready offline:null:show",
     )
@@ -247,7 +258,7 @@ private fun MeteredTvPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
     val waiting = Rows[1].copy(status = RowStatus.WaitingForUnmetered)
-    Preview(profile, DownloadsState.Ready(listOf(waiting), InternalStorage, offline = false))
+    Preview(profile, DownloadsState.Ready(listOf(waiting), listOf(InternalStorage), offline = false))
 }
 
 @Preview(device = TV)
@@ -265,7 +276,7 @@ private fun OfflinePreview(
 ) {
     Preview(
         profile,
-        DownloadsState.Ready(Shows.filter { it.status == RowStatus.Ready }, InternalStorage, offline = true),
+        DownloadsState.Ready(Shows.filter { it.status == RowStatus.Ready }, listOf(InternalStorage), offline = true),
     )
 }
 
@@ -274,7 +285,10 @@ private fun OfflinePreview(
 private fun OfflineEmptyPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(emptyList(), InternalStorage.copy(downloadsBytes = 0), offline = true))
+    Preview(
+        profile,
+        DownloadsState.Ready(emptyList(), listOf(InternalStorage.copy(downloadsBytes = 0)), offline = true),
+    )
 }
 
 @Preview(device = TV)
@@ -282,7 +296,10 @@ private fun OfflineEmptyPreview(
 private fun EmptyPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    Preview(profile, DownloadsState.Ready(emptyList(), InternalStorage.copy(downloadsBytes = 0), offline = false))
+    Preview(
+        profile,
+        DownloadsState.Ready(emptyList(), listOf(InternalStorage.copy(downloadsBytes = 0)), offline = false),
+    )
 }
 
 @Preview(device = TV)
@@ -297,5 +314,9 @@ private fun LoadingPreview(
 @Preview(device = TV)
 @Composable
 private fun FloatingPreview() {
-    Preview(DisplayProfile.Glasses, DownloadsState.Ready(Rows, InternalStorage, offline = false), Layout.Floating)
+    Preview(
+        DisplayProfile.Glasses,
+        DownloadsState.Ready(Rows, listOf(InternalStorage), offline = false),
+        Layout.Floating,
+    )
 }

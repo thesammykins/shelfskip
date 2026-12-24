@@ -24,9 +24,9 @@ import com.sammykins.player.diagnostics.ReportPage
 import com.sammykins.player.diagnostics.ReportSession
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
+import com.sammykins.player.model.DownloadLimit
 import com.sammykins.player.model.DownloadQuality
-import com.sammykins.player.model.EpisodeAutoplay
-import com.sammykins.player.model.MarkerSkip
+import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
@@ -206,16 +206,8 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setDownloadQuality(quality) }
     }
 
-    fun setAutoplay(value: EpisodeAutoplay) {
-        viewModelScope.launch { settings.setAutoplay(value) }
-    }
-
-    fun setIntroSkip(value: MarkerSkip) {
-        viewModelScope.launch { settings.setIntroSkip(value) }
-    }
-
-    fun setCreditsSkip(value: MarkerSkip) {
-        viewModelScope.launch { settings.setCreditsSkip(value) }
+    fun setCues(cues: PlaybackCues) {
+        viewModelScope.launch { settings.setCues(cues) }
     }
 
     fun setParties(enabled: Boolean) {
@@ -228,6 +220,10 @@ class SettingsViewModel(
 
     fun setPlayWithScreenOff(enabled: Boolean) {
         viewModelScope.launch { settings.setPlayWithScreenOff(enabled) }
+    }
+
+    fun setDownloadLimit(limit: DownloadLimit) {
+        viewModelScope.launch { settings.setDownloadLimit(limit) }
     }
 
     fun setUnmeteredDownloads(enabled: Boolean) {
@@ -266,6 +262,7 @@ fun SettingsRoute(
     screenOffPlayback: Boolean = false,
     automaticConversion: Boolean = false,
     plex: Boolean = true,
+    trailers: Boolean = false,
 ) {
     val context = LocalContext.current
     val model =
@@ -292,14 +289,14 @@ fun SettingsRoute(
         conversionSaveFailed = model.conversionSaveFailed,
         onDownloadQuality = model::setDownloadQuality,
         plex = plex,
+        trailers = trailers,
         userName = userName,
         askAtLaunch = askAtLaunch,
         onAskAtLaunch = onAskAtLaunch,
         onSwitchUser = onSwitchUser,
-        onAutoplay = model::setAutoplay,
-        onIntroSkip = model::setIntroSkip,
-        onCreditsSkip = model::setCreditsSkip,
+        onCues = model::setCues,
         onUnmeteredDownloads = model::setUnmeteredDownloads,
+        onDownloadLimit = model::setDownloadLimit,
         onSavedArtwork = model::setSavedArtwork,
         artworkBytes = model.artworkBytes,
         onClearArtwork = model::clearArtwork,

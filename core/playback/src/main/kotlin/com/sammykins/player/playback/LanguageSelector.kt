@@ -5,6 +5,7 @@ import android.util.Pair
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
@@ -59,6 +60,22 @@ internal class LanguageSelector(
     @Volatile var original: Original,
     private val preferences: ShowTrackPreferences?,
 ) : DefaultTrackSelector(context) {
+    @Volatile private var pickedAudio: Format? = null
+
+    @Volatile private var pickedText: Format? = null
+
+    /** An override holds for one file, so a split film needs the choice again in the next. */
+    fun picked(
+        group: Tracks.Group,
+        index: Int,
+    ) {
+        if ((original as? Original.Stream)?.rest.isNullOrEmpty()) return
+        when (group.type) {
+            C.TRACK_TYPE_AUDIO -> pickedAudio = group.getTrackFormat(index)
+            C.TRACK_TYPE_TEXT -> pickedText = group.getTrackFormat(index)
+        }
+    }
+
     override fun selectAudioTrack(
         mappedTrackInfo: MappedTrackInfo,
         rendererFormatSupports: Array<Array<IntArray>>,
@@ -66,7 +83,7 @@ internal class LanguageSelector(
         params: Parameters,
     ): Pair<ExoTrackSelection.Definition, Int>? {
         val source = original
-        val selected = preferences?.selectedAudio
+        val selected = preferences?.selectedAudio ?: pickedAudio?.audioKey()
         val preferred = audioLanguage(defaults.audio)
         val priorities = mutableMapOf<Format, Priority>()
         // Media3 keeps an extra supports entry for unmapped groups. It has no renderer.
@@ -125,6 +142,10 @@ internal class LanguageSelector(
         params: Parameters,
         selectedAudioLanguage: String?,
     ): Pair<ExoTrackSelection.Definition, Int>? {
+        pickedText?.language?.let { language ->
+            val wanted = params.buildUpon().setPreferredTextLanguage(language).build()
+            return super.selectTextTrack(mappedTrackInfo, rendererFormatSupports, wanted, selectedAudioLanguage)
+        }
         val choice =
             super.selectTextTrack(mappedTrackInfo, rendererFormatSupports, params, selectedAudioLanguage) ?: return null
         val track = choice.first

@@ -73,6 +73,11 @@ internal fun SharedPreferences.save(
     }
 }
 
+/** Whether this viewer browses names instead of posters. */
+internal var SharedPreferences.list: Boolean
+    get() = all["list"] == true
+    set(value) = edit { putBoolean("list", value) }
+
 private val LibrarySort.label: String
     get() =
         when (this) {

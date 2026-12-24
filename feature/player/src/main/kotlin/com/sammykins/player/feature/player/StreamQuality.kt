@@ -130,7 +130,12 @@ internal fun MediaPart.conversionAudio(
     subtitle: PlaybackTrack?,
 ): Long? {
     if (is3D || titleId == null || fileVideo == null) return null
-    if (subtitle != null && subtitle.onlineId == null && sidecars.none { it.id == subtitle.sidecarId }) return null
+    if (subtitle != null && subtitle.onlineId == null &&
+        // A converted split film is one stream, but its subtitles stay one file per part.
+        (rest.isNotEmpty() || sidecars.none { it.id == subtitle.sidecarId })
+    ) {
+        return null
+    }
     return audioId(audio)
 }
 
@@ -201,7 +206,7 @@ internal class StreamSources(
                 Original.Stream(
                     conversion.variant,
                     plex.convertedCalls,
-                    subtitles = plex.subtitles(part),
+                    subtitles = if (part.rest.isEmpty()) plex.subtitles(part) else emptyList(),
                     video = part.fileVideo.takeIf { profile is DirectStream },
                     converted = true,
                 ),

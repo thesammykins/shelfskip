@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.ArrowSkip
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.Panel
@@ -75,6 +76,9 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.QrCode
+import com.sammykins.player.core.designsystem.SkipOverlay
+import com.sammykins.player.core.designsystem.SkipSignal
+import com.sammykins.player.core.designsystem.SkipTimeline
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
@@ -98,6 +102,7 @@ import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.SocketException
+import kotlin.math.abs
 
 @Composable
 fun rememberParty(
@@ -704,17 +709,49 @@ internal class IdleControls {
     }
 }
 
-/** Covers the film while a party's controls are hidden. A tap, any key or a screen reader brings them back. */
+/** Lets the arrow keys move a party while its controls are hidden. [now] is where everyone is up to. */
+internal class PartySkip(
+    val duration: Long,
+    val now: () -> Long,
+    val seek: (Long) -> Unit,
+)
+
+/**
+ * Covers the film while a party's controls are hidden. A tap, any key or a screen reader brings them back, but with
+ * [skip], Left and Right move the film instead.
+ */
 @Composable
-internal fun HiddenControls(show: () -> Unit) {
+internal fun HiddenControls(
+    skip: PartySkip? = null,
+    show: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
+    val latest by rememberUpdatedState(skip)
+    val skips = remember { SkipSignal() }
+    val arrows = remember { ArrowSkip({ latest?.now?.invoke() ?: 0 }, { latest?.seek?.invoke(it) }) }
+    var aimed by remember { mutableLongStateOf(0) }
+    if (skip != null) {
+        SkipOverlay(skips, { SkipTimeline(aimed, skip.duration, true, emptyList()) })
+    }
     Box(
         Modifier
             .fillMaxSize()
             .focusRequester(focus)
             .semantics { contentDescription = "Show playback controls" }
             .onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyUp) show()
+                val forward = it.key == Key.DirectionRight
+                if (skip != null && (forward || it.key == Key.DirectionLeft)) {
+                    if (it.type == KeyEventType.KeyDown) {
+                        val (from, to) =
+                            arrows.press(forward, it.nativeKeyEvent.repeatCount, 0..<skip.duration.coerceAtLeast(1))
+                        aimed = to
+                        skips.show(forward, abs(to - from))
+                    } else {
+                        arrows.release()
+                    }
+                } else if (it.type == KeyEventType.KeyUp) {
+                    show()
+                }
                 true
             }
             // First, so its focus is the one accessibility reports.
@@ -761,11 +798,19 @@ private fun PartyVideo(
     if (engine != null) SeriesAudioPrompt(engine)
     var tracks by remember { mutableStateOf(false) }
     var hidden by remember { mutableStateOf(false) }
+    var skipping by remember { mutableStateOf(false) }
     val state = joined?.state
     val playing = state?.start != null
     // A pause request or its answer brings the controls back and keeps them up until it's settled.
     val prompt = state?.asking ?: state?.request?.takeIf { it != PauseRequest.None }
-    LaunchedEffect(playing, tracks, confirm, prompt) {
+    LaunchedEffect(playing, state?.requested, tracks, confirm, prompt) {
+        // A skip stops everyone until they've loaded the new place. Only a long wait brings the controls back.
+        if (skipping && state?.requested == true && !tracks && !confirm && prompt == null) {
+            if (!playing) delay(3000)
+            skipping = false
+            if (playing) return@LaunchedEffect
+        }
+        skipping = false
         hidden = false
     }
     val idle = remember { IdleControls() }
@@ -796,8 +841,17 @@ private fun PartyVideo(
                 BackHandler { tracks = false }
             }
 
-            hidden && playing -> {
-                HiddenControls { hidden = false }
+            hidden && (playing || skipping) -> {
+                HiddenControls(
+                    joined.state.item?.takeIf { room.host }?.let { item ->
+                        PartySkip(item.duration, {
+                            (room.connection.value as? Connection.Joined ?: joined).target
+                        }) { at ->
+                            skipping = true
+                            room.seek((room.connection.value as? Connection.Joined ?: joined).state.sequence, at)
+                        }
+                    },
+                ) { hidden = false }
             }
 
             else -> {

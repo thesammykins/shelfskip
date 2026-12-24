@@ -55,6 +55,9 @@ class TogetherSession internal constructor(
     private var clientChange = 0
     private var serverChange = 0
     private var ready = false
+
+    /** The viewer asked to seek while this device was loading. Everyone else hears once it's ready. */
+    private var held = false
     private var announced = false
     private val socket: WebSocket
 
@@ -156,7 +159,10 @@ class TogetherSession internal constructor(
         val play = frame["playstate"] as? JsonObject ?: return
         val paused = play.text("paused")?.toBooleanStrictOrNull() ?: return
         val seconds = play.text("position")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return
-        if (clientChange == 0) {
+        val playback = current.value as? TogetherState.Playback
+        if (held && playback != null) {
+            current.value = TogetherState.Playback(paused, playback.positionMs)
+        } else if (clientChange == 0) {
             val delay = if (paused) 0.0 else roundTrip() / 2
             current.value = TogetherState.Playback(paused, ((seconds + delay) * 1000).toLong())
         }
@@ -187,6 +193,11 @@ class TogetherSession internal constructor(
         if (ready == value) return
         ready = value
         if (announced) announceReady()
+        val playback = current.value as? TogetherState.Playback ?: return
+        if (value && held) {
+            held = false
+            control(playback.paused, playback.positionMs)
+        }
     }
 
     private fun announceReady() {
@@ -199,7 +210,13 @@ class TogetherSession internal constructor(
         seekMs: Long? = null,
     ) {
         val playback = current.value as? TogetherState.Playback ?: return
-        if (!ready) return
+        if (!ready) {
+            if (seekMs != null) {
+                held = true
+                current.value = TogetherState.Playback(playback.paused, seekMs.coerceAtLeast(0))
+            }
+            return
+        }
         clientChange++
         current.value = TogetherState.Playback(paused, seekMs?.coerceAtLeast(0) ?: playback.positionMs)
         sendState(seekMs != null)

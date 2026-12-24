@@ -13,6 +13,7 @@ import android.net.Network
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.annotation.RequiresApi
+import androidx.work.Configuration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,8 +22,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** Implement on the app or probe Application so a job can resume after process recreation. */
-interface DownloadJobOwner {
+interface DownloadJobOwner : Configuration.Provider {
     val downloadEngine: DownloadEngine
+
+    /** Android 10 to 13 only. Its job IDs keep clear of the app's own. */
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setJobSchedulerJobIdRange(1_000_000, Int.MAX_VALUE).build()
 
     /** A transfer using an unmetered job's assigned network, never the process's default route. */
     fun downloadSource(network: Network): OriginalSource? = null
@@ -59,6 +64,28 @@ fun scheduleDownload(
     return scheduler.schedule(job)
 }
 
+/** Runs a job’s transfers. True when only the network stopped it, so it should run again. */
+internal suspend fun DownloadEngine.run(
+    jobId: Int,
+    source: OriginalSource?,
+): Boolean {
+    val result = if (jobId == BATCH_JOB) drainBatch(source) else transfer(jobId, source)
+    return result == DownloadState.Failed(DownloadFailure.Network)
+}
+
+internal fun Context.downloadNotification(): Notification {
+    val channel = "original-downloads"
+    getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel(channel, getString(R.string.download_job_channel), NotificationManager.IMPORTANCE_LOW),
+    )
+    return Notification
+        .Builder(this, channel)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle(getString(R.string.download_job_title))
+        .setProgress(0, 0, true)
+        .build()
+}
+
 class DownloadJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val jobs = mutableMapOf<Int, Job>()
@@ -66,21 +93,7 @@ class DownloadJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (Build.VERSION.SDK_INT < 34) return false
         val owner = application as? DownloadJobOwner ?: return false
-        val channel = "original-downloads"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(channel, getString(R.string.download_job_channel), NotificationManager.IMPORTANCE_LOW),
-        )
-        setNotification(
-            params,
-            params.jobId,
-            Notification
-                .Builder(this, channel)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(getString(R.string.download_job_title))
-                .setProgress(0, 0, true)
-                .build(),
-            JOB_END_NOTIFICATION_POLICY_REMOVE,
-        )
+        setNotification(params, params.jobId, downloadNotification(), JOB_END_NOTIFICATION_POLICY_REMOVE)
         jobs[params.jobId] =
             scope.launch {
                 var retry = false
@@ -98,16 +111,7 @@ class DownloadJobService : JobService() {
                         retry = true
                         return@launch
                     }
-                    val engine = owner.downloadEngine
-                    val result =
-                        if (params.jobId ==
-                            BATCH_JOB
-                        ) {
-                            engine.drainBatch(source)
-                        } else {
-                            engine.transfer(params.jobId, source)
-                        }
-                    retry = result == DownloadState.Failed(DownloadFailure.Network)
+                    retry = owner.downloadEngine.run(params.jobId, source)
                 } finally {
                     // Once the system stops this run it owns rescheduling; do not finish it again.
                     if (jobs[params.jobId] == coroutineContext[Job]) {

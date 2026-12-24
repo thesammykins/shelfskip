@@ -1,5 +1,6 @@
 package com.sammykins.player
 
+import android.annotation.SuppressLint
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -104,6 +105,8 @@ private suspend fun PlayerApplication.drainBookmarks(): Boolean =
         retry
     }
 
+// DownloadJobOwner sets the range for the whole app.
+@SuppressLint("SpecifyJobSchedulerIdRange")
 class BookmarkJob : JobService() {
     private var running: Job? = null
 

@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -39,12 +40,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.sammykins.player.core.designsystem.ArrowSkip
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.PlayToggle
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerShell
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.SkipOverlay
+import com.sammykins.player.core.designsystem.SkipSignal
+import com.sammykins.player.core.designsystem.SkipTimeline
 import com.sammykins.player.core.designsystem.Timeline
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.jellyfin.JellyfinLiveStream
@@ -67,6 +72,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.Closeable
 import java.io.IOException
+import kotlin.math.abs
 
 internal class Broadcast private constructor(
     private val stream: Original.Stream,
@@ -239,6 +245,9 @@ internal fun LivePlayer(
     }
 }
 
+/** Within this of the newest picture counts as live. */
+private const val LIVE_MS = 6_000L
+
 internal data class LiveClock(
     val playing: Boolean,
     val position: Long,
@@ -246,6 +255,7 @@ internal data class LiveClock(
     val edge: Long?,
 ) {
     val length = ((edge ?: first) - first).coerceAtLeast(0)
+    val live = (edge ?: position) - position <= LIVE_MS
     val fraction = if (length > 0) ((position - first).toFloat() / length).coerceIn(0f, 1f) else 1f
 }
 
@@ -278,9 +288,40 @@ private fun LiveControls(
         interaction++
         if (player.playWhenReady) player.pause() else player.play()
     }
+    val skips = remember { SkipSignal() }
+    val arrows =
+        remember(player) {
+            ArrowSkip({ player.livePositionMs }) { at ->
+                player.seekLive(at.takeIf { it < (player.liveEdgeMs ?: 0) })
+            }
+        }
+    var aimed by remember { mutableLongStateOf(0) }
+
+    /** False when there is nothing to skip to, so the key shows the controls instead. */
+    fun skip(
+        forward: Boolean,
+        repeats: Int,
+    ): Boolean {
+        val now = clock()
+        if (now.edge == null || now.length == 0L) return false
+        if (forward && repeats == 0 && now.live) return false
+        val (from, to) = arrows.press(forward, repeats, now.first..now.edge)
+        aimed = to
+        skips.show(forward, abs(to - from))
+        return true
+    }
     val hidden = remember { FocusRequester() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
+            if (!visible && (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)) {
+                if (event.type == KeyEventType.KeyUp) {
+                    arrows.release()
+                    return@onPreviewKeyEvent true
+                }
+                if (skip(event.key == Key.DirectionRight, event.nativeKeyEvent.repeatCount)) {
+                    return@onPreviewKeyEvent true
+                }
+            }
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             interaction++
             when (event.key) {
@@ -335,6 +376,19 @@ private fun LiveControls(
             },
         )
         if (!visible) {
+            SkipOverlay(skips, {
+                val length = clock.length
+                val at = (aimed - clock.first).coerceIn(0, length)
+                val behind = length - at
+                SkipTimeline(
+                    at,
+                    length,
+                    clock.playing,
+                    emptyList(),
+                    start = if (behind > LIVE_MS) "−${time(behind)}" else "",
+                    end = "Live",
+                )
+            })
             Box(Modifier.fillMaxSize().focusRequester(hidden).focusable())
             LaunchedEffect(Unit) { hidden.requestFocus() }
         }
@@ -411,7 +465,7 @@ internal fun LiveDock(
                 val earlier = (clock.position - 15_000).coerceAtLeast(clock.first)
                 PlayerButton(ButtonAction("−15 s", { seek(earlier) }))
             }
-            if (!clock.playing || behind > 6000 || clock.edge == null) {
+            if (!clock.playing || !clock.live || clock.edge == null) {
                 PlayerButton(
                     ButtonAction("Go live", {
                         seek(null)
@@ -420,7 +474,7 @@ internal fun LiveDock(
                 )
             }
             if (clock.edge != null) {
-                val label = if (position > 6000) "−${time(position)}" else "Live"
+                val label = if (position > LIVE_MS) "−${time(position)}" else "Live"
                 PlayerText(label, style = PlayerTheme.type.label, maxLines = 1)
             }
         }

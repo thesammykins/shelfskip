@@ -10,17 +10,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import com.sammykins.player.jellyfin.JellyfinChannelId
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LibraryChoice
+import com.sammykins.player.model.LibraryFilter
 import com.sammykins.player.model.LibraryQuery
+import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.LibraryView
 import com.sammykins.player.model.LiveChannel
+import com.sammykins.player.model.SectionKind
+import com.sammykins.player.model.Title
 import com.sammykins.player.plex.PlexChannelId
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val CONTINUE_WATCHING = "continueWatching"
 internal const val NEXT_UP = "nextUp"
+internal const val SUGGESTED = "suggested"
 internal const val WATCHLIST = "account.watchlist"
 internal const val LIVE_TV = "live.channels"
+
+/** Shelves that come after a server's own, in this order. */
+internal val trailing = listOf(SUGGESTED, WATCHLIST)
+private const val MAX_REMOVED = 100
 internal val limits = listOf(5, 10, 15, 20, null)
 
 /** What a Jellyfin library puts on Home. Plex servers choose this for their own shelves. */
@@ -58,15 +69,23 @@ internal data class HomeLayout(
     val livePinned: Boolean = false,
     /** Each [LiveChannel.key] on Home, in the order they were added. A missing channel keeps its place. */
     val channels: List<String> = emptyList(),
+    /**
+     * Cards the viewer took off Continue Watching, with when each was last viewed. Jellyfin has no way to remove one,
+     * so this is what hides it. Viewing it again anywhere makes it newer than this and brings it back.
+     */
+    val removed: Map<String, Long> = emptyMap(),
+    /** Library views the viewer pinned, each a shelf under its [LibraryView.id]. */
+    val views: List<LibraryView> = emptyList(),
 ) {
     fun shelf(id: String) = shelves[id] ?: Shelf(id)
 
-    // Only an explicit move overrides Plex order. New rows precede the trailing Watchlist.
+    // Only an explicit move overrides Plex order. New rows go before the trailing shelves.
     fun ordered(ids: Collection<String>): List<String> {
         if (order.isEmpty()) return ids.toList()
         val known = order.filter { it in ids }.toMutableList()
-        val insert = if (known.lastOrNull() == WATCHLIST) known.lastIndex else known.size
-        known.addAll(insert, ids - order.toSet())
+        for (id in ids - order.toSet()) {
+            known.add(known.indexOfLast { trailing.indexOf(it) <= trailing.indexOf(id) } + 1, id)
+        }
         return known
     }
 
@@ -79,18 +98,46 @@ internal data class HomeLayout(
 
     fun toggled(channel: String): HomeLayout {
         if (channel in channels) return copy(channels = channels - channel)
-        // An order arranged before this shelf existed would put it last. A hidden shelf shows again.
-        val places =
-            if (order.isEmpty() || LIVE_TV in order) {
-                order
-            } else {
-                order.toMutableList().apply { add(indexOf(CONTINUE_WATCHING) + 1, LIVE_TV) }
-            }
-        return copy(channels = channels + channel, order = places, shelves = shelves - LIVE_TV)
+        return copy(channels = channels + channel, order = placed(LIVE_TV), shelves = shelves - LIVE_TV)
     }
 
-    /** What the Home shelves editor resets to. The menu pin and chosen channels aren't part of the arrangement. */
-    fun cleared() = HomeLayout(livePinned = livePinned, channels = channels)
+    fun toggled(view: LibraryView): HomeLayout {
+        val rest = views.filterNot { it.id == view.id }
+        if (rest.size < views.size) return copy(views = rest, order = order - view.id, shelves = shelves - view.id)
+        return copy(views = views + view, order = placed(view.id))
+    }
+
+    // An order arranged before this shelf existed would put it last. A hidden shelf shows again.
+    private fun placed(id: String) =
+        if (order.isEmpty() || id in order) {
+            order
+        } else {
+            order.toMutableList().apply { add(indexOf(CONTINUE_WATCHING) + 1, id) }
+        }
+
+    /** What the Home shelves editor resets to. Pins, channels and removed cards aren't the arrangement. */
+    fun cleared() = HomeLayout(livePinned = livePinned, channels = channels, removed = removed, views = views)
+
+    fun without(title: Title): HomeLayout {
+        // The oldest go first. By then they have long left the server's own list.
+        val next = removed - title.cardId + (title.cardId to (title.lastViewedAtMs ?: 0))
+        return copy(removed = next.entries.drop((next.size - MAX_REMOVED).coerceAtLeast(0)).associate { it.toPair() })
+    }
+
+    fun with(title: Title) = copy(removed = removed - title.cardId)
+
+    /** A removed card comes back once the title is watched again. */
+    fun keeps(title: Title) = (title.lastViewedAtMs ?: 0) > (removed[title.cardId] ?: -1)
+
+    /** [hubs] less the cards taken off Continue Watching, and less that shelf when none are left. */
+    fun kept(hubs: List<Hub>): List<Hub> {
+        if (removed.isEmpty()) return hubs
+        return hubs.mapNotNull { hub ->
+            if (hub.id != CONTINUE_WATCHING) return@mapNotNull hub
+            val titles = hub.titles.filter(::keeps)
+            hub.copy(titles = titles).takeIf { titles.isNotEmpty() }
+        }
+    }
 
     fun display(hubs: List<Hub>): List<Hub> {
         if (order.isEmpty() && shelves.isEmpty()) return hubs
@@ -110,6 +157,8 @@ internal data class HomeLayout(
             .put("order", JSONArray(order))
             .put("livePinned", livePinned)
             .put("channels", JSONArray(channels))
+            .put("removed", JSONObject(removed))
+            .put("views", JSONArray(views.map { it.encode() }))
             .put(
                 "shelves",
                 JSONArray(
@@ -133,6 +182,8 @@ internal data class HomeLayout(
                 val rows = data.getJSONArray("shelves")
                 // Layouts saved before Live TV joined the menu have neither of its fields.
                 val channels = data.optJSONArray("channels") ?: JSONArray()
+                val removed = data.optJSONObject("removed") ?: JSONObject()
+                val views = data.optJSONArray("views") ?: JSONArray()
                 HomeLayout(
                     menu = data.getBoolean("menu"),
                     order = List(order.length(), order::getString).distinct(),
@@ -150,14 +201,59 @@ internal data class HomeLayout(
                         }.associateBy(Shelf::id),
                     livePinned = data.optBoolean("livePinned"),
                     channels = List(channels.length(), channels::getString).distinct(),
+                    removed = removed.keys().asSequence().associate { "$it" to removed.getLong("$it") },
+                    // One this version can't read is left out, and the rest of the layout stays.
+                    views =
+                        List(views.length()) { runCatching { readView(views.getJSONObject(it)) }.getOrNull() }
+                            .filterNotNull()
+                            .distinctBy { it.id },
                 )
             }.getOrDefault(HomeLayout())
         }
     }
 }
 
+private fun LibraryView.encode() =
+    JSONObject()
+        .put("section", section.id)
+        .put("name", section.name)
+        .put("kind", section.kind.name)
+        .put("sort", query.sort.name)
+        .put("descending", query.descending)
+        .put("unwatched", query.unwatched)
+        .put("hdr", query.hdr)
+        .put(
+            "filters",
+            JSONObject(
+                query.filters.entries.associate { (filter, choice) ->
+                    filter.name to JSONObject().put("key", choice.key).put("label", choice.label)
+                },
+            ),
+        )
+
+private fun readView(row: JSONObject): LibraryView {
+    val filters = row.getJSONObject("filters")
+    return LibraryView(
+        LibrarySection(row.getString("section"), row.getString("name"), SectionKind.valueOf(row.getString("kind"))),
+        LibraryQuery(
+            LibrarySort.valueOf(row.getString("sort")),
+            row.getBoolean("descending"),
+            row.getBoolean("unwatched"),
+            row.getBoolean("hdr"),
+            buildMap {
+                for (filter in LibraryFilter.entries) {
+                    val choice = filters.optJSONObject(filter.name) ?: continue
+                    put(filter, LibraryChoice(choice.getString("key"), choice.getString("label")))
+                }
+            },
+        ),
+    )
+}
+
 class HomePreferences internal constructor(
     initial: HomeLayout,
+    /** The viewer and server this layout belongs to. */
+    internal val storageId: String = "",
     private val save: (HomeLayout) -> Unit,
 ) {
     internal var layout by mutableStateOf(initial)
@@ -171,14 +267,36 @@ class HomePreferences internal constructor(
 
     fun toggleOnHome(channel: LiveChannel<*>) = update(layout.toggled(channel.key))
 
-    internal var names by mutableStateOf(mapOf(CONTINUE_WATCHING to "Continue Watching", WATCHLIST to "Watchlist"))
-        private set
+    fun isOnHome(view: LibraryView) = layout.views.any { it.id == view.id }
+
+    fun toggleOnHome(view: LibraryView) = update(layout.toggled(view))
+
+    /** The cards taken off Continue Watching on this device. */
+    val removed: Set<String> get() = layout.removed.keys
+
+    fun keeps(title: Title) = layout.keeps(title)
+
+    /** Each shelf's name for the editor. A pinned view is there from the moment it is pinned until it isn't. */
+    internal val names: Map<String, String>
+        get() =
+            shelfNames.filterKeys { !it.startsWith(LibraryView.PREFIX) } +
+                layout.views.associate { it.id to it.section.name }
+
+    private var shelfNames by mutableStateOf(
+        mapOf(
+            CONTINUE_WATCHING to "Continue Watching",
+            SUGGESTED to "Suggested for you",
+            WATCHLIST to "Watchlist",
+        ),
+    )
 
     internal fun discover(hubs: List<Hub>) {
-        names =
+        shelfNames =
             buildMap {
                 put(CONTINUE_WATCHING, "Continue Watching")
                 hubs.forEach { put(it.id, it.name) }
+                // Neither is read while it is hidden, and the editor has to offer it back.
+                put(SUGGESTED, "Suggested for you")
                 put(WATCHLIST, "Watchlist")
             }
     }
@@ -195,6 +313,6 @@ fun rememberHomePreferences(storageId: String): HomePreferences {
     val store = remember(context) { context.getSharedPreferences("home-layout", Context.MODE_PRIVATE) }
     return remember(store, storageId) {
         val initial = if (storageId.isEmpty()) HomeLayout() else HomeLayout.read(store.getString(storageId, null))
-        HomePreferences(initial) { layout -> store.edit { putString(storageId, layout.encode()) } }
+        HomePreferences(initial, storageId) { layout -> store.edit { putString(storageId, layout.encode()) } }
     }
 }

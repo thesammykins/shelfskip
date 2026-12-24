@@ -84,7 +84,13 @@ fun Jellyfin.group(id: String): TitleGroup {
     val rows = groupItems(id)
     val cards = cards(rows)
     if (group.kind is TitleKind.Collection) {
-        return TitleGroup(group.copy(kind = TitleKind.Collection(cards.size)), cards.map { (_, title) -> title })
+        val titles = cards.map { (_, title) -> title }
+        return TitleGroup(
+            group.copy(kind = TitleKind.Collection(cards.size)),
+            titles,
+            editable =
+                optionalCopy { groups.collects() } == true,
+        )
     }
     val visible = rows.map { it.title() }.associateBy { it.id }
     val card = cards.flatMap { (ids, title) -> ids.map { it to title } }.toMap()
@@ -97,7 +103,8 @@ fun Jellyfin.group(id: String): TitleGroup {
         entries
             .distinctBy { card.getValue(it.id).id }
             .map { card.getValue(it.id).copy(id = it.id, guid = it.guid) }
-    return TitleGroup(group.copy(kind = TitleKind.Playlist(posters.size)), posters, entries)
+    val editable = optionalCopy { groups.edits(id) } == true
+    return TitleGroup(group.copy(kind = TitleKind.Playlist(posters.size)), posters, entries, editable)
 }
 
 private val videoTypes = setOf("Movie", "Video", "Series", "Season", "Episode")

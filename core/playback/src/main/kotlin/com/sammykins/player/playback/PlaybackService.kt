@@ -20,6 +20,7 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
+import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import java.util.UUID
@@ -44,7 +45,7 @@ class SystemPlayback(
     activity: Activity,
     private val engine: OriginalPlayback,
     title: Title,
-    skipMs: Long,
+    cues: PlaybackCues,
     enabled: () -> Boolean,
     seek: (Long) -> Unit,
     stop: () -> Unit,
@@ -53,7 +54,7 @@ class SystemPlayback(
     private val context = activity.applicationContext
     private var service: PlaybackService? = null
     private var closed = false
-    private val controls = SessionPlayer(engine, title, skipMs, { !closed && enabled() }, seek, stop)
+    private val controls = SessionPlayer(engine, title, cues, { !closed && enabled() }, seek, stop)
     private val open =
         PendingIntent.getActivity(
             context,
@@ -109,7 +110,7 @@ class SystemPlayback(
 private class SessionPlayer(
     private val engine: OriginalPlayback,
     private val title: Title,
-    private val skipMs: Long,
+    private val cues: PlaybackCues,
     private val enabled: () -> Boolean,
     private val seek: (Long) -> Unit,
     private val dismiss: () -> Unit,
@@ -160,8 +161,8 @@ private class SessionPlayer(
             .setPlaybackSuppressionReason(player.playbackSuppressionReason)
             .setPlaybackParameters(player.playbackParameters)
             .setContentPositionMs { engine.positionMs }
-            .setSeekBackIncrementMs(skipMs)
-            .setSeekForwardIncrementMs(skipMs)
+            .setSeekBackIncrementMs(cues.skipMs(forward = false))
+            .setSeekForwardIncrementMs(cues.skipMs(forward = true))
             .apply { discontinuity?.let { setPositionDiscontinuity(it, engine.positionMs) } }
             .build()
     }

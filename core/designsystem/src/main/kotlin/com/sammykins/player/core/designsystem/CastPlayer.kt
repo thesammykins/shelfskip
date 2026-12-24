@@ -48,6 +48,9 @@ fun CastPlayer(
     quality: String,
     changeQuality: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Seconds each button moves the film. */
+    skipBack: Int = 10,
+    skipForward: Int = 10,
 ) {
     val colors = PlayerTheme.colors
     val hinge = rememberHinge()
@@ -86,14 +89,14 @@ fun CastPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalIconButton(
-                    onClick = { seek((positionMs - SKIP_MS).coerceAtLeast(0)) },
-                    modifier = Modifier.size(52.dp).semantics { contentDescription = "Back 10 seconds" },
-                ) { PlayerText("−10") }
+                    onClick = { seek((positionMs - skipBack * 1_000L).coerceAtLeast(0)) },
+                    modifier = Modifier.size(52.dp).semantics { contentDescription = "Back $skipBack seconds" },
+                ) { PlayerText("−$skipBack") }
                 PlayToggle(playing, toggle)
                 FilledTonalIconButton(
-                    onClick = { seek((positionMs + SKIP_MS).coerceAtMost(durationMs)) },
-                    modifier = Modifier.size(52.dp).semantics { contentDescription = "Forward 10 seconds" },
-                ) { PlayerText("+10") }
+                    onClick = { seek((positionMs + skipForward * 1_000L).coerceAtMost(durationMs)) },
+                    modifier = Modifier.size(52.dp).semantics { contentDescription = "Forward $skipForward seconds" },
+                ) { PlayerText("+$skipForward") }
             }
             Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
                 PlayerText(

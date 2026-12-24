@@ -59,6 +59,7 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.SaveDialog
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
@@ -66,17 +67,26 @@ import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.core.downloads.SaveList
+import com.sammykins.player.core.downloads.SaveSource
+import com.sammykins.player.core.downloads.TitleSaver
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
 import com.sammykins.player.jellyfin.group
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Destination
+import com.sammykins.player.model.DownloadQuality
+import com.sammykins.player.model.GroupEdit
+import com.sammykins.player.model.GroupEditor
 import com.sammykins.player.model.PlaybackQuality
+import com.sammykins.player.model.QueueStart
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleGroup
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
+import com.sammykins.player.model.start
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +94,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Immutable
@@ -99,12 +111,57 @@ internal sealed interface CollectionState {
     ) : CollectionState
 }
 
-/** Where a queued title starts: its file and position. */
-private data class Start(
-    val titleId: String,
-    val partId: String,
-    val startMs: Long,
-    val details: TitleDetails,
+internal sealed interface EditState {
+    data object Loading : EditState
+
+    data object Failed : EditState
+
+    /** [edit] already has the viewer's changes. [refused] says the server didn't take the last one. */
+    data class Ready(
+        val edit: GroupEdit,
+        val refused: Boolean = false,
+    ) : EditState
+}
+
+/** The player finished a queued title, or the viewer picked [titleId] from those after it. */
+class NextInQueue(
+    val titleId: String?,
+)
+
+/** The titles Play would play, each with the file it would open. */
+private fun TitleGroup.toSave(quality: PlaybackQuality): SaveList {
+    val exact = title.kind is TitleKind.Playlist
+    return SaveList(title.name, playable.noun(), episodes = false, { playable }) { title, details ->
+        val start = quality.start(title, details, resume = true, exact)
+        details.versions
+            .flatMap {
+                it.parts
+            }.find { it.id == start?.partId && (it.titleId ?: title.id) == start.titleId }
+    }
+}
+
+private class GroupSaves(
+    downloads: Downloads,
+    private val source: SaveSource,
+) : ViewModel() {
+    val saver = TitleSaver(viewModelScope, downloads, source)
+
+    /** Whether this viewer may save titles from the server. */
+    var allowed by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            allowed = withContext(Dispatchers.IO) { runCatching(source::qualities) }.getOrNull().orEmpty().isNotEmpty()
+        }
+    }
+}
+
+/** What the page needs to save its titles for offline. */
+class GroupDownloads(
+    val downloads: Downloads,
+    val source: SaveSource,
+    val quality: DownloadQuality,
 )
 
 internal sealed interface CollectionFocus {
@@ -120,10 +177,12 @@ internal sealed interface CollectionFocus {
 internal class CollectionModel(
     private val read: () -> TitleGroup,
     private val resolve: (Title) -> TitleDetails,
+    private val editor: GroupEditor? = null,
 ) : ViewModel() {
     constructor(server: Jellyfin, id: String) : this(
         { server.group(id) },
         { title -> server.details(title.id).also { check(it.title.id == title.id && it.title.kind == title.kind) } },
+        server.groupEditor,
     )
 
     private val mutableState = MutableStateFlow<CollectionState>(CollectionState.Loading)
@@ -174,6 +233,81 @@ internal class CollectionModel(
             }
     }
 
+    /** The open editor, or null. */
+    var editing by mutableStateOf<EditState?>(null)
+        private set
+    private val changes = Mutex()
+
+    /** Changes on screen that the server hasn't answered yet. */
+    private var unsent = 0
+    private var stale = false
+
+    fun edit() {
+        val group = group ?: return
+        editing = EditState.Loading
+        viewModelScope.launch { readEntries(group, refused = false) }
+    }
+
+    fun closeEditor() {
+        editing = null
+        viewModelScope.launch { changes.withLock { load() } }
+    }
+
+    private val group get() = (mutableState.value as? CollectionState.Ready)?.group?.title
+
+    private suspend fun readEntries(
+        group: Title,
+        refused: Boolean,
+    ) {
+        val edit = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).read(group) } }.getOrNull()
+        when {
+            editing == null -> Unit
+
+            // This answer is older than what the viewer has done since.
+            unsent > 0 -> stale = true
+
+            else -> editing = edit?.let { EditState.Ready(it, refused) } ?: EditState.Failed
+        }
+    }
+
+    /** Shows the change at once, then sends each in turn. After a refusal, shows what the server has. */
+    private fun change(
+        shown: (GroupEdit) -> GroupEdit,
+        send: GroupEditor.(Title) -> Unit,
+    ) {
+        val group = group ?: return
+        val now = editing as? EditState.Ready ?: return
+        editing = EditState.Ready(shown(now.edit))
+        unsent++
+        viewModelScope.launch {
+            changes.withLock {
+                val sent = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).send(group) } }
+                if (sent.isFailure) stale = true
+                unsent--
+                if (stale) {
+                    stale = false
+                    readEntries(group, refused = true)
+                }
+            }
+        }
+    }
+
+    fun arrange(order: List<String>) =
+        change({ edit -> edit.copy(entries = edit.entries.sortedBy { order.indexOf(it.id) }) }) { arrange(it, order) }
+
+    fun remove(entry: String) =
+        change({ edit -> edit.copy(entries = edit.entries.filter { it.id != entry }) }) { remove(it, entry) }
+
+    fun delete(onDeleted: () -> Unit) {
+        val group = group ?: return
+        viewModelScope.launch {
+            changes.withLock {
+                val sent = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).delete(group) } }
+                if (sent.isSuccess) onDeleted() else readEntries(group, refused = true)
+            }
+        }
+    }
+
     /**
      * Play starts at the selected row or the first unwatched title, then plays the rest in order.
      * Shuffle plays every title from the start in a random order.
@@ -206,11 +340,15 @@ internal class CollectionModel(
         }
     }
 
-    /** Plays the next queued title, after the one before it finished. Does nothing at the end of the queue. */
+    /** Plays the next queued title, or [pick] without those before it. Does nothing at the end of the queue. */
     fun advance(
         quality: PlaybackQuality,
         onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
-    ) = next(quality, resume = true, onPlay)
+        pick: String? = null,
+    ) {
+        if (pick != null) queue = queue.dropWhile { it.cardId != pick }
+        next(quality, resume = true, onPlay)
+    }
 
     private fun next(
         quality: PlaybackQuality,
@@ -223,7 +361,8 @@ internal class CollectionModel(
         viewModelScope.launch {
             // The viewer may have lost access since playback started. Reserve this start before waiting.
             while (loading?.isActive == true) loading?.join()
-            var start: Start? = null
+            val playlist = ready.group.title.kind is TitleKind.Playlist
+            var start: QueueStart? = null
             // A title with no single-file original is skipped, as are ones that fail to load.
             while (start == null && queue.isNotEmpty()) {
                 val title = queue.first()
@@ -231,21 +370,7 @@ internal class CollectionModel(
                 start =
                     withContext(Dispatchers.IO) {
                         try {
-                            val details = resolve(title)
-                            // A playlist names the file to play. A collection's card stands for every cut.
-                            val listed = details.cut(title.id)
-                            val playlist = ready.group.title.kind is TitleKind.Playlist
-                            val cut = if (playlist || !resume) listed else details.resumed ?: listed
-                            val part = quality.preferred(cut.versions) ?: return@withContext null
-                            val found = cut.title
-                            val partway = !found.watched && found.offsetMs in 1 until found.durationMs
-                            val resumeAt =
-                                if (resume && partway) {
-                                    found.offsetMs
-                                } else {
-                                    0L
-                                }
-                            Start(part.titleId ?: found.id, part.id, resumeAt, details)
+                            quality.start(title, resolve(title), resume, exact = playlist)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -262,7 +387,7 @@ internal class CollectionModel(
 /**
  * A collection or video playlist: its titles as posters, with Play and Shuffle when it holds movies or
  * episodes. [onPlay] opens the player on a title; when that title ends, `app` returns here with
- * [advance] set and the next one plays.
+ * [advance] set and the next one plays, or the one picked from the player's queue.
  */
 @Composable
 fun CollectionRoute(
@@ -270,16 +395,17 @@ fun CollectionRoute(
     groupId: String,
     quality: PlaybackQuality,
     onOpen: (Destination) -> Unit,
-    onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
-    advance: Boolean,
+    onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails, rest: List<Title>) -> Unit,
+    advance: NextInQueue?,
     onAdvance: () -> Unit,
     onBack: () -> Unit,
+    downloads: GroupDownloads,
     modifier: Modifier = Modifier,
     onPartyPlay: ((TitleDetails, String, List<Title>) -> Unit)? = null,
 ) {
     val model =
         viewModel(key = "collection:${server.storageId}:$groupId") {
-            CollectionModel({ server.group(groupId) }, { server.resolveTitle(it.id, it.guid) })
+            CollectionModel({ server.group(groupId) }, { server.resolveTitle(it.id, it.guid) }, server.groupEditor)
         }
     GroupContent(
         model,
@@ -290,8 +416,9 @@ fun CollectionRoute(
         onBack,
         artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
         onPlay = { id, part, ms, details ->
-            if (onPartyPlay != null) onPartyPlay(details, part, model.queue) else onPlay(id, part, ms, details)
+            onPartyPlay?.invoke(details, part, model.queue) ?: onPlay(id, part, ms, details, model.queue)
         },
+        downloads = downloads,
         modifier = modifier,
     )
 }
@@ -302,11 +429,12 @@ fun JellyfinCollection(
     groupId: String,
     quality: PlaybackQuality,
     onOpen: (Destination) -> Unit,
-    advance: Boolean,
+    advance: NextInQueue?,
     onAdvance: () -> Unit,
     playbackRevision: Int,
     onBack: () -> Unit,
-    onPlay: (String, String, Long) -> Unit,
+    downloads: GroupDownloads,
+    onPlay: (String, String, Long, rest: List<Title>) -> Unit,
 ) {
     val model = viewModel(key = "collection:${server.storageId}:$groupId") { CollectionModel(server, groupId) }
     GroupContent(
@@ -317,7 +445,8 @@ fun JellyfinCollection(
         onAdvance,
         onBack,
         artwork = { art, w, h -> server.artworkUrl(art, w, h).toString() },
-        onPlay = { id, part, ms, _ -> onPlay(id, part, ms) },
+        onPlay = { id, part, ms, _ -> onPlay(id, part, ms, model.queue) },
+        downloads = downloads,
         playbackRevision = playbackRevision,
     )
 }
@@ -327,11 +456,12 @@ private fun GroupContent(
     model: CollectionModel,
     quality: PlaybackQuality,
     onOpen: (Destination) -> Unit,
-    advance: Boolean,
+    advance: NextInQueue?,
     onAdvance: () -> Unit,
     onBack: () -> Unit,
     artwork: (Artwork, Int, Int) -> String?,
     onPlay: (String, String, Long, TitleDetails) -> Unit,
+    downloads: GroupDownloads,
     modifier: Modifier = Modifier,
     playbackRevision: Int = 0,
 ) {
@@ -340,11 +470,29 @@ private fun GroupContent(
     val play by rememberUpdatedState(onPlay)
     val advanced by rememberUpdatedState(onAdvance)
     LaunchedEffect(model, advance) {
-        if (advance) {
+        if (advance != null) {
             advanced()
-            model.advance(quality, play)
+            model.advance(quality, play, advance.titleId)
         }
     }
+    val group = (state as? CollectionState.Ready)?.group
+    model.editing?.let { editing ->
+        if (group == null) return@let
+        EditGroup(
+            group.title,
+            editing,
+            model::edit,
+            model::arrange,
+            model::remove,
+            { model.delete(onBack) },
+            model::closeEditor,
+        )
+    }
+    val saves =
+        viewModel(key = "saves:${downloads.downloads.storageId}") { GroupSaves(downloads.downloads, downloads.source) }
+    val save by saves.saver.state.collectAsStateWithLifecycle()
+    val notStarted by saves.saver.failed.collectAsStateWithLifecycle()
+    save?.let { SaveDialog(it, saves.saver) }
     val restore = remember { model.returnTo }
     CollectionScreen(
         state = state,
@@ -353,6 +501,13 @@ private fun GroupContent(
         onBack = onBack,
         modifier = modifier,
         onPlay = { model.play(it, quality, play) },
+        onEdit = model::edit,
+        onSave =
+            {
+                group?.toSave(quality)?.let { saves.saver.check(it, downloads.quality) }
+                Unit
+            }.takeIf { saves.allowed },
+        notSaved = notStarted,
         artwork = artwork,
         onOpen = { title ->
             title.destination?.let {
@@ -363,23 +518,17 @@ private fun GroupContent(
     )
 }
 
-private fun count(
-    n: Int,
-    one: String,
-    many: String,
-) = "$n ${if (n == 1) one else many}"
+/** Film, show, season or episode when these are all one kind, else title. */
+private fun List<Title>.noun() =
+    when (map { it.kind::class }.toSet().singleOrNull()) {
+        TitleKind.Movie::class -> "film"
+        TitleKind.Show::class -> "show"
+        TitleKind.Season::class -> "season"
+        TitleKind.Episode::class -> "episode"
+        else -> "title"
+    }
 
-/** What the cards hold: films, shows, seasons or episodes when they are all one kind, else titles. */
 private fun TitleGroup.meta(): String {
-    val kinds = items.map { it.kind::class }.toSet()
-    val noun =
-        when (kinds.singleOrNull()) {
-            TitleKind.Movie::class -> "film" to "films"
-            TitleKind.Show::class -> "show" to "shows"
-            TitleKind.Season::class -> "season" to "seasons"
-            TitleKind.Episode::class -> "episode" to "episodes"
-            else -> "title" to "titles"
-        }
     val total = playable.sumOf { it.durationMs } / 60_000
     val time =
         if (total >= 60) {
@@ -389,10 +538,10 @@ private fun TitleGroup.meta(): String {
         } else {
             null
         }
-    return listOfNotNull(count(items.size, noun.first, noun.second), time).joinToString(" · ")
+    return listOfNotNull("${items.size} ${items.noun()}${if (items.size == 1) "" else "s"}", time).joinToString(" · ")
 }
 
-private fun Title.subtitle(): String? =
+internal fun Title.subtitle(): String? =
     when (val kind = kind) {
         is TitleKind.Movie -> {
             kind.year?.toString()
@@ -428,6 +577,10 @@ internal fun CollectionScreen(
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
     modifier: Modifier = Modifier,
+    onEdit: () -> Unit = {},
+    /** Saves the group's films and episodes for offline. Null where this viewer may not. */
+    onSave: (() -> Unit)? = null,
+    notSaved: Boolean = false,
 ) {
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     CatalogTheme(image) {
@@ -444,7 +597,7 @@ internal fun CollectionScreen(
                 }
 
                 is CollectionState.Ready -> {
-                    Ready(state, restore, onBack, onPlay, artwork, onOpen) { image = it }
+                    Ready(state, restore, onBack, onPlay, onEdit, onSave, notSaved, artwork, onOpen) { image = it }
                 }
             }
             if (state !is CollectionState.Ready) FloatingBack(true, onBack, Modifier.catalogInsets())
@@ -458,6 +611,9 @@ private fun Ready(
     restore: CollectionFocus?,
     onBack: () -> Unit,
     onPlay: (CollectionFocus) -> Unit,
+    onEdit: () -> Unit,
+    onSave: (() -> Unit)?,
+    notSaved: Boolean,
     artwork: (Artwork, Int, Int) -> String?,
     onOpen: (Title) -> Unit,
     onPoster: (ImageBitmap?) -> Unit,
@@ -494,26 +650,43 @@ private fun Ready(
                     Modifier.padding(top = if (touch()) 52.dp else 0.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    PlayerText(group.title.name, style = PlayerTheme.type.hero, maxLines = 2)
+                    val editName = if (playlist) "Edit playlist" else "Edit collection"
+                    val edit = ButtonAction(editName, onEdit, PlayerIcons.Edit, iconOnly = true, cue = Cue.Open)
+                    // A long Resume button would push this off a phone.
+                    val beside = group.editable && touch()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PlayerText(group.title.name, Modifier.weight(1f), PlayerTheme.type.hero, maxLines = 2)
+                        if (beside) PlayerButton(edit)
+                    }
                     PlayerText(group.meta(), color = PlayerTheme.colors.onSurfaceVariant, maxLines = 1)
                     group.title.summary?.let { PlayerText(it, Modifier.widthIn(max = 520.dp), maxLines = 3) }
-                    if (playable.isNotEmpty()) {
+                    if (playable.isNotEmpty() || (group.editable && !beside)) {
                         val resume = next != null && playable.any { it.watched || it.offsetMs > 0 }
                         ButtonGroup(
                             buildList {
                                 val play = if (resume) "Resume ${next.name}" else "Play"
                                 val start = { onPlay(CollectionFocus.Playback(false)) }
-                                add(ButtonAction(play, start, PlayerIcons.Play, true))
+                                if (playable.isNotEmpty()) add(ButtonAction(play, start, PlayerIcons.Play, true))
                                 if (playable.size > 1) {
                                     val shuffle = { onPlay(CollectionFocus.Playback(true)) }
                                     add(ButtonAction("Shuffle", shuffle, PlayerIcons.Shuffle))
                                 }
+                                if (playable.isNotEmpty() && onSave != null) {
+                                    val save = if (playlist) "Download playlist" else "Download collection"
+                                    val icon = PlayerIcons.Download
+                                    add(ButtonAction(save, onSave, icon, iconOnly = true, cue = Cue.Open))
+                                }
+                                if (group.editable && !beside) add(edit)
                             },
                             actionModifier = { index ->
                                 if (index == actionIndex) Modifier.focusRequester(actions) else Modifier
                             },
                         )
                         if (state.starting) Loading()
+                        if (notSaved) PlayerText("Couldn’t start the download")
                         if (restoreIndex < 0) LaunchedEffect(Unit) { if (!placed) placed = actions.requestFocus() }
                     }
                 }

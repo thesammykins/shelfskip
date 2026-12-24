@@ -70,6 +70,7 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.popoverFieldWidth
 import com.sammykins.player.feature.player.CastState.Failure
+import com.sammykins.player.model.PlaybackCues
 import kotlinx.coroutines.flow.first
 
 @Composable
@@ -477,6 +478,7 @@ internal fun CastRemote(
     remote: CastState.Remote,
     title: String,
     durationMs: Long,
+    cues: PlaybackCues,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -496,6 +498,8 @@ internal fun CastRemote(
         modifier = modifier,
         quality = if (sender.switching) "Switching…" else sender.quality.playing,
         changeQuality = { if (!sender.switching) picking = true },
+        skipBack = cues.skipBack.seconds,
+        skipForward = cues.skipForward.seconds,
     )
     val target = sender.target
     if (picking && target != null) {

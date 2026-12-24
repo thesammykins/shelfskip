@@ -1,6 +1,5 @@
 package com.sammykins.player.feature.details
 
-import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,7 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
@@ -19,14 +20,14 @@ import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.HeroArtwork
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.designsystem.SaveDialog
 import com.sammykins.player.core.designsystem.rememberPosterImage
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
-import com.sammykins.player.core.downloads.OfflineSnapshot
-import com.sammykins.player.core.downloads.offlineMetadata
-import com.sammykins.player.core.downloads.originalPart
+import com.sammykins.player.core.downloads.SaveSource
+import com.sammykins.player.core.downloads.TitleSaver
+import com.sammykins.player.core.downloads.saved
 import com.sammykins.player.jellyfin.Jellyfin
-import com.sammykins.player.jellyfin.skipMarkers
 import com.sammykins.player.jellyfin.withoutCoveredEpisodes
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
@@ -38,21 +39,24 @@ import com.sammykins.player.model.Track
 import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.RemoteProgress
+import com.sammykins.player.playback.ThemeMusic
 import com.sammykins.player.playback.screenOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 
 private class JellyfinDetailsModel(
     private val server: Jellyfin,
-    private val downloads: Downloads,
+    downloads: Downloads,
+    private val saves: SaveSource,
     private val progress: PlaybackProgress,
 ) : ViewModel() {
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
     var originals by mutableStateOf(emptyList<MediaPart>())
-    var downloadError by mutableStateOf(false)
-    private var starting = false
+    val saver = TitleSaver(viewModelScope, downloads, saves)
+
+    /** What this viewer may save. */
+    var qualities by mutableStateOf(emptyList<DownloadQuality>())
     private var groups = emptyList<List<Title>>()
     var returnTo: String? = null
 
@@ -61,44 +65,24 @@ private class JellyfinDetailsModel(
         state = (state as DetailsState.Ready).copy(season = index, episodes = groups[index])
     }
 
-    fun request(part: MediaPart) =
-        originalPart(server.storageId, requireNotNull(part.titleId), part.id, requireNotNull(part.size))
-
     fun download(
         title: Title,
         part: MediaPart,
+        quality: DownloadQuality,
+    ) = saver.save(title, part, quality, (state as DetailsState.Ready).details)
+
+    fun checkSeason(
+        quality: PlaybackQuality,
+        downloadQuality: DownloadQuality,
     ) {
-        if (starting) return
-        val details = (state as DetailsState.Ready).details
-        val chapters = details.versions.first { part in it.parts }.chapters
-        // Resume follows the latest viewing of this cut. The rest belongs to the chosen file.
-        val owner =
-            details.owner(part).let {
-                it.copy(offsetMs = title.offsetMs.coerceAtMost(it.durationMs), watched = title.watched)
-            }
-        starting = true
-        downloadError = false
-        viewModelScope.launch {
-            try {
-                val snapshot =
-                    withContext(Dispatchers.IO) {
-                        val markers = server.skipMarkers(part, chapters, owner.durationMs)
-                        val next = optional { server.nextEpisode(owner) }
-                        val metadata = offlineMetadata(owner, owner.id, markers, next, part)
-                        OfflineSnapshot(owner.name, metadata, optional { server.poster(owner) })
-                    }
-                downloads.start(request(part), snapshot)
-                if (title.kind is TitleKind.Episode) {
-                    downloads.refreshSeries(server.storageId, server::seriesLinks)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                downloadError = true
-            } finally {
-                starting = false
-            }
-        }
+        val ready = state as? DetailsState.Ready ?: return
+        // The page has every episode already, in the seasons' order.
+        val episodes =
+            ready.seasons
+                .map(Title::id)
+                .zip(groups)
+                .toMap()
+        ready.toSave(quality) { episodes.getValue(it.id) }?.let { saver.check(it, downloadQuality) }
     }
 
     private fun withProgress(title: Title): Title {
@@ -134,7 +118,8 @@ private class JellyfinDetailsModel(
             return
         }
         val (details, episodes, sources) = result
-        originals = if (Build.VERSION.SDK_INT >= 34) sources else emptyList()
+        qualities = withContext(Dispatchers.IO) { runCatching(saves::qualities).getOrDefault(emptyList()) }
+        originals = sources
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
         val seasons =
@@ -168,15 +153,20 @@ fun JellyfinDetails(
     open: (Title) -> Unit,
     play: (String, String?, Long) -> Unit,
     downloads: Downloads,
+    saves: SaveSource,
+    downloadQuality: DownloadQuality,
     openDownloads: () -> Unit,
     playbackRevision: Int,
     season: Int?,
     onOpenShow: (Destination.Details) -> Unit,
+    onShuffle: (Title) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     /** The card that opened this page. Its backdrop downloads while the details load. */
     preview: Title? = null,
+    /** Shows the libraries, to leave this title for another one. */
+    onLibraries: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -184,22 +174,39 @@ fun JellyfinDetails(
             JellyfinDetailsModel(
                 server,
                 downloads,
+                saves,
                 PlaybackProgress(context.applicationContext, server.storageId),
             )
         }
     val rows by downloads.all.collectAsStateWithLifecycle(emptyList())
+    val target by downloads.target.collectAsStateWithLifecycle()
+    val save by model.saver.state.collectAsStateWithLifecycle()
+    val notStarted by model.saver.failed.collectAsStateWithLifecycle()
+    val output = downloadQuality.takeIf { it in model.qualities } ?: DownloadQuality.Original
+    val look = remember(server.storageId) { DetailsLook(context.applicationContext, server.storageId) }
 
-    fun status(part: MediaPart): DownloadState? {
+    fun status(
+        part: MediaPart,
+        quality: DownloadQuality,
+    ): DownloadState? {
         if (part !in model.originals) return null
-        val request = model.request(part)
+        val title = (model.state as? DetailsState.Ready)?.details?.cut(part.titleId)?.title ?: return null
+        val request = title.saved(server.storageId, part, quality)
         return rows.lastOrNull { it.part == request }?.state
     }
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val reload = { retry = !retry }
     LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
+    LifecycleResumeEffect(model) {
+        val job = lifecycleScope.launch { downloads.refreshPlaces() }
+        onPauseOrDispose { job.cancel() }
+    }
     // Same colours as the Plex page: from the card's poster while the details load.
     val loaded = (model.state as? DetailsState.Ready)?.details?.title
+    if (loaded?.kind is TitleKind.Show && DetailsOption.Theme in look.options) {
+        ThemeMusic(loaded.id, server.calls) { server.themeMusic(loaded.id) }
+    }
     val poster = (preview?.poster ?: loaded?.poster)?.let { server.artworkUrl(it, 288, 432).toString() }
     val posterImage = rememberPosterImage(poster)
     CatalogTheme(posterImage) {
@@ -210,12 +217,12 @@ fun JellyfinDetails(
                 model.state,
                 reload,
                 quality,
-                DownloadQuality.Original,
-                { part, _ -> status(part) },
-                { title, part, _ ->
-                    val status = status(part)
+                output,
+                ::status,
+                { title, part, quality ->
+                    val status = status(part, quality)
                     if (status == null || status is DownloadState.Failed) {
-                        model.download(title, part)
+                        model.download(title, part, quality)
                     } else {
                         openDownloads()
                     }
@@ -244,20 +251,29 @@ fun JellyfinDetails(
                     still = { title -> title.still?.let { server.artworkUrl(it, 480, 270).toString() } },
                     returnTo = model.returnTo,
                     mark = { marking = it },
-                    save = null,
+                    save = { model.checkSeason(quality, output) }.takeIf { model.qualities.isNotEmpty() },
                     // A Jellyfin episode's backdrop is its own, so the show's page waits for the real one.
                     openShow = { onOpenShow(it.copy(preview = it.preview?.copy(backdrop = null))) },
+                    shuffle = onShuffle,
                 ),
                 onBack = onBack,
                 refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
                 onMark = { marking = it },
+                onLibraries = onLibraries,
+                groups = server.groupEditor,
                 preview = preview,
                 allowDownload = model.originals.isNotEmpty(),
                 originals = model.originals,
+                converts = model.qualities.size > 1,
+                storage = target.choice,
+                onStorage = downloads::choosePlace,
+                options = look.options,
+                onOption = look::toggle,
             ) { title ->
                 HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }
-            if (model.downloadError) PlayerText("Couldn’t start the download")
+            save?.let { SaveDialog(it, model.saver) }
+            if (notStarted) PlayerText("Couldn’t start the download")
         }
     }
 }

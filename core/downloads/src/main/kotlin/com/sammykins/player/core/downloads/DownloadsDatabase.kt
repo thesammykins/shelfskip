@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.map
 /** Open one engine per process, shared by the app and its download jobs. */
 fun openDownloads(
     context: Context,
+    limit: suspend () -> Long? = { null },
     source: OriginalSource,
 ): DownloadEngine {
     val app = context.applicationContext
@@ -28,13 +29,17 @@ fun openDownloads(
             .databaseBuilder<DownloadsDatabase>(app, app.noBackupFilesDir.resolve("downloads.db").absolutePath)
             .setDriver(AndroidSQLiteDriver())
             .build()
-    return DownloadEngine(RoomDownloadStore(db.downloads()), source) { app.downloadDirectory(it) }
+    return DownloadEngine(RoomDownloadStore(db.downloads()), source, limit) { app.downloadDirectory(it) }
 }
 
 @Database(
     entities = [DownloadRow::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    version = 4,
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
+    ],
 )
 internal abstract class DownloadsDatabase : RoomDatabase() {
     abstract fun downloads(): DownloadsDao
@@ -54,6 +59,7 @@ internal data class DownloadRow(
     @ColumnInfo(defaultValue = "0") val batch: Boolean = false,
     @ColumnInfo(defaultValue = "'Original'") val quality: DownloadQuality = DownloadQuality.Original,
     val convertedBytes: Long? = null,
+    @ColumnInfo(defaultValue = "0") val paused: Boolean = false,
 ) {
     fun toStored() =
         StoredDownload(
@@ -64,6 +70,7 @@ internal data class DownloadRow(
             failure,
             batch,
             convertedBytes,
+            paused,
         )
 }
 
@@ -81,7 +88,7 @@ internal interface DownloadsDao {
     // A batch checks the queue between episodes. Only the transfer itself needs the full snapshot.
     @Query(
         "SELECT id, serverId, partId, size, cardUuid, title, metadataJson, NULL AS poster, " +
-            "failure, batch, quality, convertedBytes " +
+            "failure, batch, quality, convertedBytes, paused " +
             "FROM downloads WHERE :batchOnly = 0 OR batch = 1 ORDER BY id",
     )
     suspend fun queue(batchOnly: Boolean): List<DownloadRow>
@@ -136,6 +143,12 @@ internal interface DownloadsDao {
     suspend fun batch(
         id: Int,
         member: Boolean,
+    )
+
+    @Query("UPDATE downloads SET paused = :paused WHERE id = :id")
+    suspend fun pause(
+        id: Int,
+        paused: Boolean,
     )
 
     @Query("DELETE FROM downloads WHERE id = :id")
@@ -201,6 +214,11 @@ private class RoomDownloadStore(
         id: Int,
         member: Boolean,
     ) = dao.batch(id, member)
+
+    override suspend fun pause(
+        id: Int,
+        paused: Boolean,
+    ) = dao.pause(id, paused)
 
     override suspend fun delete(id: Int) = dao.delete(id)
 }

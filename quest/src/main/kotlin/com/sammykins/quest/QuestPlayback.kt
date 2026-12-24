@@ -16,8 +16,10 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
+import com.sammykins.player.feature.player.PlayerQueue
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.settings.Settings
+import com.sammykins.player.model.StillWatching
 import com.sammykins.player.shared.PlaybackSystemBars
 
 class CinemaPlayback : ComponentActivity() {
@@ -76,6 +78,8 @@ private fun Playback(
     settings: Settings,
     close: () -> Unit,
 ) {
+    // Nothing here notes controller or hand input, so an idle check would interrupt someone watching.
+    val cues = settings.cues.copy(stillWatching = StillWatching.Never)
     when (video) {
         is Video.Stream -> {
             val storageId = video.server?.storageId ?: requireNotNull(video.home).storageId
@@ -87,7 +91,7 @@ private fun Playback(
                 close,
                 quality = settings.quality,
                 output = settings.playback,
-                cues = settings.cues,
+                cues = cues,
                 remote = video.remote,
                 resolved = video.details,
                 home = video.home,
@@ -104,10 +108,13 @@ private fun Playback(
                             app.video = Video.Stream(video.server, id, PlayerStart(part, ms), details)
                         }
                     },
-                onEnd = {
-                    app.advance = video.group
-                    close()
-                },
+                queue =
+                    video.group?.let { group ->
+                        PlayerQueue(emptyList()) {
+                            app.advance = group
+                            close()
+                        }
+                    },
             )
         }
 
@@ -118,7 +125,7 @@ private fun Playback(
                 video.server,
                 close,
                 output = settings.playback,
-                cues = settings.cues,
+                cues = cues,
                 remote = video.remote,
                 onNext = { id ->
                     app.video = Video.Download(video.storageId, id, video.server)
@@ -127,7 +134,7 @@ private fun Playback(
         }
 
         is Video.Extra -> {
-            OpenExtra(video.server, video.id, close, output = settings.playback, remote = video.remote)
+            OpenExtra(video.server, video.id, close, output = settings.playback, remote = video.remote, cues = cues)
         }
     }
 }

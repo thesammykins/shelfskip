@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.onboarding
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
@@ -32,6 +33,11 @@ internal class OfflineHome(
     var welcomeShown: Boolean
         get() = store.getBoolean("welcomeShown", false)
         set(value) = store.edit { putBoolean("welcomeShown", value) }
+
+    fun wall(
+        storageId: String,
+        fresh: Boolean = false,
+    ) = store.wall(storageId, fresh)
 
     fun switchUser() =
         store.edit {
@@ -190,6 +196,15 @@ internal class OfflineHome(
             doFinal("${user.uuid}:$pin".toByteArray())
         }
     }
+}
+
+/** Records that this viewer has seen this server's poster wall. Null if they already have, unless nothing is saved yet. */
+internal fun SharedPreferences.wall(
+    storageId: String,
+    fresh: Boolean,
+): (() -> Unit)? {
+    val key = "wall:$storageId"
+    return { edit { putBoolean(key, true) } }.takeIf { fresh || !getBoolean(key, false) }
 }
 
 internal fun profileKey(alias: String): SecretKey {

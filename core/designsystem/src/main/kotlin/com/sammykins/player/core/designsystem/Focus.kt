@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,7 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Glow
 import androidx.tv.material3.SelectableSurfaceDefaults
+import kotlin.math.roundToInt
 import androidx.tv.material3.LocalContentColor as TvLocalContentColor
 
 /*
@@ -132,6 +135,24 @@ internal fun focusGlow() =
 @ReadOnlyComposable
 private fun focusBorder(shape: Shape) =
     Border(BorderStroke(3.dp, MaterialTheme.colorScheme.inverseSurface), inset = 0.dp, shape = shape)
+
+/**
+ * A lazy row moves by whole pixels, but Compose scrolls until nothing is left. A TV rests the focused card at 30% of
+ * the row, such as 518.4 pixels, so the row would shift by a pixel for as long as the card had focus.
+ */
+@Composable
+internal fun wholePixels(): BringIntoViewSpec {
+    val spec = LocalBringIntoViewSpec.current
+    return remember(spec) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float,
+            ) = spec.calculateScrollDistance(offset, size, containerSize).roundToInt().toFloat()
+        }
+    }
+}
 
 /** tv-material surfaces set their own content colour; pass it to the Material text and icons inside. */
 @Composable
@@ -713,7 +734,7 @@ private fun RevealingLabel(
 
 /**
  * One destination in the navigation. The first three are on the bar and the rest are in More. One with [onPin] has a
- * pin beside it in More, and joins the bar while [pinned].
+ * pin beside it in More, and joins the bar while [pinned]. On TV, Back from one with [backToMore] opens More again.
  */
 @Immutable
 class NavDestination(
@@ -721,6 +742,7 @@ class NavDestination(
     val icon: ImageVector,
     val pinned: Boolean = false,
     val onPin: (() -> Unit)? = null,
+    val backToMore: Boolean = false,
 )
 
 /** A navigation item: icon beside its label when [labelled], otherwise a round icon button. */

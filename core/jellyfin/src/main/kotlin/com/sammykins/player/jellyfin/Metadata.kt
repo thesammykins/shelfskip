@@ -10,6 +10,7 @@ import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
@@ -106,6 +107,12 @@ internal fun JsonObject.title(): Title {
     )
 }
 
+/** A score out of [best], as ten. Jellyfin leaves out one it doesn't have. */
+private fun JsonObject.score(
+    key: String,
+    best: Int,
+) = text(key)?.toDoubleOrNull()?.takeIf { it > 0 && it <= best }?.let { it * 10 / best }
+
 internal fun JsonObject.details(): TitleDetails {
     val title = title()
     val chapters =
@@ -127,8 +134,14 @@ internal fun JsonObject.details(): TitleDetails {
             },
         year = number("ProductionYear"),
         contentRating = text("OfficialRating"),
+        ratings =
+            listOfNotNull(
+                score("CommunityRating", 10)?.let { TitleRating("audience", it, audience = true) },
+                score("CriticRating", 100)?.let { TitleRating("critics", it) },
+            ),
         genres = (get("Genres") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
         studios = rows("Studios").mapNotNull { it.text("Name") },
+        split = (number("PartCount") ?: 1) > 1,
     )
 }
 
@@ -161,25 +174,27 @@ internal fun JsonObject.part(
                 }.distinct()
                 .singleOrNull(),
         roles = embedded.audioRoles(),
-        sidecars =
-            external
-                .filter { it.text("Type") == "Subtitle" && it.text("IsTextSubtitleStream") == "true" }
-                .mapNotNull {
-                    val index = it.number("Index")?.takeIf { index -> index >= 0 } ?: return@mapNotNull null
-                    // Request native scripts and SAMI. Keep Jellyfin's WebVTT conversion for other text.
-                    val format = Sidecar.Format.fromCodec(it.text("Codec"))
-                    Sidecar(
-                        index.toLong(),
-                        if (format == null || format == Sidecar.Format.Srt) Sidecar.Format.WebVtt else format,
-                        it.text("Language"),
-                        // DisplayTitle adds the codec and "External" to the language the player already shows.
-                        it.text("Title"),
-                        it.text("IsForced") == "true",
-                        it.text("IsHearingImpaired") == "true",
-                    )
-                }.distinctBy { it.id },
+        sidecars = external.sidecars(),
     )
 }
+
+/** The text subtitles among these streams, each as a file of its own. */
+internal fun List<JsonObject>.sidecars(): List<Sidecar> =
+    filter { it.text("Type") == "Subtitle" && it.text("IsTextSubtitleStream") == "true" }
+        .mapNotNull {
+            val index = it.number("Index")?.takeIf { index -> index >= 0 } ?: return@mapNotNull null
+            // Request native scripts and SAMI. Keep Jellyfin's WebVTT conversion for other text.
+            val format = Sidecar.Format.fromCodec(it.text("Codec"))
+            Sidecar(
+                index.toLong(),
+                if (format == null || format == Sidecar.Format.Srt) Sidecar.Format.WebVtt else format,
+                it.text("Language"),
+                // DisplayTitle adds the codec and "External" to the language the player already shows.
+                it.text("Title"),
+                it.text("IsForced") == "true",
+                it.text("IsHearingImpaired") == "true",
+            )
+        }.distinctBy { it.id }
 
 private fun List<JsonObject>.audioRoles(): Map<TrackSignature, TrackRoles> {
     val roles = mutableMapOf<TrackSignature, TrackRoles?>()

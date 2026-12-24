@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,9 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,7 +73,9 @@ import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -97,7 +98,6 @@ import com.sammykins.player.core.designsystem.HeroArtwork
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
-import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
@@ -109,7 +109,10 @@ import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
+import com.sammykins.player.core.designsystem.QualityChips
 import com.sammykins.player.core.designsystem.ResumeLine
+import com.sammykins.player.core.designsystem.SaveDialog
+import com.sammykins.player.core.designsystem.StorageChips
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
@@ -124,46 +127,42 @@ import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
-import com.sammykins.player.core.downloads.DownloadVolume
 import com.sammykins.player.core.downloads.Downloads
-import com.sammykins.player.core.downloads.OfflineSnapshot
-import com.sammykins.player.core.downloads.OriginalPart
-import com.sammykins.player.core.downloads.offlineMetadata
-import com.sammykins.player.core.downloads.originalPart
+import com.sammykins.player.core.downloads.SaveList
+import com.sammykins.player.core.downloads.SaveSource
+import com.sammykins.player.core.downloads.TitleSaver
+import com.sammykins.player.core.downloads.saved
 import com.sammykins.player.model.AudioFormat
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.GroupEditor
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.StorageChoice
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.gigabytes
 import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.SeriesAudio
 import com.sammykins.player.playback.ShowTrackPreferences
+import com.sammykins.player.playback.ThemeMusic
 import com.sammykins.player.playback.screenOutput
 import com.sammykins.player.plex.PlexServer
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.Request
-import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -185,231 +184,49 @@ internal sealed interface DetailsState {
     ) : DetailsState
 }
 
+/** The chosen season's episodes. A whole show leaves out Specials, which both servers file as season 0. */
+internal fun DetailsState.Ready.toSave(
+    quality: PlaybackQuality,
+    episodes: (season: Title) -> List<Title>,
+): SaveList? {
+    fun list(
+        name: String,
+        seasons: List<Title>,
+        wider: SaveList? = null,
+    ) = SaveList(name, "episode", true, { seasons.flatMap(episodes) }, wider) { _, found ->
+        quality.preferred(found.versions)
+    }
+    val chosen = seasons.getOrNull(season) ?: return null
+    val numbered = seasons.filter { (it.kind as? TitleKind.Season)?.index != 0 }
+    val show = if (numbered.size > 1) list(details.title.name, numbered) else null
+    return list(chosen.name, listOf(chosen), show)
+}
+
 internal class DetailsModel(
     private val server: PlexServer,
     private val id: String,
-    private val downloads: Downloads,
-    private val serverId: String,
+    downloads: Downloads,
+    saves: SaveSource,
     /** Season number requested by a season card or an episode's series link. */
     private val season: Int? = null,
 ) : ViewModel() {
-    val rows = downloads.all
-    var downloadError by mutableStateOf(false)
-        private set
-    private var starting = false
-
-    private var poster: ByteArray? = null
-    private var posterRead: Deferred<ByteArray?>? = null
-
-    /** Only a download keeps the poster, so read it once, when the first one starts. */
-    private suspend fun readPoster() {
-        val artwork = (state as? DetailsState.Ready)?.details?.title?.poster ?: return
-        val read =
-            posterRead ?: viewModelScope
-                .async(Dispatchers.IO) {
-                    val request = Request.Builder().url(server.artworkUrl(artwork, 200, 300)).build()
-                    try {
-                        server.calls.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) return@use null
-                            val source = response.body.source()
-                            if (source.request(1_048_577)) return@use null
-                            source.readByteArray().takeIf { it.isNotEmpty() }
-                        }
-                    } catch (_: IOException) {
-                        null
-                    }
-                }.also { posterRead = it }
-        poster = optional { read.await() }
-        if (poster == null) posterRead = null // Let the next download try again.
-    }
+    val saver = TitleSaver(viewModelScope, downloads, saves)
 
     fun download(
         title: Title,
         part: MediaPart,
         quality: DownloadQuality,
     ) {
-        if (starting) return
-        starting = true
-        downloadError = false
         val details = (state as? DetailsState.Ready)?.details?.takeIf { it.cut(part.titleId).title == title }
-        viewModelScope.launch {
-            try {
-                readPoster()
-                downloads.start(request(title, part, quality), snapshot(title, part, details))
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
-            } catch (_: Exception) {
-                downloadError = true
-            } finally {
-                starting =
-                    false
-            }
-        }
+        saver.save(title, part, quality, details)
     }
 
-    fun request(
-        title: Title,
-        part: MediaPart,
-        quality: DownloadQuality,
-    ): OriginalPart {
-        val bytes = quality.estimate(title.durationMs, requireNotNull(part.size))
-        return originalPart(serverId, part.titleId ?: title.id, part.id, bytes).copy(quality = quality)
-    }
-
-    /**
-     * What Downloads and the player need offline. [details] and [next] are fetched when not given, and
-     * a failed fetch saves the title without markers or a next episode rather than refusing it.
-     */
-    private suspend fun snapshot(
-        title: Title,
-        part: MediaPart,
-        details: TitleDetails? = null,
-        next: Title? = null,
-    ): OfflineSnapshot {
-        val titleId = part.titleId ?: title.id
-        val episode = title.kind is TitleKind.Episode
-        val (resolved, following) =
-            withContext(Dispatchers.IO) {
-                val resolved = details ?: optional { server.details(titleId) }
-                val following = next ?: if (episode) optional { server.nextEpisode(titleId, part) } else null
-                resolved to following
-            }
-        val version = resolved?.versions?.firstOrNull { version -> version.parts.any { it.id == part.id } }
-        val owner = resolved?.owner(part) ?: title
-        // Resume follows the latest viewing across copies. Identity and completion belong to the selected file.
-        val viewing = resolved?.cut(titleId)?.title ?: title
-        val saved = owner.copy(offsetMs = viewing.offsetMs.coerceAtMost(owner.durationMs), watched = viewing.watched)
-        val metadata =
-            offlineMetadata(saved, titleId, version?.markers.orEmpty(), following, part, resolved?.wholeFiles)
-        return OfflineSnapshot(title.name, metadata, poster)
-    }
-
-    /** What saving the chosen season or the whole show would queue, or null when no check is open. */
-    var seasonSave by mutableStateOf<SeasonSave?>(null)
-        private set
-    private var seasonCheck: Job? = null
-    private var plans = emptyMap<DownloadQuality, SeasonSave.Plan>()
-
-    /** The checked episodes' details and the episode after each, so saving them fetches nothing again. */
-    private var saving = emptyMap<String, Pair<TitleDetails, Title?>>()
-
-    fun selectQuality(quality: DownloadQuality) {
-        seasonSave = plans.getValue(quality)
-    }
-
-    /** Whether the open check is for one season of a show with more, so it can widen to every season. */
-    var wholeShowOffered by mutableStateOf(false)
-        private set
-
-    /**
-     * Works out which episodes of the chosen season, or of every season when [wholeShow], are
-     * missing and the space they need. A whole show leaves out Specials, which Plex files as season 0.
-     */
     fun checkSeason(
         quality: PlaybackQuality,
-        wholeShow: Boolean,
         downloadQuality: DownloadQuality,
     ) {
         val ready = state as? DetailsState.Ready ?: return
-        val seasons =
-            if (wholeShow) {
-                ready.seasons.filter { (it.kind as? TitleKind.Season)?.index != 0 }
-            } else {
-                listOfNotNull(ready.seasons.getOrNull(ready.season))
-            }
-        if (seasons.isEmpty()) return
-        wholeShowOffered = !wholeShow && ready.seasons.count { (it.kind as? TitleKind.Season)?.index != 0 } > 1
-        val name = if (wholeShow) ready.details.title.name else seasons.single().name
-        seasonSave = SeasonSave.Checking(name)
-        seasonCheck?.cancel()
-        seasonCheck =
-            viewModelScope.launch {
-                seasonSave =
-                    try {
-                        val episodes =
-                            withContext(Dispatchers.IO) { seasons.flatMap { server.children(it.id) } }
-                        var checked = 0
-                        seasonSave = SeasonSave.Checking(name, 0, episodes.size)
-                        // The same details and version policy Play uses, a few episodes at a time.
-                        val calls = Semaphore(4)
-                        val known = mutableMapOf<String, TitleDetails>()
-                        val parts =
-                            episodes
-                                .map { episode ->
-                                    async {
-                                        calls
-                                            .withPermit {
-                                                val details = withContext(Dispatchers.IO) { server.details(episode.id) }
-                                                known[details.title.id] = details
-                                                details.title to quality.preferred(details.versions)
-                                            }.also { seasonSave = SeasonSave.Checking(name, ++checked, episodes.size) }
-                                    }
-                                }.awaitAll()
-                        val rows = downloads.all.first()
-                        val free = downloads.space(DownloadVolume.Internal)?.freeBytes
-                        plans =
-                            withContext(Dispatchers.IO) {
-                                DownloadQuality.entries.associateWith { output ->
-                                    seasonPlan(
-                                        name,
-                                        parts,
-                                        { title, part -> request(title, part, output) },
-                                        rows,
-                                        free,
-                                        output,
-                                    )
-                                }
-                            }
-                        saving =
-                            parts.indices.associate { index ->
-                                val title = parts[index].first
-                                title.id to (known.getValue(title.id) to parts.following(index))
-                            }
-                        plans.getValue(downloadQuality)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Couldn't check the episodes to save", e)
-                        SeasonSave.Failed(name, wholeShow, downloadQuality)
-                    }
-            }
-    }
-
-    fun closeSeasonSave() {
-        seasonCheck?.cancel()
-        plans = emptyMap()
-        saving = emptyMap()
-        seasonSave = null
-    }
-
-    /** Queues [episodes] in order as one batch. Repeating it adds nothing already queued or saved. */
-    fun saveSeason(episodes: List<Pair<Title, MediaPart>>) {
-        val output = (seasonSave as? SeasonSave.Plan)?.quality ?: return
-        if (starting || episodes.isEmpty()) return
-        starting = true
-        downloadError = false
-        val known = saving
-        closeSeasonSave()
-        viewModelScope.launch {
-            try {
-                readPoster()
-                downloads.startAll(
-                    episodes.map { (title, part) ->
-                        val (details, next) = known[title.id] ?: (null to null)
-                        request(title, part, output) to snapshot(title, part, details, next)
-                    },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Couldn't queue the episodes", e)
-                downloadError = true
-            } finally {
-                starting = false
-            }
-        }
+        ready.toSave(quality) { server.children(it.id) }?.let { saver.check(it, downloadQuality) }
     }
 
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
@@ -475,6 +292,14 @@ internal class DetailsModel(
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't refresh progress", e)
         }
+    }
+
+    suspend fun rate(
+        title: Title,
+        stars: Int?,
+    ) {
+        withContext(Dispatchers.IO) { server.rate(title, stars) }
+        refresh()
     }
 
     suspend fun check(manual: Boolean) {
@@ -740,6 +565,7 @@ fun DetailsRoute(
     server: PlexServer,
     titleId: String,
     downloads: Downloads,
+    saves: SaveSource,
     /** Also hands over the details this page read for the title, so the player needn't read them again. */
     onPlay: (titleId: String, partId: String, startMs: Long, resolved: TitleDetails?) -> Unit,
     onOpenTitle: (Title) -> Unit,
@@ -756,15 +582,22 @@ fun DetailsRoute(
     onPlayExtra: (extraId: String) -> Unit = {},
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
+    onShuffle: ((Title) -> Unit)? = null,
+    /** Opens the player paused on its subtitle search. */
+    onFindSubtitles: ((titleId: String, partId: String, startMs: Long, resolved: TitleDetails?) -> Unit)? = null,
+    /** Shows the libraries, to leave this title for another one. */
+    onLibraries: (() -> Unit)? = null,
     /** The card that opened this page. Its artwork shows while the details load. */
     preview: Title? = null,
 ) {
     val serverId = server.storageId
     val model =
         viewModel(key = "details:${System.identityHashCode(server)}:$titleId") {
-            DetailsModel(server, titleId, downloads, serverId, season)
+            DetailsModel(server, titleId, downloads, saves, season)
         }
     val restore = remember(model) { model.returnCredit }
+    val app = LocalContext.current.applicationContext
+    val look = remember(serverId) { DetailsLook(app, serverId) }
     val remote = !touch()
     var restoreExtra by remember(model) { mutableStateOf(model.returnExtra) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -777,6 +610,10 @@ fun DetailsRoute(
         }
     }
     LaunchedEffect(model) { model.enter() }
+    LifecycleResumeEffect(model) {
+        val job = lifecycleScope.launch { downloads.refreshPlaces() }
+        onPauseOrDispose { job.cancel() }
+    }
     val watchlist =
         (model.state as? DetailsState.Ready)?.details?.watchlistId?.let { id ->
             val list =
@@ -792,7 +629,10 @@ fun DetailsRoute(
     (model.state as? DetailsState.Ready)
         ?.takeIf { it.details.title.kind !is TitleKind.Show || it.episodes != null }
         ?.let { ready -> LaunchedEffect(more) { more.load(ready.details.title.kind) } }
-    val rows by model.rows.collectAsState(emptyList())
+    val rows by downloads.all.collectAsState(emptyList())
+    val target by downloads.target.collectAsState()
+    val save by model.saver.state.collectAsState()
+    val notStarted by model.saver.failed.collectAsState()
     val context = LocalContext.current
     var info by remember(titleId) { mutableStateOf(false) }
 
@@ -802,10 +642,13 @@ fun DetailsRoute(
     ): DownloadState? {
         val title = (model.state as? DetailsState.Ready)?.details?.cut(part.titleId)?.title ?: return null
         if ((part.size ?: 0) <= 0) return null
-        val key = model.request(title, part, output)
+        val key = title.saved(serverId, part, output)
         return rows.lastOrNull { it.part == key }?.state
     }
     val loaded = (model.state as? DetailsState.Ready)?.details?.title
+    if (loaded?.kind is TitleKind.Show && DetailsOption.Theme in look.options) {
+        ThemeMusic(loaded.id, server.calls) { server.themeMusic(loaded.id) }
+    }
     // The card's poster is in memory, so colour the page from it rather than wait for the details.
     val poster = (preview?.poster ?: loaded?.poster)?.let { server.artworkUrl(it, 288, 432).toString() }
     val posterImage = rememberPosterImage(poster)
@@ -856,8 +699,9 @@ fun DetailsRoute(
                     still = { episode -> episode.still?.let { server.artworkUrl(it, 448, 252).toString() } },
                     returnTo = model.returnTo,
                     mark = { marking = it },
-                    save = { model.checkSeason(quality, it, downloadQuality) },
+                    save = { model.checkSeason(quality, downloadQuality) },
                     openShow = onOpenShow,
+                    shuffle = onShuffle,
                 ),
                 pickVersion,
                 onPickVersion,
@@ -871,7 +715,21 @@ fun DetailsRoute(
                         (model.state as? DetailsState.Ready)?.let { more.load(it.details.title.kind, force = true) }
                     },
                 onMark = { marking = it },
+                onFindSubtitles =
+                    onFindSubtitles?.let { find ->
+                        { part, offset ->
+                            val details = (model.state as? DetailsState.Ready)?.details
+                            find(part.titleId ?: titleId, part.id, offset, details)
+                        }
+                    },
+                onRate = model::rate,
+                onLibraries = onLibraries,
+                groups = server.groupEditor,
                 preview = preview,
+                storage = target.choice,
+                onStorage = downloads::choosePlace,
+                options = look.options,
+                onOption = look::toggle,
                 restoringExtra = extraIndex >= 0,
                 rows = {
                     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -903,22 +761,8 @@ fun DetailsRoute(
             ) { title ->
                 HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }
-            model.seasonSave?.let { save ->
-                PlayerDialog(onDismissRequest = model::closeSeasonSave) {
-                    SeasonSaveChoices(
-                        save,
-                        model::closeSeasonSave,
-                        model::saveSeason,
-                        { failed -> model.checkSeason(quality, failed.wholeShow, failed.quality) },
-                        {
-                            val output = (save as? SeasonSave.Plan)?.quality ?: downloadQuality
-                            model.checkSeason(quality, true, output)
-                        }.takeIf { model.wholeShowOffered },
-                        model::selectQuality,
-                    )
-                }
-            }
-            if (model.downloadError) PlayerText("Couldn’t start the download", Modifier.padding(32.dp))
+            save?.let { SaveDialog(it, model.saver) }
+            if (notStarted) PlayerText("Couldn’t start the download", Modifier.padding(32.dp))
             if (model.playError) PlayerText("Couldn’t play this episode", Modifier.padding(32.dp))
         }
     }
@@ -944,14 +788,29 @@ internal fun DetailsScreen(
     watchlist: ButtonAction? = null,
     refresh: ButtonAction = ButtonAction("Refresh title", {}, PlayerIcons.Refresh, iconOnly = true),
     onMark: (Title) -> Unit = {},
+    /** Opens a file at an offset on the subtitle search. Null where the player can't search. */
+    onFindSubtitles: ((MediaPart, Long) -> Unit)? = null,
+    /** Saves the viewer's own stars, or takes them away. Null on a server without them. */
+    onRate: (suspend (Title, stars: Int?) -> Unit)? = null,
+    onLibraries: (() -> Unit)? = null,
+    /** The server's playlists and collections. Null while offline. */
+    groups: GroupEditor? = null,
     allowDownload: Boolean = true,
-    /** The files this viewer may save, only as they are. Null when any file can be saved in any quality. */
+    /** The files this viewer may save. Null when they may save any. */
     originals: List<MediaPart>? = null,
+    /** Whether the server makes smaller copies, so there is a quality to choose. */
+    converts: Boolean = true,
     /** The card that opened the page. Its name and artwork fill the hero while the details load. */
     preview: Title? = null,
+    /** Where a download goes. Null while there is only one place. */
+    storage: StorageChoice? = null,
+    onStorage: (Int) -> Unit = {},
     restoringExtra: Boolean = false,
     partyStatus: (@Composable (Title) -> Unit)? = null,
     onTogether: ((Title) -> Unit)? = null,
+    /** What this viewer adds to the page or keeps off it. */
+    options: Set<DetailsOption> = emptySet(),
+    onOption: (DetailsOption) -> Unit = {},
     /** Full-width rows below the actions and any episodes, on both TV and touch. */
     rows: @Composable () -> Unit = {},
     artwork: @Composable (Title) -> Unit,
@@ -971,8 +830,16 @@ internal fun DetailsScreen(
         }
     }
     val loading = state == DetailsState.Loading && preview != null
+    var revealed by rememberSaveable { mutableStateOf(false) }
+    val hides = DetailsOption.HideUnwatched in options && !revealed
+
+    fun Title.shown() = if (hides) veiled() else this
     // One page before and after the details arrive, so the artwork, scroll and Back button carry on.
-    val page = if (loading) DetailsState.Ready(TitleDetails(preview.asOpened(), emptyList())) else state
+    val page =
+        when (val opened = if (loading) DetailsState.Ready(TitleDetails(preview.asOpened(), emptyList())) else state) {
+            is DetailsState.Ready -> opened.copy(episodes = opened.episodes?.map { it.shown() })
+            else -> opened
+        }
     val fade by fadeWhenReady(!loading)
     PlayerBackground {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1003,7 +870,7 @@ internal fun DetailsScreen(
                         PlayerDialog(onDismissRequest = { picker = null }) {
                             VersionChoices(page.details, preferred, action, downloadState, {
                                 picker = null
-                            }, downloadQuality, originals) { choice, output ->
+                            }, downloadQuality, originals, converts, storage, onStorage) { choice, output ->
                                 picker = null
                                 val cut = page.details.cut(choice.titleId).title
                                 when (action) {
@@ -1022,6 +889,11 @@ internal fun DetailsScreen(
 
                                     VersionAction.Together -> {
                                         onTogether?.invoke(cut)
+                                    }
+
+                                    VersionAction.Subtitles -> {
+                                        val place = cut.offsetMs.coerceIn(0, cut.durationMs.coerceAtLeast(0))
+                                        onFindSubtitles?.invoke(choice, place)
                                     }
                                 }
                             }
@@ -1042,6 +914,18 @@ internal fun DetailsScreen(
                     val play = remember { FocusRequester() }
                     val showLink = remember { FocusRequester() }
                     val show = title.kind is TitleKind.Show
+                    var customising by remember(title.id) { mutableStateOf(false) }
+                    if (customising) {
+                        PlayerDialog(onDismissRequest = { customising = false }) {
+                            CustomiseDetails(options, onOption) { customising = false }
+                        }
+                    }
+                    var rating by remember(title.id) { mutableStateOf(false) }
+                    if (rating && onRate != null) {
+                        RateTitle(title.name, page.details.stars, { onRate(title, it) }) { rating = false }
+                    }
+                    var adding by remember(title.id) { mutableStateOf(false) }
+                    if (adding && groups != null) AddToGroup(title, groups) { adding = false }
                     var more by remember(title.id) { mutableStateOf(false) }
                     if (more) {
                         val choices =
@@ -1060,9 +944,40 @@ internal fun DetailsScreen(
                                     }
                                     add(ButtonAction("Start over", restart, PlayerIcons.StartOver))
                                 }
+                                if (part != null && onFindSubtitles != null) {
+                                    val find = {
+                                        if (preferred == null) {
+                                            picker = VersionAction.Subtitles
+                                        } else {
+                                            onFindSubtitles(preferred, offset)
+                                        }
+                                    }
+                                    add(ButtonAction("Find subtitles", find, PlayerIcons.Subtitles, cue = Cue.Open))
+                                }
+                                episodes.shuffle?.takeIf { show && page.upNext != null }?.let { shuffle ->
+                                    add(ButtonAction("Shuffle episodes", { shuffle(title) }, PlayerIcons.Shuffle))
+                                }
                                 val mark = if (title.watched) "Mark unwatched" else "Mark watched"
                                 add(ButtonAction(mark, { onMark(title) }, title.watchIcon, cue = Cue.Open))
+                                if (onRate != null) {
+                                    val stars = page.details.stars
+                                    val name = stars?.let { "Your rating: ${stars(it)}" } ?: "Rate"
+                                    val icon = if (stars == null) PlayerIcons.StarOutline else PlayerIcons.Star
+                                    add(ButtonAction(name, { rating = true }, icon, cue = Cue.Open))
+                                }
+                                if (groups != null) {
+                                    add(ButtonAction("Add to…", { adding = true }, PlayerIcons.Add, cue = Cue.Open))
+                                }
                                 add(refresh)
+                                if (hides && (title.unseen || page.episodes.orEmpty().any { it.unseen })) {
+                                    val reveal = { revealed = true }
+                                    add(ButtonAction("Show pictures and plots", reveal, PlayerIcons.ShowPassword))
+                                }
+                                if (onLibraries != null) {
+                                    add(ButtonAction("Libraries", onLibraries, PlayerIcons.Library, cue = Cue.Open))
+                                }
+                                val look = { customising = true }
+                                add(ButtonAction("Customise Details", look, PlayerIcons.Appearance, cue = Cue.Open))
                             }
                         TitleActions(title, serverId, choices) { more = false }
                     }
@@ -1127,12 +1042,13 @@ internal fun DetailsScreen(
                                                 is DownloadState.WaitingForUnmetered -> "Waiting for unmetered network"
                                                 is DownloadState.Downloading -> "Downloading"
                                                 DownloadState.Verifying -> "Verifying"
+                                                is DownloadState.Paused -> "Download paused"
                                                 is DownloadState.Ready -> "Downloaded"
                                                 is DownloadState.Failed -> "Retry download"
                                                 DownloadState.Unavailable -> "Unavailable"
                                             },
                                             {
-                                                if (originals != null) {
+                                                if (!converts && (storage == null || download.started)) {
                                                     onDownload(sourceTitle, source, DownloadQuality.Original)
                                                 } else {
                                                     picker = VersionAction.Download
@@ -1152,6 +1068,10 @@ internal fun DetailsScreen(
                                                             download.bytes.toFloat() /
                                                                 downloadSize
                                                         ).coerceIn(0f, 1f)
+                                                    }
+
+                                                    is DownloadState.Paused -> {
+                                                        (download.bytes.toFloat() / downloadSize).coerceIn(0f, 1f)
                                                     }
 
                                                     DownloadState.Queued, DownloadState.Verifying -> {
@@ -1202,7 +1122,13 @@ internal fun DetailsScreen(
                             }
                         }
                     if (info) {
-                        Popover { MediaInfo(page.details, part, screenOutput) { showInfo(false) } }
+                        Popover {
+                            MediaInfo(
+                                page.details.copy(title = title.shown()),
+                                part,
+                                screenOutput,
+                            ) { showInfo(false) }
+                        }
                         return@Box
                     }
                     val header: @Composable () -> Unit = {
@@ -1210,7 +1136,7 @@ internal fun DetailsScreen(
                             artwork = {
                                 // A card without a backdrop may yet get one, so keep its poster blurred until then.
                                 val unsure = loading && title.backdrop == null && title.still == null
-                                artwork(if (unsure) title.copy(poster = null) else title)
+                                artwork(title.shown().let { if (unsure) it.copy(poster = null) else it })
                             },
                             top = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1223,7 +1149,14 @@ internal fun DetailsScreen(
                             },
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Heading(page, part, loading, { fade }) { showInfo(true) }
+                                Heading(
+                                    page,
+                                    part,
+                                    loading,
+                                    { fade },
+                                    title.shown().summary,
+                                    options,
+                                ) { showInfo(true) }
                                 if (!loading) partyStatus?.invoke(page.upNext ?: title)
                                 if (loading && !touch()) {
                                     // Hold the buttons' place, so the name above stays still when they arrive.
@@ -1396,6 +1329,8 @@ private fun Heading(
     part: MediaPart?,
     loading: Boolean,
     fade: () -> Float,
+    summary: String?,
+    options: Set<DetailsOption>,
     onInfo: () -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val title = state.details.title
@@ -1407,6 +1342,17 @@ private fun Heading(
     PlayerText(title.name, style = type, maxLines = 2)
     val meta = facts(state.details).joinToString(" · ")
     if (meta.isNotEmpty()) PlayerText(meta, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
+    val rating =
+        state.details.ratings
+            .firstOrNull()
+            .takeIf { DetailsOption.Rating in options }
+    val format = part?.badges().takeIf { DetailsOption.Format in options }
+    val extras = listOfNotNull(rating?.label(), format?.joinToString(" · ")).filter { it.isNotEmpty() }
+    if (extras.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            extras.forEach { PlayerText(it, color = PlayerTheme.colors.primary) }
+        }
+    }
     val resume = state.upNext ?: title
     ResumeLine(resume.offsetMs, resume.durationMs, Modifier.widthIn(max = 336.dp))
     if (!loading && part == null && title.kind !is TitleKind.Show) {
@@ -1417,7 +1363,7 @@ private fun Heading(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        title.summary?.let { PlayerText(it, Modifier.weight(1f, fill = false), maxLines = 2) }
+        summary?.let { PlayerText(it, Modifier.weight(1f, fill = false), maxLines = 2) }
         if (loading) {
             Spacer(Modifier.size(48.dp))
         } else {
@@ -1690,7 +1636,7 @@ private fun SeasonActions(
                 add(ButtonAction("Mark ${season.name} $status", { mark(season) }, season.watchIcon, cue = Cue.Open))
             }
             actions.save?.let { save ->
-                add(ButtonAction("Download ${season.name}", { save(false) }, PlayerIcons.Download, cue = Cue.Open))
+                add(ButtonAction("Download ${season.name}", save, PlayerIcons.Download, cue = Cue.Open))
             }
         }
     MoreActions("$show · ${season.name}", choices, dismissLabel = "Cancel", close = close)
@@ -1753,7 +1699,7 @@ private fun SeasonRow(
                 ToolbarButton(
                     PlayerIcons.Download,
                     null,
-                    { actions.save(false) },
+                    actions.save,
                     if (state.seasons.size == 1) focus else Modifier,
                 )
             }
@@ -1763,12 +1709,32 @@ private fun SeasonRow(
 
 private val StillWidth = 128.dp
 
+/** The episode's picture, or its number where there is none to show. */
+@Composable
+private fun EpisodeStill(
+    still: String?,
+    number: Int?,
+) {
+    if (still != null) {
+        AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    } else if (number != null) {
+        Box(
+            // The name beside it says the number too.
+            Modifier.fillMaxSize().background(PlayerTheme.colors.surfaceContainerHigh).clearAndSetSemantics {},
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerText("$number", style = PlayerTheme.type.headline, color = PlayerTheme.colors.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun EpisodeRow(
     episode: Title,
     actions: Episodes,
     modifier: Modifier = Modifier,
 ) {
+    val number = (episode.kind as? TitleKind.Episode)?.episode
     WideRow({ actions.open(episode) }, modifier, onLongClick = { actions.play(episode) }, cue = Cue.Open) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
@@ -1778,12 +1744,9 @@ private fun EpisodeRow(
                     .clip(RoundedCornerShape(8.dp))
                     .background(PlayerTheme.colors.primaryContainer),
             ) {
-                actions.still(episode)?.let {
-                    AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                }
+                EpisodeStill(actions.still(episode), number)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val number = (episode.kind as? TitleKind.Episode)?.episode
                 PlayerText(
                     listOfNotNull(number?.let { "$it." }, episode.name).joinToString(" "),
                     style = PlayerTheme.type.label,
@@ -1846,24 +1809,17 @@ internal class Episodes(
     val returnTo: String? = null,
     val mark: ((Title) -> Unit)? = {},
     /** Saves the chosen season, or every season when true. */
-    val save: ((wholeShow: Boolean) -> Unit)? = {},
+    val save: (() -> Unit)? = {},
     /** Opens the show an episode belongs to. */
     val openShow: (Destination.Details) -> Unit = {},
+    /** Plays a show's episodes in a random order. */
+    val shuffle: ((Title) -> Unit)? = null,
 )
 
-private enum class VersionAction { Play, StartOver, Download, Together }
+/** Already saved or on its way, so there is nothing to choose. */
+private val DownloadState?.started get() = this != null && this !is DownloadState.Failed
 
-@Composable
-private fun DownloadChoices(
-    selected: DownloadQuality,
-    select: (DownloadQuality) -> Unit,
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DownloadQuality.entries.forEach { quality ->
-            FilterChip(quality.label, quality == selected, { select(quality) }, horizontalPadding = 10.dp)
-        }
-    }
-}
+private enum class VersionAction { Play, StartOver, Download, Together, Subtitles }
 
 @Composable
 private fun VersionChoices(
@@ -1874,6 +1830,9 @@ private fun VersionChoices(
     close: () -> Unit,
     default: DownloadQuality,
     originals: List<MediaPart>?,
+    converts: Boolean = true,
+    storage: StorageChoice? = null,
+    onStorage: (Int) -> Unit = {},
     choose: (MediaPart, DownloadQuality) -> Unit,
 ) {
     var output by remember(default) { mutableStateOf(default) }
@@ -1896,11 +1855,13 @@ private fun VersionChoices(
         when (action) {
             VersionAction.Download -> "Download"
             VersionAction.Together -> "Watch Together"
+            VersionAction.Subtitles -> "Find subtitles"
             else -> "Play version"
         }
     DialogPanel(name, Modifier.widthIn(max = 560.dp)) {
-        if (action == VersionAction.Download && originals == null) {
-            DownloadChoices(output) { output = it }
+        if (action == VersionAction.Download) storage?.let { StorageChips(it, onStorage) }
+        if (action == VersionAction.Download && converts) {
+            QualityChips(output, { output = it })
             if (output != DownloadQuality.Original) {
                 val estimate = if (durationMs > 0) " · about ${gigabytes(output.estimate(durationMs, 0))}" else ""
                 PlayerText("Download: up to ${output.label}$estimate")
@@ -1918,7 +1879,7 @@ private fun VersionChoices(
                     action != VersionAction.Download ||
                         (
                             (part.size ?: 0) > 0 && originals?.contains(part) != false &&
-                                downloadState(part, output)?.let { it !is DownloadState.Failed } != true
+                                !downloadState(part, output).started
                         )
                 )
         val first =
@@ -1946,7 +1907,9 @@ private fun VersionChoices(
             if (part == null) {
                 PlayerText("$label · Multi-part original")
             } else if (!available(part)) {
-                PlayerText("$label · Download unavailable or already added")
+                val split = part.rest.isNotEmpty()
+                val reason = if (split) "Can’t download a split film" else "Download unavailable or already added"
+                PlayerText("$label · $reason")
             } else {
                 val row = Modifier.fillMaxWidth()
                 WideRow({ choose(part, output) }, if (i == first) row.focusRequester(focus) else row) {
@@ -1991,144 +1954,6 @@ private fun VersionChoices(
         LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }
-
-/** Confirms saving a season or show: the episodes and space it needs, or why it can't start. */
-@Composable
-private fun SeasonSaveChoices(
-    save: SeasonSave,
-    close: () -> Unit,
-    start: (List<Pair<Title, MediaPart>>) -> Unit,
-    retry: (SeasonSave.Failed) -> Unit,
-    wholeShow: (() -> Unit)? = null,
-    selectQuality: (DownloadQuality) -> Unit,
-) {
-    DialogPanel("Download ${save.name}") {
-        val focus = remember { FocusRequester() }
-        var action: ButtonAction? = null
-        when (save) {
-            is SeasonSave.Checking -> {
-                val total = save.total
-                if (total != null && total > 0) {
-                    PlayerText("Checking ${save.checked} of $total episodes", style = PlayerTheme.type.readout)
-                    MediaProgress(save.checked.toFloat() / total, active = true)
-                } else {
-                    PlayerText("Checking episodes")
-                }
-            }
-
-            is SeasonSave.Failed -> {
-                PlayerText("Couldn’t check the episodes")
-                action = ButtonAction("Retry", { retry(save) }, primary = true)
-            }
-
-            is SeasonSave.Plan -> {
-                DownloadChoices(save.quality, selectQuality)
-                val skipped =
-                    listOfNotNull(
-                        save.saved.takeIf { it > 0 }?.let { "$it already saved" },
-                        save.noOriginal.takeIf { it > 0 }?.let { "$it without a single-file original" },
-                    )
-                if (save.missing.isEmpty()) {
-                    PlayerText(if (save.saved > 0) "Every episode is saved or queued" else "No episodes to save")
-                } else {
-                    val estimate = if (save.quality == DownloadQuality.Original) "" else " · estimated"
-                    PlayerText(
-                        episodesAndSize(save.missing.size, save.neededBytes) + estimate,
-                        style = PlayerTheme.type.title,
-                    )
-                    val free = save.freeBytes
-                    if (free != null) EpisodeCapacity(save)
-                    val originals = save.missing.sumOf { requireNotNull(it.second.size) }
-                    if (originals <
-                        save.neededBytes
-                    ) {
-                        PlayerText("Originals take less space · ${gigabytes(originals)}")
-                    }
-                    PlayerText(
-                        (
-                            listOf(
-                                when {
-                                    free == null -> "Storage unavailable"
-                                    save.fits -> "${gigabytes(free - save.neededBytes)} left after"
-                                    else -> "${gigabytes(free.coerceAtLeast(0))} free on this device"
-                                },
-                            ) + fittingLine(save) + skipped
-                        ).joinToString(" · "),
-                        color = PlayerTheme.colors.onSurfaceVariant,
-                    )
-                    val fitting = save.fitting
-                    if (fitting.isNotEmpty()) {
-                        val label =
-                            if (save.fits) {
-                                "Download ${fitting.size}"
-                            } else {
-                                "Download ${fitting.size} that fit"
-                            }
-                        action = ButtonAction(label, { start(fitting) }, PlayerIcons.Download, primary = true)
-                    }
-                }
-                if (save.missing.isEmpty() && skipped.isNotEmpty()) {
-                    PlayerText(skipped.joinToString(" · "), color = PlayerTheme.colors.onSurfaceVariant)
-                }
-            }
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            action?.let { PlayerButton(it, Modifier.focusRequester(focus)) }
-            wholeShow?.let { PlayerButton(ButtonAction("Whole show", it)) }
-            PlayerButton(
-                ButtonAction(if (action == null && save is SeasonSave.Plan) "Done" else "Back", close, cue = Cue.Back),
-                if (action == null) Modifier.focusRequester(focus) else Modifier,
-            )
-        }
-        // Focus moves to the main action once the check finishes.
-        LaunchedEffect(save::class, action != null) { focus.requestFocus() }
-    }
-}
-
-/** One segment per episode in queue order, or a continuous track when the gaps wouldn't fit. */
-@Composable
-private fun EpisodeCapacity(save: SeasonSave.Plan) {
-    val fit = PlayerTheme.colors.primary
-    val rest = PlayerTheme.colors.onSurface.copy(alpha = 0.22f)
-    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
-        val count = save.missing.size
-        val step = size.width / count
-        if (step < 5.dp.toPx()) {
-            val radius = CornerRadius(size.height / 2)
-            val filled = step * save.fitting.size
-            if (filled > 0f) drawRoundRect(fit, size = Size(filled, size.height), cornerRadius = radius)
-            val start = if (filled == 0f) 0f else filled + 2.dp.toPx()
-            if (start < size.width) {
-                drawRoundRect(rest, Offset(start, 0f), Size(size.width - start, size.height), radius)
-            }
-        } else {
-            val width = step - 2.dp.toPx()
-            repeat(count) { i ->
-                drawRoundRect(
-                    if (i < save.fitting.size) fit else rest,
-                    Offset(step * i, 0f),
-                    Size(width, size.height),
-                    CornerRadius(3.dp.toPx()),
-                )
-            }
-        }
-    }
-}
-
-/** When the whole set doesn't fit, how many of its first episodes do and their size. */
-private fun fittingLine(save: SeasonSave.Plan): List<String> =
-    save.fitting
-        .takeIf { !save.fits && it.isNotEmpty() }
-        ?.let { listOf("the first ${it.size} take ${gigabytes(it.sumOf(save::bytes))}") }
-        .orEmpty()
-
-private fun episodesAndSize(
-    count: Int,
-    bytes: Long,
-) = "$count episode${if (count == 1) "" else "s"} · ${gigabytes(bytes)}"
 
 private fun minutes(ms: Long) = "${ms / 60_000} min"
 
@@ -2229,7 +2054,8 @@ private fun EpisodeCard(
     modifier: Modifier = Modifier,
     focusModifier: Modifier = Modifier,
 ) {
-    // A name too long for the card scrolls round while the card has focus.
+    // A name too long for two lines scrolls round while the card has focus.
+    var tooLong by remember(episode.name) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val number = (episode.kind as? TitleKind.Episode)?.episode
     val name = listOfNotNull(number?.let { "$it." }, episode.name).joinToString(" ")
@@ -2248,18 +2074,17 @@ private fun EpisodeCard(
             aspectRatio = 16f / 9f,
         ) {
             Box(Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer)) {
-                if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                EpisodeStill(still, number)
             }
         }
         // The card says both lines.
         val visual = Modifier.clearAndSetSemantics {}
-        PlayerText(
-            name,
-            visual.padding(top = 8.dp),
-            style = PlayerTheme.type.label,
-            marquee = focused,
-            maxLines = 1,
-        )
+        val style = PlayerTheme.type.label
+        // It scrolls on one line, in the room of the two it had.
+        val held = with(LocalDensity.current) { if (tooLong) style.lineHeight.toDp() * 2 else 0.dp }
+        Box(visual.padding(top = 8.dp).heightIn(min = held)) {
+            PlayerText(name, style = style, marquee = focused && tooLong, maxLines = 2, onOverflow = { tooLong = it })
+        }
         PlayerText(
             progress,
             visual,
@@ -2696,24 +2521,6 @@ private val exampleShow =
             },
     )
 
-private fun examplePlan(
-    count: Int,
-    free: Long?,
-    saved: Int = 0,
-) = SeasonSave.Plan(
-    "Season 1",
-    (1..count).map { Title("e$it", "Episode $it", 2_520_000, 0) to MediaPart("$it", "", 4_230_000_000, emptyList()) },
-    saved,
-    0,
-    free,
-)
-
-@Composable
-private fun SaveExample(save: SeasonSave) =
-    DialogPreview {
-        SeasonSaveChoices(save, {}, {}, {}, {}.takeIf { save is SeasonSave.Plan && save.missing.isNotEmpty() }) {}
-    }
-
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun DetailsShow() = Example(exampleShow)
@@ -2735,30 +2542,6 @@ private fun DetailsShowUpNext() = Example(exampleUpNext)
 @Composable
 private fun DetailsShowUpNextPhone() = Example(exampleUpNext, input = Input.Touch)
 
-@Preview(widthDp = 560, heightDp = 260)
-@Composable
-private fun SaveChecking() = SaveExample(SeasonSave.Checking("Season 1", 9, 23))
-
-@Preview(widthDp = 560, heightDp = 260)
-@Composable
-private fun SaveFailed() = SaveExample(SeasonSave.Failed("Season 1", false, DownloadQuality.Original))
-
-@Preview(widthDp = 560, heightDp = 260)
-@Composable
-private fun SaveFits() = SaveExample(examplePlan(15, 210_000_000_000, saved = 8))
-
-@Preview(widthDp = 360, heightDp = 360)
-@Composable
-private fun SaveConverted() = SaveExample(examplePlan(15, 58_400_000_000).copy(quality = DownloadQuality.FullHD))
-
-@Preview(widthDp = 560, heightDp = 260)
-@Composable
-private fun SaveTooBig() = SaveExample(examplePlan(23, 58_400_000_000))
-
-@Preview(widthDp = 560, heightDp = 260)
-@Composable
-private fun SaveAllSaved() = SaveExample(examplePlan(0, 210_000_000_000, saved = 23))
-
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun DetailsOneSeason() = Example(exampleShow.copy(seasons = exampleShow.seasons.take(1)))
@@ -2777,14 +2560,3 @@ private fun DetailsEpisodeFoldOpen() = Example(episodeExample, input = Input.Tou
 
 /** The still behind the title block. */
 internal val Title.heroArt get() = backdrop ?: still ?: poster
-
-/** Something a download can be saved without, such as its markers; a failed lookup leaves it out. */
-internal inline fun <T> optional(read: () -> T): T? =
-    try {
-        read()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "Saving a download without some offline details", e)
-        null
-    }

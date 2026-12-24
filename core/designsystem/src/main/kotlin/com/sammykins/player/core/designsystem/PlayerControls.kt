@@ -258,14 +258,16 @@ fun SkipTimeline(
     playing: Boolean,
     marks: List<Float>,
     modifier: Modifier = Modifier,
+    start: String = time(position),
+    end: String = "${time(duration - position + 999)} left",
 ) {
     val at = position.toFloat() / duration.coerceAtLeast(1)
     Column(modifier.padding(bottom = 76.dp).clearAndSetSemantics {}) {
         // An empty preview keeps the playhead showing without focus.
         Timeline(at, at, playing, marks, {}, Modifier.fillMaxWidth().focusProperties { canFocus = false }, preview = {})
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            PlayerText(time(position), style = PlayerTheme.type.readout)
-            PlayerText("${time(duration - position + 999)} left", style = PlayerTheme.type.readout)
+            PlayerText(start, style = PlayerTheme.type.readout)
+            PlayerText(end, style = PlayerTheme.type.readout)
         }
     }
 }

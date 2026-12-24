@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.playback.PlaybackState
 import java.util.UUID
 
@@ -34,9 +35,10 @@ class PlayerPictureInPicture(
 
     internal fun attach(
         dismiss: () -> Unit,
+        cues: PlaybackCues = PlaybackCues(),
         command: (Action) -> Unit,
     ): () -> Unit {
-        val playback = Session(dismiss, command)
+        val playback = Session(dismiss, cues, command)
         session = playback
         ContextCompat.registerReceiver(
             activity,
@@ -131,6 +133,7 @@ class PlayerPictureInPicture(
 
     private inner class Session(
         val dismiss: () -> Unit,
+        private val cues: PlaybackCues,
         private val command: (Action) -> Unit,
     ) {
         val intentAction = "${activity.packageName}.pip.${UUID.randomUUID()}"
@@ -158,17 +161,22 @@ class PlayerPictureInPicture(
                         PendingIntent.FLAG_IMMUTABLE,
                     )
                 }
-            return RemoteAction(Icon.createWithResource(activity, action.icon), action.label, action.label, pending)
+            val label =
+                when (action) {
+                    Action.Back -> "Skip back ${cues.skipBack.seconds} seconds"
+                    Action.Forward -> "Skip forward ${cues.skipForward.seconds} seconds"
+                    Action.Play, Action.Pause -> action.name
+                }
+            return RemoteAction(Icon.createWithResource(activity, action.icon), label, label, pending)
         }
     }
 
     internal enum class Action(
         val icon: Int,
-        val label: String,
     ) {
-        Back(android.R.drawable.ic_media_rew, "Skip back 10 seconds"),
-        Play(android.R.drawable.ic_media_play, "Play"),
-        Pause(android.R.drawable.ic_media_pause, "Pause"),
-        Forward(android.R.drawable.ic_media_ff, "Skip forward 10 seconds"),
+        Back(android.R.drawable.ic_media_rew),
+        Play(android.R.drawable.ic_media_play),
+        Pause(android.R.drawable.ic_media_pause),
+        Forward(android.R.drawable.ic_media_ff),
     }
 }

@@ -46,13 +46,19 @@ import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.EpisodeAutoplay
+import com.sammykins.player.model.FilmTrailers
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Resolution
+import com.sammykins.player.model.ResumeRewind
+import com.sammykins.player.model.SkipLength
+import com.sammykins.player.model.StillWatching
 import com.sammykins.player.model.StreamConversion
+import com.sammykins.player.playback.DialogueBoost
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
+import com.sammykins.player.playback.PictureFit
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.SubtitleMode
@@ -103,6 +109,12 @@ internal fun PlaybackSection(
         ::languageOptions,
         { if (it == null) "Original language" else languageName(it) },
     ) { onLanguages(languages.copy(audio = it)) }
+    Picker("Dialogue boost", playback.dialogue, { DialogueBoost.entries }, { it.name }) {
+        onPlayback(playback.copy(dialogue = it))
+    }
+    Picker("Picture size", playback.pictureFit, { PictureFit.entries }, { it.name }) {
+        onPlayback(playback.copy(pictureFit = it))
+    }
     ToggleRow("Match frame rate", playback.matchFrameRate, {
         onPlayback(playback.copy(matchFrameRate = !playback.matchFrameRate))
     })
@@ -153,19 +165,54 @@ private fun languageOptions(): List<String?> = listOf(null) + LanguagePreference
 @Composable
 internal fun PlaybackCueRows(
     cues: PlaybackCues,
-    onAutoplay: (EpisodeAutoplay) -> Unit,
-    onIntroSkip: (MarkerSkip) -> Unit,
-    onCreditsSkip: (MarkerSkip) -> Unit,
+    onCues: (PlaybackCues) -> Unit,
     modifier: Modifier = Modifier,
     showMarkers: Boolean = true,
+    showTrailers: Boolean = false,
 ) {
     Picker("Episode autoplay", cues.autoplay, { EpisodeAutoplay.entries }, {
         it.seconds?.let { seconds -> "$seconds s" }
             ?: "Off"
-    }, onAutoplay)
+    }) { onCues(cues.copy(autoplay = it)) }
+    Picker("Ask “Still watching?”", cues.stillWatching, { StillWatching.entries }, {
+        when (it) {
+            StillWatching.Never -> "Never"
+            StillWatching.One -> "After 1 hour"
+            StillWatching.Two -> "After 2 hours"
+            StillWatching.Three -> "After 3 hours"
+        }
+    }) { onCues(cues.copy(stillWatching = it)) }
+    if (showTrailers) {
+        Picker("Trailers before films", cues.trailers, { FilmTrailers.entries }, {
+            if (it == FilmTrailers.Off) it.name else it.count.toString()
+        }) { onCues(cues.copy(trailers = it)) }
+    }
     if (!showMarkers) return
-    Picker("Skip intro", cues.intro, { MarkerSkip.entries }, { it.name }, onIntroSkip)
-    Box(modifier) { Picker("Skip credits", cues.credits, { MarkerSkip.entries }, { it.name }, onCreditsSkip) }
+    Picker("Skip intro", cues.intro, { MarkerSkip.entries }, { it.name }) { onCues(cues.copy(intro = it)) }
+    Box(modifier) {
+        Picker("Skip credits", cues.credits, { MarkerSkip.entries }, { it.name }) { onCues(cues.copy(credits = it)) }
+    }
+}
+
+@Composable
+internal fun ControlRows(
+    cues: PlaybackCues,
+    onCues: (PlaybackCues) -> Unit,
+) {
+    Picker("Skip back", cues.skipBack, { SkipLength.entries }, { "${it.seconds} s" }) {
+        onCues(cues.copy(skipBack = it))
+    }
+    Picker("Skip forward", cues.skipForward, { SkipLength.entries }, { "${it.seconds} s" }) {
+        onCues(cues.copy(skipForward = it))
+    }
+    Picker("Rewind on resume", cues.rewind, { ResumeRewind.entries }, {
+        if (it == ResumeRewind.Off) it.name else "${it.seconds} s"
+    }) { onCues(cues.copy(rewind = it)) }
+    if (touch()) {
+        ToggleRow("Swipe for brightness and volume", cues.swipeLevels, {
+            onCues(cues.copy(swipeLevels = !cues.swipeLevels))
+        })
+    }
 }
 
 @Composable

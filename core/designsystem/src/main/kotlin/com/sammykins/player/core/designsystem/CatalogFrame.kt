@@ -79,17 +79,21 @@ fun CatalogQueryField(
     onStartEditing: () -> Unit,
     onDoneEditing: () -> Unit,
     focusRequester: FocusRequester,
+    prompt: String,
     modifier: Modifier = Modifier,
-    provider: String = "Plex",
+    /** The keyboard's [action] key. [onDoneEditing] also runs when the viewer only moves away. */
+    onSearch: () -> Unit = onDoneEditing,
+    action: ImeAction = ImeAction.Search,
+    /** Higher than the panel it sits on, so its edges show. */
+    level: PanelLevel = PanelLevel.Default,
 ) {
-    val prompt = if (touch()) "Search $provider" else "Search $provider library"
     // Down from the text field ends editing and moves on to the results, once the field has turned back
     // into its row.
     var downRepeats by remember { mutableStateOf<Int?>(null) }
     val focusManager = LocalFocusManager.current
     val feedback = PlayerTheme.feedback
     if (editing) {
-        Panel(modifier.widthIn(max = 400.dp).fillMaxWidth(), shape = PanelShape.Pill) {
+        Panel(modifier.widthIn(max = 400.dp).fillMaxWidth(), level = level, shape = PanelShape.Pill) {
             val color = PlayerTheme.colors.onSurface
             BasicTextField(
                 value = query,
@@ -114,8 +118,8 @@ fun CatalogQueryField(
                 textStyle = PlayerTheme.type.bodyLarge.copy(color = color),
                 cursorBrush = SolidColor(color),
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onDoneEditing() }),
+                keyboardOptions = KeyboardOptions(imeAction = action),
+                keyboardActions = KeyboardActions { onSearch() },
                 decorationBox = { textField ->
                     Box {
                         if (query.isEmpty()) {

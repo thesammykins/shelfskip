@@ -42,6 +42,8 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.feature.collection.CollectionRoute
+import com.sammykins.player.feature.collection.GroupDownloads
+import com.sammykins.player.feature.collection.NextInQueue
 import com.sammykins.player.feature.details.DetailsRoute
 import com.sammykins.player.feature.downloads.DownloadsRoute
 import com.sammykins.player.feature.home.HomeRoute
@@ -52,6 +54,7 @@ import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.LibraryRoute
 import com.sammykins.player.feature.onboarding.OnboardingRoute
 import com.sammykins.player.feature.person.PersonRoute
+import com.sammykins.player.feature.person.SearchGroupRoute
 import com.sammykins.player.feature.player.PartyModel
 import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
@@ -64,6 +67,7 @@ import com.sammykins.player.feature.settings.SettingsRoute
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.SearchGroup
 import com.sammykins.player.model.Title
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.plex.HomeSnapshot
@@ -71,6 +75,7 @@ import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexShelf
 import com.sammykins.player.shared.HomeActions
 import com.sammykins.player.shared.PlaybackSystemBars
+import com.sammykins.player.shared.PlexSaves
 import com.sammykins.player.shared.SaveLibraries
 import com.sammykins.quest.spatial.HorizonRail
 import com.sammykins.quest.spatial.NowPlaying
@@ -106,6 +111,10 @@ private class Details(
 
 private class Group(
     val id: String,
+)
+
+private class Found(
+    val group: SearchGroup,
 )
 
 private class Person(
@@ -478,7 +487,28 @@ open class LibraryActivity : ComponentActivity() {
                     }
                     if (server != null) {
                         entry<Library> { LibraryRoute(server, tabs, 1, select, open, watched) }
-                        entry<Search> { SearchRoute(server, tabs, 2, select) { back.add(Details(it)) } }
+                        entry<Search> {
+                            SearchRoute(server, tabs, 2, select, {
+                                back.add(
+                                    if (it.kind ==
+                                        SearchGroup.Kind.Collection
+                                    ) {
+                                        Group(it.ids.single())
+                                    } else {
+                                        Found(it)
+                                    },
+                                )
+                            }) { back.add(Details(it)) }
+                        }
+                        entry<Found> { route ->
+                            SearchGroupRoute(
+                                route.group,
+                                "Plex",
+                                { server.titles(route.group) },
+                                { art, w, h -> server.artworkUrl(art, w, h).toString() },
+                                onBack = { back.remove(route) },
+                            ) { back.add(Details(it.id)) }
+                        }
                         entry<Watchlist> { WatchlistRoute(server, tabs, 4, select, open) }
                         entry<ShelfPage> { route ->
                             val shelf = remember(server) { PlexShelf(server) }
@@ -487,6 +517,7 @@ open class LibraryActivity : ComponentActivity() {
                                 Hub(route.id, route.name, emptyList()),
                                 tabs,
                                 select,
+                                homePreferences,
                             ) { _, it -> open(it) }
                         }
                         entry<PartyPage> {
@@ -534,6 +565,7 @@ open class LibraryActivity : ComponentActivity() {
                                 server,
                                 route.id,
                                 downloads,
+                                remember(server) { PlexSaves(server) },
                                 onPlay = {
                                     id,
                                     part,
@@ -581,17 +613,24 @@ open class LibraryActivity : ComponentActivity() {
                             }
                         }
                         entry<Group> { group ->
+                            val advance = remember(app.advance) { NextInQueue(null).takeIf { app.advance == group.id } }
                             CollectionRoute(
                                 server,
                                 group.id,
                                 settings.quality,
                                 open,
-                                onPlay = { id, part, ms, details ->
+                                onPlay = { id, part, ms, details, _ ->
                                     play(Video.Stream(server, id, PlayerStart(part, ms), details, group = group.id))
                                 },
-                                advance = app.advance == group.id,
+                                advance = advance,
                                 onAdvance = { app.advance = null },
                                 onBack = { back.remove(group) },
+                                downloads =
+                                    GroupDownloads(
+                                        downloads,
+                                        remember(server) { PlexSaves(server) },
+                                        settings.downloadQuality,
+                                    ),
                                 onPartyPlay =
                                     activeParty?.let { model ->
                                         { details, part, rest ->

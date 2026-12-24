@@ -20,6 +20,8 @@ data class Title(
     val completionMs: Long? = null,
     /** Present on a shared shelf only. Server calls always use the original [id]. */
     val source: CatalogSource? = null,
+    /** False for a Watchlist title this server doesn't have. Its [id] is Plex's own, and there is nothing to open. */
+    val available: Boolean = true,
 ) {
     val cardId: String get() = source?.let { "${it.storageId}:$id" } ?: id
 
@@ -104,31 +106,35 @@ sealed interface Destination {
 /** Where selecting this title goes. A season opens its show; a title of an unknown kind opens nothing. */
 val Title.destination: Destination?
     get() =
-        when (val kind = kind) {
-            is TitleKind.Movie, is TitleKind.Show, is TitleKind.Episode -> {
-                Destination.Details(
-                    id,
-                    sourceId = source?.storageId,
-                    preview = this,
-                )
-            }
+        if (!available) {
+            null
+        } else {
+            when (val kind = kind) {
+                is TitleKind.Movie, is TitleKind.Show, is TitleKind.Episode -> {
+                    Destination.Details(
+                        id,
+                        sourceId = source?.storageId,
+                        preview = this,
+                    )
+                }
 
-            is TitleKind.Season -> {
-                Destination.Details(
-                    kind.showTitleId,
-                    kind.index,
-                    source?.storageId,
-                    // Plex gives a season its show's backdrop. Without one, the season's poster isn't on the show's page.
-                    preview = takeIf { backdrop != null },
-                )
-            }
+                is TitleKind.Season -> {
+                    Destination.Details(
+                        kind.showTitleId,
+                        kind.index,
+                        source?.storageId,
+                        // Plex gives a season its show's backdrop. Without one, the season's poster isn't on the show's page.
+                        preview = takeIf { backdrop != null },
+                    )
+                }
 
-            is TitleKind.Collection, is TitleKind.Playlist -> {
-                Destination.Group(id, source?.storageId)
-            }
+                is TitleKind.Collection, is TitleKind.Playlist -> {
+                    Destination.Group(id, source?.storageId)
+                }
 
-            TitleKind.Other -> {
-                null
+                TitleKind.Other -> {
+                    null
+                }
             }
         }
 
@@ -137,6 +143,8 @@ data class TitleGroup(
     val title: Title,
     val items: List<Title>,
     private val entries: List<Title> = items,
+    /** Whether this viewer can change it with the server’s [GroupEditor]. */
+    val editable: Boolean = false,
 ) {
     init {
         require(title.kind is TitleKind.Collection || title.kind is TitleKind.Playlist)
@@ -351,6 +359,8 @@ data class MediaPart(
      * several episodes, each with its own part [id]. Null when the server doesn't give enough to be sure.
      */
     val wholeFile: String? = null,
+    /** The files after this one when a film is split across several. They play as one, [durationMs] long together. */
+    val rest: List<MediaPart> = emptyList(),
 ) {
     /** Whether playing this part from [placeMs] would play all of [played] again. */
     fun repeats(
@@ -422,6 +432,17 @@ sealed interface Marker {
         }
     }
 
+    /** The whole of a trailer that plays before a film. */
+    data class Trailer(
+        override val endMs: Long,
+    ) : Marker {
+        override val startMs = 0L
+
+        init {
+            require(endMs > 0)
+        }
+    }
+
     /** Closing credits. [final] when nothing but credits follows them, so the story is over at [startMs]. */
     data class Credits(
         override val startMs: Long,
@@ -445,6 +466,8 @@ data class Chapter(
     }
 }
 
+const val STARS = 5
+
 data class TitleDetails(
     val title: Title,
     val versions: List<MediaVersion>,
@@ -454,9 +477,13 @@ data class TitleDetails(
     val studios: List<String> = emptyList(),
     val credits: List<Credit> = emptyList(),
     val ratings: List<TitleRating> = emptyList(),
+    /** This viewer's own rating in stars, up to [STARS]. Null when they haven't rated it. */
+    val stars: Float? = null,
     val watchlistId: WatchlistId? = null,
     /** Original server identities for playback and progress, before combining bookmarks. */
     val copies: List<Title> = emptyList(),
+    /** Jellyfin lists only the first file of a split film here. The others are items of their own. */
+    val split: Boolean = false,
 ) {
     /** The file any viewer would play, or null when there is a choice to make. */
     val onlyPart get() = versions.singleOrNull()?.parts?.singleOrNull()

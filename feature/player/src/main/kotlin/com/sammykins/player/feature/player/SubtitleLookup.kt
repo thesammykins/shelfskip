@@ -218,7 +218,7 @@ private fun LookupPanel(
 
                 Lookup.Offline -> {
                     Note("You’re offline.")
-                    Action("Back to tracks", click = back)
+                    Action("Back", click = back)
                 }
 
                 is Lookup.Search, is Lookup.Download -> {

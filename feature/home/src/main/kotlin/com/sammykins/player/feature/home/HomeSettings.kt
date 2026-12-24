@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +63,7 @@ import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.model.LibraryView
 
 /** The Home shelves dialog. [jellyfin] libraries choose their own order, and Jellyfin has no Watchlist. */
 @Composable
@@ -88,6 +90,7 @@ internal fun HomeSettings(
     val focus = remember { FocusRequester() }
     val scroll = rememberScrollState()
     val feedback = PlayerTheme.feedback
+    var unpinned by remember { mutableIntStateOf(0) }
 
     fun update(next: HomeLayout) {
         undo = null
@@ -146,7 +149,9 @@ internal fun HomeSettings(
                     focus = focus,
                     label = { id ->
                         val shelf = layout.shelf(id)
-                        val order = shelf.order.label.takeIf { jellyfin && shelf.isLibrary }
+                        val order =
+                            layout.views.find { it.id == id }?.label
+                                ?: shelf.order.label.takeIf { jellyfin && shelf.isLibrary }
                         ShelfLabel(
                             names.getValue(id),
                             order,
@@ -171,14 +176,22 @@ internal fun HomeSettings(
                     },
                     options = { id ->
                         val shelf = layout.shelf(id)
-                        ShelfOptions(shelf, jellyfin && shelf.isLibrary, ::change)
+                        val view = layout.views.find { it.id == id }
+                        val unpin = {
+                            open = null
+                            undo = null
+                            unpinned++
+                            view?.let(preferences::toggleOnHome)
+                            Unit
+                        }
+                        ShelfOptions(shelf, jellyfin && shelf.isLibrary, unpin.takeIf { view != null }, ::change)
                     },
                 )
             }
         }
     }
     val remote = showsFocus()
-    LaunchedEffect(Unit) { if (remote) focus.requestAnnouncedFocus() }
+    LaunchedEffect(unpinned) { if (remote) focus.requestAnnouncedFocus() }
 }
 
 /** Grows with its content but never shrinks, so closing a row can't move the dialog under a finger. */
@@ -193,7 +206,9 @@ private fun Modifier.keepHeight(): Modifier {
     }
 }
 
-private val Shelf.isLibrary get() = id != CONTINUE_WATCHING && id != NEXT_UP && id != WATCHLIST && id != LIVE_TV
+private val Shelf.isLibrary get() =
+    id != CONTINUE_WATCHING && id != NEXT_UP && id != SUGGESTED && id != WATCHLIST &&
+        id != LIVE_TV && !id.startsWith(LibraryView.PREFIX)
 
 private val ShelfOrder.icon: ImageVector
     get() =
@@ -204,11 +219,12 @@ private val ShelfOrder.icon: ImageVector
             ShelfOrder.Title -> PlayerIcons.Alphabet
         }
 
-/** [library] is a Jellyfin library. It has an order, and Home reads 20 of its titles at most. */
+/** [library] is a Jellyfin library, which has an order. Home reads 20 titles at most of one, or of a pinned view. */
 @Composable
 private fun ShelfOptions(
     shelf: Shelf,
     library: Boolean,
+    unpin: (() -> Unit)?,
     change: (Shelf) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -272,10 +288,11 @@ private fun ShelfOptions(
         ChoiceGroup(listOf(true, false), shelf.wide, { if (it) "Wide" else "Posters" }, {
             change(shelf.copy(wide = it))
         }) { wide -> PlayerIcon(if (wide) PlayerIcons.Wide else PlayerIcons.Poster, null, Modifier.size(24.dp)) }
-        val counts = if (library) limits.filterNotNull() else limits
+        val counts = if (library || unpin != null) limits.filterNotNull() else limits
         ChoiceGroup(counts, shelf.limit ?: counts.last(), { if (it == null) "All titles" else "$it titles" }, {
             change(shelf.copy(limit = it))
         }) { PlayerText(it?.toString() ?: "All", style = PlayerTheme.type.label) }
+        if (unpin != null) ToolbarButton(PlayerIcons.Pin, "Unpin", unpin, cue = Cue.Tap)
     }
 }
 

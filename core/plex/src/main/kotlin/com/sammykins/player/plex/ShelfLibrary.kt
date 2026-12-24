@@ -5,6 +5,7 @@ import com.sammykins.player.model.LibraryFilter
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.QUEUE_LIMIT
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
 import kotlinx.coroutines.async
@@ -152,26 +153,48 @@ class ShelfLibrary(
         section: LibrarySection,
         previous: ShelfPage?,
         query: LibraryQuery,
-    ): ShelfPage {
+    ) = ShelfPage(pages(section, previous, query), query)
+
+    /** The first titles that match [query], in its order, or some of them at random with [shuffle]. */
+    suspend fun queue(
+        section: LibrarySection,
+        query: LibraryQuery,
+        shuffle: Boolean,
+    ): List<Title> {
+        if (shuffle) {
+            return pages(section, null, query, shuffle = true)
+                .flatMap { (source, page) -> if (source.name == null) page.titles else page.titles.map(source::card) }
+                .shuffled()
+                .take(QUEUE_LIMIT)
+        }
+        var page = libraryPage(section, null, query)
+        while (page.nextOffset != null && page.titles.size < QUEUE_LIMIT) page = libraryPage(section, page, query)
+        return page.titles.take(QUEUE_LIMIT)
+    }
+
+    private suspend fun pages(
+        section: LibrarySection,
+        previous: ShelfPage?,
+        query: LibraryQuery,
+        shuffle: Boolean = false,
+    ): Map<PlexSource, LibraryPage> {
         val targets = sections.getValue(section.id)
-        val pages =
-            read(targets.keys) { source ->
-                val before = previous?.pages?.get(source)
-                if (before != null && before.nextOffset == null) return@read before
-                val local = targets.getValue(source)
-                // Collection and genre keys are local to PMS. Resolve the chosen label on each machine.
-                val filters =
-                    if (!combined) {
-                        query.filters
-                    } else {
-                        query.filters.mapValues { (filter, choice) ->
-                            source.server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
-                                ?: return@read LibraryPage(emptyList(), null)
-                        }
+        return read(targets.keys) { source ->
+            val before = previous?.pages?.get(source)
+            if (before != null && before.nextOffset == null) return@read before
+            val local = targets.getValue(source)
+            // Collection and genre keys are local to PMS. Resolve the chosen label on each machine.
+            val filters =
+                if (!combined) {
+                    query.filters
+                } else {
+                    query.filters.mapValues { (filter, choice) ->
+                        source.server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
+                            ?: return@read LibraryPage(emptyList(), null)
                     }
-                source.server.libraryPage(local, before, query.copy(filters = filters))
-            }
-        return ShelfPage(pages, query)
+                }
+            source.server.libraryPage(local, before, query.copy(filters = filters), shuffle)
+        }
     }
 
     suspend fun mergeLibraryCopies(page: ShelfPage): ShelfPage =

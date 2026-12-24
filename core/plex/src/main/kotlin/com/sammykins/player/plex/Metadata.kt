@@ -10,6 +10,7 @@ import com.sammykins.player.model.ExtraKind
 import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
+import com.sammykins.player.model.STARS
 import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
@@ -35,9 +36,9 @@ internal fun JsonObject.rows(name: String) = get(name)?.jsonArray.orEmpty().map 
 
 private fun JsonObject.number(name: String) = text(name)?.toIntOrNull()
 
-private fun JsonObject.flag(name: String) = text(name).let { it == "1" || it == "true" }
+internal fun JsonObject.flag(name: String) = text(name).let { it == "1" || it == "true" }
 
-private fun JsonObject.required(name: String) = requireNotNull(text(name)) { "Missing Plex field: $name" }
+internal fun JsonObject.required(name: String) = requireNotNull(text(name)) { "Missing Plex field: $name" }
 
 private fun JsonObject.artwork(vararg names: String) =
     names
@@ -159,6 +160,7 @@ internal fun JsonObject.details(
                 }
             },
         ratings = ratings(),
+        stars = copies.firstNotNullOfOrNull { it.text("userRating")?.toFloatOrNull() }?.times(STARS / 10f),
     )
 }
 
@@ -292,13 +294,22 @@ private fun JsonObject.version(
                         }.distinct()
                         .singleOrNull(),
                 edition = edition,
-                durationMs = part.text("duration")?.toLongOrNull() ?: text("duration")?.toLongOrNull(),
+                durationMs =
+                    part.text("duration")?.toLongOrNull()
+                        ?: text("duration")?.toLongOrNull().takeIf { rows("Part").size == 1 },
                 bitrateKbps = number("bitrate")?.takeIf { it > 0 },
                 sidecars = streams.mapNotNull { it.sidecar() }.distinctBy { it.id },
                 wholeFile = wholeFile(part),
             )
         }
-    return MediaVersion(required("id").toLong(), text("container"), parts, library, chapters, markers)
+    return MediaVersion(required("id").toLong(), text("container"), parts.joined(), library, chapters, markers)
+}
+
+/** Plex counts places, chapters and markers across a split film. A file of unknown length can't be placed in one. */
+private fun List<MediaPart>.joined(): List<MediaPart> {
+    if (size < 2 || any { (it.durationMs ?: 0) <= 0 }) return this
+    val whole = first().copy(size = null, previews = false, durationMs = sumOf { it.durationMs ?: 0 }, rest = drop(1))
+    return listOf(whole)
 }
 
 internal fun JsonObject.sidecar(): Sidecar? {

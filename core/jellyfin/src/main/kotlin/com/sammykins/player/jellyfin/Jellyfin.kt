@@ -1,14 +1,23 @@
 package com.sammykins.player.jellyfin
 
 import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.GroupEditor
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.SEARCH_GROUPS
+import com.sammykins.player.model.SearchGroup
+import com.sammykins.player.model.SearchResults
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.SizedArtwork
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.mergedTitle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -223,12 +232,17 @@ class Jellyfin private constructor(
 ) {
     private val connection =
         Connection(ServerAddress(login.required("address")), login.required("device"), login.required("token"), network)
-    private val user = login.required("user")
+    internal val user = login.required("user")
     internal val serverId = login.required("server")
     val storageId = "jellyfin_${serverId}_$user"
     val serverName = login.required("serverName")
     val userName = login.required("name")
     val calls get() = connection.calls
+
+    internal fun patient(seconds: Long) = connection.patient(seconds)
+
+    internal val groups = JellyfinGroups(this)
+    val groupEditor: GroupEditor get() = groups
 
     class SignIn(
         address: String,
@@ -366,6 +380,21 @@ class Jellyfin private constructor(
         vararg query: Pair<String, String?>,
     ) = connection.request(url(path, "userId" to user, *query))
 
+    internal fun send(
+        method: String,
+        path: String,
+        vararg query: Pair<String, String?>,
+    ): JsonObject {
+        val body = ByteArray(0).toRequestBody().takeIf { method != "DELETE" }
+        return connection.request(
+            Request
+                .Builder()
+                .url(url(path, *query))
+                .method(method, body)
+                .build(),
+        )
+    }
+
     internal fun markPlayed(
         id: String,
         watched: Boolean,
@@ -388,10 +417,20 @@ class Jellyfin private constructor(
             generateSequence(listing.page()) { page -> page.nextIndex?.let(listing::page) }.flatMap { it.titles }
         }
 
-    fun search(
+    suspend fun search(
         query: String,
         start: Int = 0,
-    ): TitlePage {
+    ): SearchResults =
+        coroutineScope {
+            val groups = async(Dispatchers.IO) { if (start == 0) searchGroups(query.trim()) else emptyList() }
+            val page = withContext(Dispatchers.IO) { searchTitles(query, start) }
+            page.copy(groups = groups.await())
+        }
+
+    private fun searchTitles(
+        query: String,
+        start: Int,
+    ): SearchResults {
         val result =
             get(
                 "Items",
@@ -405,11 +444,73 @@ class Jellyfin private constructor(
         val rows = result.rows("Items")
         val items = groupedTitles(rows, search = true)
         val next = start + rows.size
-        return TitlePage(
+        return SearchResults(
             items,
             next.takeIf { items.isNotEmpty() && next < result.required("TotalRecordCount").toInt() },
         )
     }
+
+    /** Search still finds titles when this fails. */
+    private suspend fun searchGroups(query: String): List<SearchGroup> =
+        coroutineScope {
+            val find = { path: String, kind: SearchGroup.Kind, more: Array<Pair<String, String?>> ->
+                async(Dispatchers.IO) {
+                    optionalCopy { get(path, "searchTerm" to query, "limit" to "6", *more).rows("Items") }
+                        .orEmpty()
+                        .map { row ->
+                            val id = row.required("Id")
+                            val photo = (row["ImageTags"] as? JsonObject)?.text("Primary")
+                            val artwork = photo?.takeIf { kind == SearchGroup.Kind.Person }
+                            SearchGroup(
+                                row.required("Name"),
+                                kind,
+                                listOf(id),
+                                artwork?.let { Artwork("$id/Primary/$it") },
+                            )
+                        }
+                }
+            }
+            val holders = arrayOf<Pair<String, String?>>("recursive" to "true", "includeItemTypes" to "BoxSet,Playlist")
+            listOf(
+                find("Persons", SearchGroup.Kind.Person, emptyArray()),
+                find("Items", SearchGroup.Kind.Collection, holders),
+                find("Genres", SearchGroup.Kind.Genre, emptyArray()),
+            ).awaitAll()
+                .flatten()
+                .map { group ->
+                    async(Dispatchers.IO) {
+                        // Jellyfin names people from every library, so ask what this viewer could open.
+                        val opens =
+                            group.kind == SearchGroup.Kind.Collection ||
+                                optionalCopy { tagged(group, "limit" to "0").first > 0 } == true
+                        group.takeIf { opens }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+                .take(SEARCH_GROUPS)
+        }
+
+    private fun tagged(
+        group: SearchGroup,
+        vararg query: Pair<String, String?>,
+    ): Pair<Int, List<JsonObject>> {
+        val filter = if (group.kind == SearchGroup.Kind.Person) "personIds" else "genreIds"
+        val page =
+            get(
+                "Items",
+                filter to group.ids.joinToString(","),
+                "recursive" to "true",
+                "includeItemTypes" to "Movie,Series,Video",
+                "fields" to "ProviderIds",
+                "sortBy" to "PremiereDate",
+                "sortOrder" to "Descending",
+                *query,
+            )
+        return page.required("TotalRecordCount").toInt() to page.rows("Items")
+    }
+
+    /** Every film and show of a person or genre from [search], newest first. */
+    fun titles(group: SearchGroup): List<Title> = groupedTitles(tagged(group).second)
 
     fun resume(): List<Title> {
         val rows =
@@ -467,6 +568,28 @@ class Jellyfin private constructor(
                 copies.map { it.required("Id") } to copies.mergedTitle(JsonObject::title)
             }
     }
+
+    /** Films and shows this viewer last played, latest first. An episode stands for its show. */
+    fun recentlyPlayed(): List<Title> =
+        get(
+            "Items",
+            "recursive" to "true",
+            "includeItemTypes" to "Movie,Video,Episode",
+            "sortBy" to "DatePlayed",
+            "sortOrder" to "Descending",
+            "limit" to "60",
+        ).rows("Items")
+            .map { it.title() }
+            .filter { it.lastViewedAtMs != null }
+            .map { title ->
+                val episode = title.kind as? TitleKind.Episode ?: return@map title
+                Title(episode.showTitleId ?: title.id, episode.show, 0, 0, TitleKind.Show(null))
+            }.distinctBy { it.id }
+
+    /** Films and shows in this viewer's libraries that Jellyfin calls similar to [id]. */
+    fun similar(id: String): List<Title> =
+        groupedTitles(get("Items/$id/Similar", "limit" to "20", "fields" to "Overview,ProviderIds").rows("Items"))
+            .filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Show }
 
     /**
      * The next episode of each show this viewer has started. Leaves out shows in [resuming]. With two
@@ -566,7 +689,7 @@ class Jellyfin private constructor(
         return links
     }
 
-    private inline fun <T> optionalCopy(read: () -> T): T? =
+    internal inline fun <T> optionalCopy(read: () -> T): T? =
         try {
             read()
         } catch (error: IOException) {
@@ -633,6 +756,12 @@ class Jellyfin private constructor(
     }
 
     fun details(id: String): TitleDetails = combinedDetails(get("Items/$id"))
+
+    /** The files after the first of split film [id], in order. Only its first item knows about them. */
+    fun laterParts(id: String): List<Title> =
+        get("Videos/$id/AdditionalParts").rows("Items").mapIndexed { index, part ->
+            part.title().let { it.copy(name = "${it.name} · Part ${index + 2}") }
+        }
 
     /** User data belongs to this item, even when Details shows a sibling's newer viewing. */
     fun progressTitle(id: String): Title = get("Items/$id").title().also { require(it.id == id) }
@@ -704,14 +833,18 @@ class Jellyfin private constructor(
         }
     }
 
-    internal fun livePolicy(): JsonObject {
+    internal fun policy(): JsonObject {
         val viewer = connection.request(url("Users/Me"))
         if (viewer.text("Id") != user || viewer.text("ServerId") != serverId) {
             throw JellyfinError(401, authentication = true)
         }
+        return viewer["Policy"] as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    internal fun livePolicy(): JsonObject {
         // Jellyfin can list channels even when the viewer cannot play media.
-        val policy = viewer["Policy"] as? JsonObject
-        if (policy?.text("EnableLiveTvAccess") != "true" || policy.text("EnableMediaPlayback") != "true") {
+        val policy = policy()
+        if (policy.text("EnableLiveTvAccess") != "true" || policy.text("EnableMediaPlayback") != "true") {
             throw SourceRefused("Live TV playback is disabled for this viewer")
         }
         return policy
@@ -802,6 +935,12 @@ class Jellyfin private constructor(
                 .build()
                 .toString()
         }
+    }
+
+    /** The theme of show [id], for [calls], or null when it has none beside its files. */
+    fun themeMusic(id: String): HttpUrl? {
+        val song = get("Items/$id/ThemeSongs").rows("Items").firstOrNull()?.text("Id") ?: return null
+        return url("Audio/$song/stream", "static" to "true")
     }
 
     fun artworkUrl(

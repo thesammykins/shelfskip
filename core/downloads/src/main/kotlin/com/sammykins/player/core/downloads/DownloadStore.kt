@@ -10,6 +10,7 @@ internal data class StoredDownload(
     val failure: DownloadFailure?,
     val batch: Boolean = false,
     val convertedBytes: Long? = null,
+    val paused: Boolean = false,
 )
 
 internal data class MetadataChange(
@@ -52,6 +53,11 @@ internal interface DownloadStore {
     suspend fun batch(
         id: Int,
         member: Boolean,
+    )
+
+    suspend fun pause(
+        id: Int,
+        paused: Boolean,
     )
 
     suspend fun delete(id: Int)

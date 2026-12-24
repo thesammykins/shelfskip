@@ -152,9 +152,13 @@ class Profiles internal constructor(
         private set
     private var added: Jellyfin? = null
 
-    /** The welcome for a login this device has just gained. Home shows it once. */
-    fun takeArrival(): HomeArrival? =
-        added?.let { HomeArrival(it.serverName, null, setup = true) }.also { added = null }
+    /** The welcome for a login this device has just gained, or one that hasn't seen the poster wall. */
+    fun takeArrival(): HomeArrival? {
+        val login = added ?: active ?: return null
+        val wall = store.wall(login.storageId, fresh = added != null)
+        added = null
+        return wall?.let { HomeArrival(login.serverName, null, it) }
+    }
 
     init {
         viewModelScope.launch {
@@ -202,6 +206,28 @@ class Profiles internal constructor(
         choosing = false
         show(null)
         generation++
+    }
+
+    /** Forgets the account in use on this device. Its downloads stay. */
+    private fun signOut() {
+        val jellyfin = active
+        store.edit {
+            jellyfin?.let { remove(it.storageId) }
+            remove("active")
+        }
+        accounts = accounts.filterNot { it === jellyfin }
+        active = null
+        choosing = true
+        // Plex can finish a connection attempt before it lets go.
+        ready = false
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { if (jellyfin == null) plex.signOut() }
+            loadPlex()
+            generation++
+            ready = true
+            show(if (accounts.isNotEmpty() || hasPlex) Page.Accounts else Page.Choose)
+            withContext(Dispatchers.IO) { runCatching { jellyfin?.logout() } }
+        }
     }
 
     private fun discover(granted: Boolean) {
@@ -438,26 +464,13 @@ class Profiles internal constructor(
                     { login(target = it) },
                     accountRows(current, plexUser),
                 ) {
+                    // Plex is the account in use when no Jellyfin one is.
+                    if (active == null && !hasPlex) return@ProfileScreen
                     if (current == Page.Remove) {
-                        val removed = active
-                        if (removed != null) {
-                            PlayerButton(
-                                ButtonAction("Sign out of ${removed.serverName}", {
-                                    store.edit {
-                                        remove(removed.storageId)
-                                        remove("active")
-                                    }
-                                    accounts = accounts - removed
-                                    active = null
-                                    choosing = true
-                                    generation++
-                                    show(Page.Accounts)
-                                    viewModelScope.launch(Dispatchers.IO) { runCatching { removed.logout() } }
-                                }),
-                            )
-                        }
-                    } else if (active != null) {
-                        PlayerButton(ButtonAction("Sign out of Jellyfin", { show(Page.Remove) }))
+                        PlayerButton(ButtonAction("Sign out of ${active?.serverName ?: "Plex"}", ::signOut))
+                    } else {
+                        val name = if (active == null) "Plex" else "Jellyfin"
+                        PlayerButton(ButtonAction("Sign out of $name", { show(Page.Remove) }))
                     }
                 }
             }

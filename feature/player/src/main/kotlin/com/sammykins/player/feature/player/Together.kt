@@ -318,6 +318,7 @@ private fun TogetherVideo(
     }
     // A pause brings the controls back, so pressing Play leaves them up for their usual time.
     LaunchedEffect(playback.paused) { if (playback.paused) hidden = false }
+    val duration = (engine.durationMs ?: page.original.details.title.durationMs).coerceAtLeast(1)
     val idle = remember { IdleControls() }
     idle.Timer(!playback.paused && !tracks && !confirming && !hidden, 4000) { hidden = true }
     Box(Modifier.fillMaxSize().then(idle.watch)) {
@@ -334,9 +335,12 @@ private fun TogetherVideo(
             }, title = "Your tracks") { tracks = false }
             BackHandler { tracks = false }
         } else if (hidden && !playback.paused) {
-            HiddenControls { hidden = false }
+            HiddenControls(
+                PartySkip(duration, { (session.state.value as? TogetherState.Playback ?: playback).positionMs }) {
+                    session.control(playback.paused, it)
+                },
+            ) { hidden = false }
         } else {
-            val duration = (engine.durationMs ?: page.original.details.title.durationMs).coerceAtLeast(1)
             var position by remember { mutableLongStateOf(playback.positionMs) }
             LaunchedEffect(playback) {
                 position = playback.positionMs

@@ -144,7 +144,7 @@ private fun SetupPreview(
             "Living room",
             landing = null,
             wall = wall,
-            posters = { SetupPosters(wall, emptyList(), complete = true) },
+            posters = { SetupPosters(wall, emptyList(), complete = true, cacheOnly = false) },
         ) { 0f }
     }
 }

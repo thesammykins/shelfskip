@@ -165,6 +165,7 @@ internal fun ContinueWatching(
     modifier: Modifier = Modifier,
     firstFrame: FirstFrame? = null,
     requestFocus: (() -> Unit)? = null,
+    removal: Removal? = null,
 ) {
     var picked by rememberSaveable { mutableStateOf(restore?.titleId) }
     val index = titles.indexOfFirst { it.cardId == picked }.takeIf { it >= 0 } ?: restore?.indexIn(titles) ?: 0
@@ -184,6 +185,22 @@ internal fun ContinueWatching(
             LaunchedEffect(requestFocus != null) {
                 if (placed != null && restore != null && pager.currentPage != index) pager.scrollToPage(index)
                 placed?.invoke()
+            }
+            // The film just played joins in front of the first card. Turn to it unless the viewer has swiped on.
+            val front = titles.first().cardId
+            var opened by remember { mutableStateOf(front) }
+            LaunchedEffect(front) {
+                val old = titles.indexOfFirst { it.cardId == opened }
+                opened = front
+                if (old > 0 && pager.currentPage == old) pager.animateScrollToPage(0)
+            }
+            // The card leaves once the swipe settles. Any earlier and the pager lands one card too far.
+            val cards by rememberUpdatedState(titles)
+            LaunchedEffect(pager, removal) {
+                snapshotFlow { pager.settledPage.takeUnless { pager.isScrollInProgress } }.collect { page ->
+                    val leaving = removal?.title ?: return@collect
+                    if (page != null && cards.getOrNull(page)?.cardId != leaving.cardId) removal.finish()
+                }
             }
             HorizontalPager(
                 state = pager,
@@ -239,6 +256,7 @@ internal fun ContinueWatching(
                         onOpen = { if (settled) onOpen(it) },
                         onResume = { if (settled) onResume(it) },
                         settled = settled,
+                        removal = removal,
                     ) { _ ->
                         Modifier.focusProperties { canFocus = settled }.graphicsLayer {
                             val distance = abs(pager.getOffsetDistanceInPages(page)).coerceAtMost(1f)
@@ -256,12 +274,14 @@ internal fun ContinueWatching(
         var returnToInfo by rememberSaveable { mutableStateOf<String?>(null) }
         val play = remember { FocusRequester() }
         val info = remember { FocusRequester() }
+        val remove = remember { FocusRequester() }
         val feedback = PlayerTheme.feedback
         val owner = LocalWindowInfo.current
         val window = owner.containerSize
         val reveal = remember { BringIntoViewRequester() }
         var focused by remember { mutableStateOf(false) }
         var infoFocused by remember { mutableStateOf(false) }
+        var removeFocused by remember { mutableStateOf(false) }
         // The TV pivot follows the button on Down. Reveal the same full card as on Back.
         LaunchedEffect(focused, infoFocused, window) { if (focused) reveal.bringIntoView() }
         LaunchedEffect(focused, current.cardId) {
@@ -275,6 +295,8 @@ internal fun ContinueWatching(
             title: Title,
             image: ImageBitmap? = null,
         ) {
+            // Undo sits where Resume does on the next card.
+            if (title.cardId != removal?.title?.cardId) removal?.finish()
             picked = title.cardId
             select(title.cardId, image)
         }
@@ -376,8 +398,14 @@ internal fun ContinueWatching(
                     .clip(shape)
                     .stillBackground(hero)
                     .then(gestures)
-                    .onFocusChanged { focused = it.hasFocus }
-                    .focusGroup()
+                    .onFocusChanged {
+                        if (focused && !it.hasFocus && !isTouch && removal?.title != null) {
+                            // The shelf stays beside the card that left for when the remote comes back.
+                            choose(neighbour(1))
+                            removal.finish()
+                        }
+                        focused = it.hasFocus
+                    }.focusGroup()
                     .onPreviewKeyEvent {
                         val step =
                             when (it.key) {
@@ -385,6 +413,21 @@ internal fun ContinueWatching(
                                 Key.DirectionRight -> 1
                                 else -> return@onPreviewKeyEvent false
                             }
+                        // Remove is beside Details, so the arrows reach it from there. Down would add a press on
+                        // every trip past this shelf.
+                        val beside =
+                            when {
+                                step > 0 && infoFocused && removal != null -> remove
+                                step < 0 && removeFocused -> info
+                                else -> null
+                            }
+                        if (beside != null) {
+                            if (it.type == KeyEventType.KeyDown) {
+                                beside.requestFocus()
+                                feedback.move(it)
+                            }
+                            return@onPreviewKeyEvent true
+                        }
                         // At the first title Left must still be able to reach a navigation rail.
                         if (queue.isEmpty() || (step < 0 && index == 0)) return@onPreviewKeyEvent false
                         if (it.type == KeyEventType.KeyDown) {
@@ -436,18 +479,39 @@ internal fun ContinueWatching(
                         still(url)
                     }
                 }
-                ContinueOverlay(current, width, height, onOpen, onResume, onInfo = { title ->
-                    returnToInfo = title.cardId
-                    onOpen(title)
-                }) { primary ->
-                    if (primary) {
-                        Modifier.focusRequester(play).focusProperties {
-                            if (playable) down = info
+                ContinueOverlay(
+                    current,
+                    width,
+                    height,
+                    onOpen,
+                    onResume,
+                    onInfo = { title ->
+                        returnToInfo = title.cardId
+                        onOpen(title)
+                    },
+                    // Undo takes this button's place.
+                    beforeRemove = { play.requestFocus() },
+                    removal = removal,
+                ) { button ->
+                    when (button) {
+                        CardButton.Primary -> {
+                            Modifier.focusRequester(play).focusProperties {
+                                if (playable && removal?.title == null) down = info
+                            }
                         }
-                    } else {
-                        Modifier.focusRequester(info).onFocusChanged { infoFocused = it.isFocused }.focusProperties {
-                            up =
-                                play
+
+                        CardButton.Details -> {
+                            Modifier
+                                .focusRequester(info)
+                                .onFocusChanged { infoFocused = it.isFocused }
+                                .focusProperties { up = play }
+                        }
+
+                        CardButton.Remove -> {
+                            Modifier
+                                .focusRequester(remove)
+                                .onFocusChanged { removeFocused = it.isFocused }
+                                .focusProperties { up = play }
                         }
                     }
                 }
@@ -572,6 +636,8 @@ internal fun ContinueWatching(
     }
 }
 
+private enum class CardButton { Primary, Details, Remove }
+
 @Composable
 private fun ContinueOverlay(
     current: Title,
@@ -581,8 +647,11 @@ private fun ContinueOverlay(
     onResume: (Title) -> Unit,
     onInfo: (Title) -> Unit = onOpen,
     settled: Boolean = true,
-    actionModifier: (Boolean) -> Modifier,
+    beforeRemove: () -> Unit = {},
+    removal: Removal? = null,
+    actionModifier: (CardButton) -> Modifier,
 ) {
+    val removed = removal != null && removal.title?.cardId == current.cardId
     val isTouch = touch()
     val large = LocalDensity.current.fontScale > 1.3f
     // The focused button can stay put across titles. Read its target on click and in accessibility.
@@ -591,12 +660,16 @@ private fun ContinueOverlay(
     val playable = current.kind is TitleKind.Movie || current.kind is TitleKind.Episode
     val label =
         when {
+            removed -> "Undo"
             !playable -> "Details"
             current.offsetMs in 1 until current.durationMs -> "Resume"
             else -> "Play"
         }
     val primary =
         remember(label, playable, open, onResume) {
+            if (removed) {
+                return@remember ButtonAction(label, { removal.undo() }, PlayerIcons.Undo, primary = true)
+            }
             ButtonAction(
                 label,
                 if (playable) ({ onResume(target) }) else open,
@@ -608,17 +681,39 @@ private fun ContinueOverlay(
         }
     val primaryFocus =
         remember(label, playable, actionModifier) {
-            actionModifier(true).semantics { contentDescription = "$label ${target.heading()}, ${target.meta()}" }
+            actionModifier(CardButton.Primary).semantics {
+                contentDescription =
+                    if (removed) {
+                        "Undo, removed ${target.heading()} from Continue Watching"
+                    } else {
+                        "$label ${target.heading()}, ${target.meta()}"
+                    }
+            }
         }
     val detailsFocus =
         remember(actionModifier) {
-            actionModifier(false).semantics { contentDescription = "Details for ${target.heading()}" }
+            actionModifier(CardButton.Details).semantics { contentDescription = "Details for ${target.heading()}" }
         }
+    val removeFocus =
+        remember(actionModifier) {
+            actionModifier(CardButton.Remove).semantics {
+                contentDescription = "Remove ${target.heading()} from Continue Watching"
+            }
+        }
+    val remove by rememberUpdatedState(beforeRemove)
     val actions =
-        remember(primary, isTouch, onInfo) {
-            if (!playable) return@remember listOf(primary)
+        remember(primary, isTouch, onInfo, removal) {
+            if (!playable || removed) return@remember listOf(primary)
             val details = ButtonAction("Details", { onInfo(target) }, PlayerIcons.Info, iconOnly = true, cue = Cue.Open)
-            if (isTouch) listOf(details, primary) else listOf(primary, details)
+            val drop =
+                removal?.let {
+                    val start = {
+                        remove()
+                        it.start(target)
+                    }
+                    ButtonAction("Remove", start, PlayerIcons.ClosePlayer, iconOnly = true)
+                }
+            if (isTouch) listOfNotNull(drop, details, primary) else listOfNotNull(primary, details, drop)
         }
     val bottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))
     val side = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.67f), Color.Transparent))
@@ -629,11 +724,18 @@ private fun ContinueOverlay(
             .fillMaxSize()
             .background(bottom)
             .background(side)
+            .then(if (removed) Modifier.background(Color.Black.copy(alpha = 0.5f)) else Modifier)
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
     ) {
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            PlayerText(current.meta(), style = PlayerTheme.type.label, maxLines = 1, color = Color.White)
+            val meta =
+                when {
+                    removed -> "Removed"
+                    removal != null && removal.failed == current.cardId -> "Couldn’t remove this"
+                    else -> current.meta()
+                }
+            PlayerText(meta, style = PlayerTheme.type.label, maxLines = 1, color = Color.White)
             val style =
                 when {
                     large -> PlayerTheme.type.headline
@@ -642,10 +744,16 @@ private fun ContinueOverlay(
                 }
             PlayerText(current.heading(), style = style, color = Color.White, maxLines = 2)
         }
-        ResumeLine(current.offsetMs, current.durationMs, Modifier.widthIn(max = 326.dp).padding(vertical = 6.dp))
+        if (!removed) {
+            ResumeLine(current.offsetMs, current.durationMs, Modifier.widthIn(max = 326.dp).padding(vertical = 6.dp))
+        }
         val controls = if (settled) Modifier else Modifier.clearAndSetSemantics {}
         ButtonGroup(actions, controls.align(if (isTouch) Alignment.End else Alignment.Start)) { i ->
-            if (actions[i].primary) primaryFocus else detailsFocus
+            when {
+                actions[i].primary -> primaryFocus
+                actions[i].label == "Details" -> detailsFocus
+                else -> removeFocus
+            }
         }
     }
 }

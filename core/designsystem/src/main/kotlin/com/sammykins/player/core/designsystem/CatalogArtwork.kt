@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -278,7 +279,12 @@ fun CatalogPoster(
     onLongClick: (() -> Unit)? = null,
     onImage: (ImageBitmap) -> Unit = {},
     asRow: Boolean = false,
+    /** The poster's width in a row. */
+    rowPoster: Dp = 75.dp,
+    /** For a title that can't be opened. */
+    dimmed: Boolean = false,
 ) {
+    val picture = if (dimmed) Modifier.alpha(0.35f) else Modifier
     val label = if (subtitle == null) title else "$title, $subtitle"
     val target = focusModifier.fillMaxWidth().semantics { contentDescription = label }
     if (asRow) {
@@ -302,9 +308,10 @@ fun CatalogPoster(
                 ) {
                     Box(
                         Modifier
-                            .width(75.dp)
+                            .width(rowPoster)
                             .aspectRatio(2f / 3f)
                             .clip(shape)
+                            .then(picture)
                             .background(colors.primaryContainer),
                     ) {
                         CatalogThumbnail(url, onImage)
@@ -326,7 +333,7 @@ fun CatalogPoster(
             modifier = target,
         ) {
             Box(
-                Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer),
+                picture.fillMaxSize().background(PlayerTheme.colors.primaryContainer),
                 contentAlignment = Alignment.BottomStart,
             ) {
                 PlayerText(
@@ -361,32 +368,41 @@ fun CatalogPoster(
 val posterWidth
     @Composable get() = (if (touch()) 112.dp else 120.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)
 
-/** Use the grid's measured space, including its insets, so a single poster never buries its own title. */
+/** The poster's width in a [CatalogGrid] shown as a list. */
+val listPoster = 44.dp
+
+/**
+ * Use the grid's measured space, including its insets, so a single poster never buries its own title. A [list] has
+ * room for a long name beside each small poster.
+ */
 @Composable
 fun CatalogGrid(
     state: LazyGridState,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = focusRoom,
+    list: Boolean = false,
     content: LazyGridScope.(asRows: Boolean) -> Unit,
 ) {
     val gap = 16.dp
     val minimum = posterWidth
     BoxWithConstraints(modifier) {
-        val rows =
-            touch() &&
-                with(LocalDensity.current) {
-                    constraints.maxWidth < 2 * (minimum.roundToPx() + horizontalPadding.roundToPx()) + gap.roundToPx()
-                }
+        val narrow =
+            with(LocalDensity.current) {
+                constraints.maxWidth < 2 * (minimum.roundToPx() + horizontalPadding.roundToPx()) + gap.roundToPx()
+            }
+        val rows = list || (touch() && narrow)
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minimum),
+            columns = GridCells.Adaptive(if (list) ListColumn else minimum),
             state = state,
             modifier = Modifier.frostedEdges(state, vertical = true),
             contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (list) 8.dp else 20.dp),
         ) { content(rows) }
     }
 }
+
+private val ListColumn = 340.dp
 
 /** A flat set of results. A search keeps the query focused unless returning to a result. */
 @Composable
@@ -400,6 +416,7 @@ fun <T> PosterGrid(
     onPoster: (ImageBitmap?) -> Unit,
     onOpen: (T) -> Unit,
     modifier: Modifier = Modifier,
+    dimmed: (T) -> Boolean = { false },
     onNearEnd: (() -> Unit)? = null,
 ) {
     val target = remember(items, focus) { items.indexOfFirst { id(it) == focus } }
@@ -423,6 +440,7 @@ fun <T> PosterGrid(
                 subtitle = subtitle(item),
                 url = url,
                 asRow = rows,
+                dimmed = dimmed(item),
                 onClick = { onOpen(item) },
                 focusModifier =
                     start.onFocusChanged {

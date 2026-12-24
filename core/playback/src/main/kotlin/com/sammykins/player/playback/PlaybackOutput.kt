@@ -8,6 +8,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.ForwardingMediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
@@ -21,7 +22,21 @@ data class PlaybackOutput(
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
     val subtitles: SubtitleStyle = SubtitleStyle(),
     val subtitleProvider: SubtitleProvider = SubtitleProvider.Plex,
+    val dialogue: DialogueBoost = DialogueBoost.Off,
+    val pictureFit: PictureFit = PictureFit.Fit,
 )
+
+/** How a picture of another shape uses the screen. */
+enum class PictureFit {
+    /** All of it, with bars. */
+    Fit,
+
+    /** The whole screen, losing the edges. */
+    Fill,
+
+    /** The whole screen, changing its shape. Corrects a file that carries the wrong one. */
+    Stretch,
+}
 
 enum class PlaybackSpeed(
     val rate: Float,
@@ -40,6 +55,8 @@ internal class OutputRenderers(
     context: Context,
     private val output: PlaybackOutput,
 ) : NextRenderersFactory(context) {
+    val dialogue = DialogueProcessor().also { it.boost = output.dialogue }
+
     @Volatile
     var audioDelayMs = 0L
 
@@ -74,8 +91,15 @@ internal class OutputRenderers(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParameters: Boolean,
-    ): AudioSink? {
-        val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParameters) ?: return null
+    ): AudioSink {
+        // The sink the parent builds, with the dialogue boost before Media3's own speed control.
+        val sink =
+            DefaultAudioSink
+                .Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                .setAudioProcessors(arrayOf(dialogue))
+                .build()
         return object : ForwardingAudioSink(sink) {
             private var pcm = false
 

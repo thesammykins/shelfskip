@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -92,6 +93,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import com.sammykins.player.core.designsystem.ArrowSkip
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.ChoiceRow
@@ -100,6 +102,7 @@ import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
+import com.sammykins.player.core.designsystem.Level
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.MediaProgress
@@ -117,7 +120,6 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PlayerToolbar
 import com.sammykins.player.core.designsystem.SCRUB_ACROSS_MS
-import com.sammykins.player.core.designsystem.SKIP_MS
 import com.sammykins.player.core.designsystem.ScrubPreview
 import com.sammykins.player.core.designsystem.SkipSignal
 import com.sammykins.player.core.designsystem.SkipTimeline
@@ -130,6 +132,7 @@ import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.popoverListWidth
 import com.sammykins.player.core.designsystem.rememberHeadset
 import com.sammykins.player.core.designsystem.requestAnnouncedFocus
+import com.sammykins.player.core.designsystem.scrubStep
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.SavedChapter
@@ -142,6 +145,7 @@ import com.sammykins.player.model.Marker
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackCues
+import com.sammykins.player.model.SkipLength
 import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.Title
@@ -151,6 +155,7 @@ import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.playback.Incompatibility
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
+import com.sammykins.player.playback.PictureFit
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.playback.PlaybackState.Failed.Recovery
@@ -252,7 +257,7 @@ fun PlayerRoute(
     modifier: Modifier = Modifier,
     output: PlaybackOutput = PlaybackOutput(),
     onOtherVersion: (() -> Unit)? = null,
-    onEnd: () -> Unit = onExit,
+    queue: PlayerQueue? = null,
     chapters: List<Chapter> = emptyList(),
     facts: List<String> = emptyList(),
     previews: Boolean = false,
@@ -271,6 +276,7 @@ fun PlayerRoute(
     jellyfin: com.sammykins.player.jellyfin.JellyfinPlayback? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
     conversion: ConversionControls? = null,
+    findSubtitles: Boolean = false,
 ) {
     val context = LocalContext.current
     val canFloat =
@@ -294,6 +300,7 @@ fun PlayerRoute(
                 streamDetails,
                 conversion?.settings,
                 remoteControlled = remote != null,
+                findSubtitles = findSubtitles,
             )
         }
     val replacement = model.replacement
@@ -330,14 +337,17 @@ fun PlayerRoute(
     val casting = sender?.state
     val local = casting == null || casting == CastState.Local
     val mobileBack = if (touch() && remote == null && !rememberHeadset()) remember(engine) { MobileBack() } else null
-    var controls by remember(engine) { mutableStateOf(Controls.Hidden) }
+    var controls by remember(engine) {
+        mutableStateOf(if (model.choosingSubtitles) Controls.Subtitles else Controls.Hidden)
+    }
     var showStats by remember(engine) { mutableStateOf(false) }
     var position by remember(engine) { mutableLongStateOf(startMs) }
     var tracks by remember(engine) { mutableStateOf(emptyList<PlaybackTrack>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val window by lifecycle.currentStateFlow.collectAsState()
     val visible = window.isAtLeast(Lifecycle.State.STARTED)
-    val finished by rememberUpdatedState(onEnd)
+    val rest by rememberUpdatedState(queue)
+    SideEffect { engine.rewindMs = cues.rewind.seconds * 1_000L }
     val exit by rememberUpdatedState(onExit)
     var leaving by remember(engine) { mutableStateOf(false) }
     val videoOnly = pip?.videoOnly == true
@@ -423,9 +433,10 @@ fun PlayerRoute(
             onDispose { remote.current = null }
         }
     }
-    DisposableEffect(engine, pip) {
+    DisposableEffect(engine, pip, cues) {
         val detach =
-            pip?.attach(dismiss = dismiss) { command ->
+            pip?.attach(dismiss = dismiss, cues) { command ->
+                LastInput.note()
                 if (!leaving && model.cast?.state.let { it == null || it == CastState.Local }) {
                     when (command) {
                         PlayerPictureInPicture.Action.Play -> {
@@ -437,11 +448,13 @@ fun PlayerRoute(
                         }
 
                         PlayerPictureInPicture.Action.Back -> {
-                            engine.seekTo(engine.positionMs - SKIP_MS)
+                            engine.seekTo(engine.positionMs - cues.skipMs(forward = false))
                         }
 
                         PlayerPictureInPicture.Action.Forward -> {
-                            engine.seekTo((engine.positionMs + SKIP_MS).coerceAtMost(title.durationMs))
+                            engine.seekTo(
+                                (engine.positionMs + cues.skipMs(forward = true)).coerceAtMost(title.durationMs),
+                            )
                         }
                     }
                 }
@@ -458,6 +471,10 @@ fun PlayerRoute(
         }
     }
     val activity = LocalActivity.current
+    val levels =
+        remember(activity, mobileBack != null, cues.swipeLevels) {
+            activity?.takeIf { mobileBack != null && cues.swipeLevels }?.let(::ScreenLevels)
+        }
     val canListen = touch() && remote == null && screenOff != null
     val preference by rememberUpdatedState(screenOff)
     DisposableEffect(engine, lifecycle, pip, remote, canListen, activity) {
@@ -476,7 +493,7 @@ fun PlayerRoute(
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (activity != null && remote == null) {
-        LaunchedEffect(activity, lifecycle, engine, title, pip) {
+        LaunchedEffect(activity, lifecycle, engine, title, pip, cues) {
             fun enabled() =
                 !leaving && !activity.isFinishing && model.controlsLocal() &&
                     (
@@ -489,7 +506,9 @@ fun PlayerRoute(
                 enabled()
             }.distinctUntilChanged().collectLatest { active ->
                 if (active) {
-                    SystemPlayback(activity, engine, title, SKIP_MS, ::enabled, model::seek, dismiss).use {
+                    // Asked once for each command, such as Pause from a headset or an assistant.
+                    val accepts = { enabled().also { if (it) LastInput.note() } }
+                    SystemPlayback(activity, engine, title, cues, accepts, model::seek, dismiss).use {
                         awaitCancellation()
                     }
                 }
@@ -504,10 +523,15 @@ fun PlayerRoute(
     val ended = state == PlaybackState.Ended
     val sleepTimer by model.sleepTimer.collectAsState()
     val accessibility = LocalAccessibilityManager.current
-    val seconds =
+    val autoplay =
         remember(accessibility, cues.autoplay) {
             accessibility.autoplaySeconds(cues.autoplay.seconds)
         }.takeIf { sleepTimer == SleepTimer.Off && !model.finalCreditsSkipped }
+    // The queue finished this title with nobody using the device, so it waits here for an answer.
+    var queueWaits by remember(engine) { mutableStateOf(false) }
+    val upNext = !leaving && controls == Controls.Hidden && visible && !videoOnly && (cue is Cue.UpNext || ended)
+    val asking = queueWaits || remember(engine, upNext) { upNext && cues.stillWatching.asks(LastInput.idleMs) }
+    val seconds = autoplay.takeUnless { asking }
     var countdown by remember(engine, seconds) {
         mutableStateOf(
             seconds?.let {
@@ -562,7 +586,7 @@ fun PlayerRoute(
     val shownCue =
         when {
             !visible || videoOnly || controls != Controls.Hidden || leaving -> null
-            ended -> if (offerNext) Cue.UpNext() else null
+            ended -> if (offerNext || queueWaits) Cue.UpNext() else null
             cue is Cue.UpNext -> cue.takeIf { offerNext }
             else -> cue.takeUnless { it is Cue.Skip && it.marker == dismissedSkip }
         }
@@ -606,14 +630,27 @@ fun PlayerRoute(
     val pinned = dockPinned()
     // Keep the PiP window on the film instead of replacing it with Details or an autoplay transition.
     LaunchedEffect(ended, findingNext, offerNext, videoOnly, visible) {
+        if (!ended) queueWaits = false
         if (!ended || findingNext || leaving || videoOnly || !visible) return@LaunchedEffect
-        if (offerNext) {
-            controls = Controls.Hidden
-        } else {
-            leave(if (model.finalCreditsSkipped || model.sleepTimer.value != SleepTimer.Off) exit else finished)
+        val follow = rest?.takeIf { !model.finalCreditsSkipped && model.sleepTimer.value == SleepTimer.Off }
+        when {
+            offerNext -> {
+                controls = Controls.Hidden
+            }
+
+            follow != null && follow.next.isNotEmpty() && cues.stillWatching.asks(LastInput.idleMs) -> {
+                queueWaits = true
+                controls = Controls.Hidden
+            }
+
+            else -> {
+                leave { if (follow != null) follow.play(null) else exit() }
+            }
         }
     }
     LaunchedEffect(state) {
+        // A trailer that won't play never keeps the film waiting.
+        if (state is PlaybackState.Failed && markers.any { it is Marker.Trailer }) leave { rest?.play(null) }
         // An Up Next card can outlive the file, so record the finish without waiting for Back.
         if ((state == PlaybackState.Paused || state == PlaybackState.Ended) &&
             !leaving
@@ -622,7 +659,7 @@ fun PlayerRoute(
         }
     }
     if (sender != null && casting is CastState.Remote) {
-        CastRemote(sender, casting, title.name, title.durationMs, modifier)
+        CastRemote(sender, casting, title.name, title.durationMs, cues, modifier)
         return
     }
     val onCast = if (sender != null && !videoOnly && !model.switching) castPicker(sender, model::prepareCast) else null
@@ -717,6 +754,7 @@ fun PlayerRoute(
             position = position,
             rate = engine.speed.rate,
             tracks = tracks,
+            searching = model.choosingSubtitles,
             lookup =
                 if (keepsPlace) {
                     { back ->
@@ -726,10 +764,14 @@ fun PlayerRoute(
                                 server,
                                 output.subtitleProvider,
                                 model.subtitleLanguage,
-                                back,
+                                { if (model.choosingSubtitles) leave(exit) else back() },
                             ) { source ->
                                 engine.applySubtitle(source)
                                 tracks = engine.tracks
+                                if (model.choosingSubtitles) {
+                                    controls = Controls.Hidden
+                                    model.playWithSubtitles()
+                                }
                             }
                         }
                     }
@@ -750,10 +792,12 @@ fun PlayerRoute(
                     ?.takeIf {
                         canFloat && (state == PlaybackState.Playing || state == PlaybackState.Paused)
                     }?.let { it::enter },
+            onPinch = { apart -> engine.pictureFit = if (apart) PictureFit.Fill else PictureFit.Fit },
+            onLevel = levels?.let { it::change },
             mobileBack = mobileBack,
             show = {
                 if (it != Controls.Hidden) mobileBack?.cancel()
-                controls = it
+                if (model.choosingSubtitles) leave(exit) else controls = it
             },
             toggle = {
                 mobileBack?.cancel()
@@ -804,29 +848,40 @@ fun PlayerRoute(
                 }
             },
             cue = shownCue,
+            cues = cues,
+            asking = asking && shownCue is Cue.UpNext && (autoplay != null || queueWaits),
             touchLocked = model.touchLocked,
             onCast = onCast.takeIf { state == PlaybackState.Playing || state == PlaybackState.Paused },
             onTouchLockChange = { model.touchLocked = it },
-            next = next?.title,
+            next = if (queueWaits) queue?.next?.firstOrNull() else next?.title,
+            queue = queue?.next.orEmpty(),
+            pick = { title -> leave { queue?.play(title) } },
             countdown = countdown,
             skip = {
                 model.seek(it.endMs)
                 position = it.endMs
                 cue = cueAt(it.endMs, markers, title.durationMs, cues, offerNext)
             },
-            playNext = { if (!model.nextCancelled) next?.let(playNext) },
+            playNext = {
+                if (queueWaits) {
+                    leave { queue?.play(null) }
+                } else if (!model.nextCancelled) {
+                    next?.let(playNext)
+                }
+            },
             dismissCue = {
                 when (val shown = shownCue) {
-                    is Cue.UpNext -> model.nextCancelled = true
+                    is Cue.UpNext -> if (queueWaits) leave(exit) else model.nextCancelled = true
                     is Cue.Skip -> dismissedSkip = shown.marker
                     null -> Unit
                 }
             },
             still =
-                if (server != null) {
+                if (server != null || jellyfin != null) {
                     { still ->
+                        val url = server?.artworkUrl(still, 448, 252) ?: jellyfin?.server?.artworkUrl(still, 448, 252)
                         AsyncImage(
-                            server.artworkUrl(still, 288, 162).toString(),
+                            url?.toString(),
                             null,
                             Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -839,6 +894,12 @@ fun PlayerRoute(
         )
     }
 }
+
+/** The titles after this one in a collection or playlist. [play] opens one of them, or the first for null. */
+class PlayerQueue(
+    val next: List<Title>,
+    val play: (Title?) -> Unit,
+)
 
 /** The episode after this one, ready to play: [titleId] and [partId] to open, from [startMs]. */
 class NextEpisode(
@@ -869,6 +930,7 @@ private fun PlayerScreen(
     otherVersion: (() -> Unit)?,
     options: @Composable (() -> Unit) -> Unit,
     lookup: (@Composable (() -> Unit) -> Unit)?,
+    searching: Boolean = false,
     now: () -> Long = { position },
     rate: Float = 1f,
     frame: (@Composable (Long) -> Unit)? = null,
@@ -876,7 +938,11 @@ private fun PlayerScreen(
     initialPreview: Long? = null,
     initialTab: Int = 0,
     cue: Cue? = null,
+    cues: PlaybackCues = PlaybackCues(),
+    asking: Boolean = false,
     next: Title? = null,
+    queue: List<Title> = emptyList(),
+    pick: (Title) -> Unit = {},
     countdown: Countdown? = null,
     skip: (Marker) -> Unit = {},
     playNext: () -> Unit = {},
@@ -885,6 +951,8 @@ private fun PlayerScreen(
     videoOnly: Boolean = false,
     onSwipeDown: (() -> Unit)? = null,
     onPictureInPicture: (() -> Unit)? = null,
+    onPinch: ((Boolean) -> Unit)? = null,
+    onLevel: ((Level, Float) -> Float?)? = null,
     mobileBack: MobileBack? = null,
     touchLocked: Boolean = false,
     onTouchLockChange: (Boolean) -> Unit = {},
@@ -927,8 +995,9 @@ private fun PlayerScreen(
     val skips = remember { SkipSignal() }
     val skipBy = { forward: Boolean ->
         if (!terminal) {
-            seek((now() + if (forward) SKIP_MS else -SKIP_MS).coerceIn(0, title.durationMs))
-            skips.show(forward)
+            val length = cues.skipMs(forward)
+            seek((now() + if (forward) length else -length).coerceIn(0, title.durationMs))
+            skips.show(forward, length)
             // Keep the dock up while the viewer is still using it.
             touched++
         }
@@ -940,7 +1009,11 @@ private fun PlayerScreen(
     var aimed by remember { mutableLongStateOf(position) }
 
     // Only while the dock is hidden; the up-next card waits for its episode.
-    val shownCue = cue.takeIf { !terminal && controls == Controls.Hidden && (it !is Cue.UpNext || next != null) }
+    val shownCue =
+        cue.takeIf {
+            !terminal && controls == Controls.Hidden &&
+                (it !is Cue.UpNext || next != null)
+        }
     // The up-next card needs the space the skipped amount and its timeline use.
     val upNext = shownCue is Cue.UpNext
     LaunchedEffect(upNext) { if (upNext) skips.clear() }
@@ -990,7 +1063,8 @@ private fun PlayerScreen(
                 Key.DirectionLeft, Key.DirectionRight -> {
                     if (down) {
                         val forward = key == Key.DirectionRight
-                        val (from, to) = arrows.press(forward, it.nativeKeyEvent.repeatCount, title.durationMs)
+                        val repeats = it.nativeKeyEvent.repeatCount
+                        val (from, to) = arrows.press(forward, repeats, 0..title.durationMs, cues.skipMs(forward))
                         aimed = to
                         skips.show(forward, abs(to - from))
                     } else {
@@ -1031,6 +1105,7 @@ private fun PlayerScreen(
                         if (controls == Controls.Audio) TrackKind.Audio else TrackKind.Subtitles,
                         select,
                         lookup = lookup,
+                        searching = searching,
                         mobile = mobileBack != null,
                     ) {
                         dock(target)
@@ -1114,6 +1189,7 @@ private fun PlayerScreen(
             onTouchClose = exit,
             onCast = onCast,
             onPictureInPicture = onPictureInPicture,
+            keepAwake = !asking,
             skipTimeline = {
                 SkipTimeline(aimed, title.durationMs, playing, chapters.drop(1).map { it.startMs.toFloat() / duration })
             },
@@ -1145,6 +1221,8 @@ private fun PlayerScreen(
             gestures =
                 PlayerGestures(
                     onSwipeDown = onSwipeDown.takeIf { sheet == null },
+                    onLevel = onLevel,
+                    onPinch = onPinch,
                     gestureKey = gestureKey,
                     skips = skips,
                     onTapRelease = { mobileBack?.cancel() },
@@ -1184,6 +1262,7 @@ private fun PlayerScreen(
                                 UpNextCard(
                                     next,
                                     countdown,
+                                    asking,
                                     still,
                                     playNext,
                                     dismissCue,
@@ -1267,7 +1346,8 @@ private fun PlayerScreen(
                                                 else -> return@onPreviewKeyEvent false
                                             }
                                         if (it.type == KeyEventType.KeyDown) {
-                                            val step = direction * scrubStep(it.nativeKeyEvent.repeatCount)
+                                            val first = cues.skipMs(direction > 0)
+                                            val step = direction * scrubStep(it.nativeKeyEvent.repeatCount, first)
                                             preview = ((preview ?: position) + step).coerceIn(0, title.durationMs)
                                         }
                                         true
@@ -1334,6 +1414,7 @@ private fun PlayerScreen(
                                 // Keep the dock up while the viewer is still using it.
                                 touched++
                             },
+                            cues,
                             skipBy,
                             exit,
                         ) {
@@ -1349,7 +1430,7 @@ private fun PlayerScreen(
                     ) {
                         // The chapter playing when the shelf opens, so position ticks don't recompose the cards.
                         val current = remember { chapters.at(position) }
-                        Shelf(title, chapters, facts, current, initialTab, chapterImage, {
+                        Shelf(title, chapters, facts, queue, current, initialTab, chapterImage, still, pick, {
                             seek(it)
                             show(Controls.Hidden)
                         }) { dock(target) }
@@ -1374,6 +1455,53 @@ private fun PlayerScreen(
     }
 }
 
+private fun Title.about(): String {
+    val episode =
+        (kind as? TitleKind.Episode)?.let { kind ->
+            listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" }).joinToString(" ")
+        }
+    return listOfNotNull(episode, time(durationMs).takeIf { durationMs > 0 }).joinToString(" · ")
+}
+
+@Composable
+private fun QueueCard(
+    title: Title,
+    caption: String,
+    still: (@Composable (Artwork) -> Unit)?,
+    focus: FocusRequester? = null,
+    open: () -> Unit,
+) {
+    Column(Modifier.width(224.dp)) {
+        MediaCard(
+            open,
+            Modifier
+                .then(focus?.let { Modifier.focusRequester(it) } ?: Modifier)
+                .semantics {
+                    contentDescription =
+                        listOf(
+                            title.name,
+                            caption,
+                        ).filter { it.isNotEmpty() }.joinToString()
+                },
+            aspectRatio = 16f / 9f,
+        ) {
+            (title.still ?: title.backdrop ?: title.poster)?.let { still?.invoke(it) }
+        }
+        PlayerText(
+            title.name,
+            Modifier.padding(top = 8.dp).clearAndSetSemantics {},
+            style = PlayerTheme.type.label,
+            maxLines = 1,
+        )
+        PlayerText(
+            caption,
+            Modifier.clearAndSetSemantics {},
+            style = PlayerTheme.type.caption,
+            color = PlayerTheme.colors.onSurfaceVariant,
+        )
+    }
+}
+
 /** Takes focus as it appears, so OK skips. */
 @Composable
 private fun SkipButton(
@@ -1386,6 +1514,7 @@ private fun SkipButton(
             is Marker.Intro -> "Skip intro"
             is Marker.Credits -> "Skip credits"
             is Marker.Commercial -> "Skip adverts"
+            is Marker.Trailer -> "Skip trailer"
         }
     PlayerButton(
         ButtonAction(label, skip, PlayerIcons.SkipNext),
@@ -1394,11 +1523,26 @@ private fun SkipButton(
     LaunchedEffect(Unit) { focus.requestAnnouncedFocus() }
 }
 
+private val SkipLength.backIcon get() =
+    when (this) {
+        SkipLength.Five -> PlayerIcons.Back5
+        SkipLength.Ten -> PlayerIcons.Back10
+        SkipLength.Thirty -> PlayerIcons.Back30
+    }
+
+private val SkipLength.forwardIcon get() =
+    when (this) {
+        SkipLength.Five -> PlayerIcons.Forward5
+        SkipLength.Ten -> PlayerIcons.Forward10
+        SkipLength.Thirty -> PlayerIcons.Forward30
+    }
+
 /** The frame is optional. Play now and Cancel must fit without scrolling sideways. */
 @Composable
 private fun UpNextCard(
     episode: Title,
     countdown: Countdown?,
+    asking: Boolean,
     still: (@Composable (Artwork) -> Unit)?,
     play: () -> Unit,
     cancel: () -> Unit,
@@ -1413,9 +1557,9 @@ private fun UpNextCard(
     val title = listOfNotNull(number, episode.name).joinToString(" · ")
     // Keep the live region stable while the visible clock and progress wave change every second.
     val announcement =
-        remember(title, countdown?.total) {
+        remember(title, countdown?.total, asking) {
             val whenToPlay = countdown?.let { "Plays in ${it.remaining} seconds." } ?: "Play when ready."
-            "Next episode: $title. $whenToPlay"
+            if (asking) "Still watching? Next: $title." else "Next episode: $title. $whenToPlay"
         }
     val density = LocalDensity.current
     val large = density.fontScale > 1.3f
@@ -1472,7 +1616,11 @@ private fun UpNextCard(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PlayerText(
-                        countdown?.let { "Next episode in ${it.remaining} s" } ?: "Next episode",
+                        when {
+                            asking -> "Still watching?"
+                            countdown != null -> "Next episode in ${countdown.remaining} s"
+                            else -> "Next episode"
+                        },
                         Modifier.clearAndSetSemantics {},
                         style = PlayerTheme.type.readout,
                         color = PlayerTheme.colors.onSurfaceVariant,
@@ -1537,6 +1685,7 @@ private fun DockToolbar(
     showStats: Boolean,
     toggleStats: () -> Unit,
     seek: (Long) -> Unit,
+    cues: PlaybackCues,
     skip: (forward: Boolean) -> Unit,
     exit: () -> Unit,
     position: () -> Long,
@@ -1580,9 +1729,9 @@ private fun DockToolbar(
                     )
                 })
             }
-            if (touch()) ToolbarButton(PlayerIcons.Back10, null, { skip(false) })
+            if (touch()) ToolbarButton(cues.skipBack.backIcon, null, { skip(false) })
             PlayToggle(playing, toggle, mark(Target.Play).size(width = playWidth, height = 48.dp))
-            if (touch()) ToolbarButton(PlayerIcons.Forward10, null, { skip(true) })
+            if (touch()) ToolbarButton(cues.skipForward.forwardIcon, null, { skip(true) })
             if (chapters.isNotEmpty()) {
                 ToolbarButton(PlayerIcons.SkipNext, null, {
                     chapters.getOrNull(chapter + 1)?.let { seek(it.startMs) }
@@ -1766,10 +1915,12 @@ internal fun TrackSheet(
             TrackKind.Both -> "Audio & subtitles"
         },
     lookup: (@Composable (() -> Unit) -> Unit)? = null,
+    /** Starts on the search instead of the tracks. */
+    searching: Boolean = false,
     mobile: Boolean = false,
     close: () -> Unit,
 ) {
-    var searching by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(searching) }
     if (searching && lookup != null) {
         lookup { searching = false }
         return
@@ -1848,13 +1999,17 @@ private fun Shelf(
     title: Title,
     chapters: List<Chapter>,
     facts: List<String>,
+    queue: List<Title>,
     current: Int,
     initialTab: Int,
     chapterImage: @Composable (Int, Chapter) -> Unit,
+    still: (@Composable (Artwork) -> Unit)?,
+    pick: (Title) -> Unit,
     jump: (Long) -> Unit,
     close: () -> Unit,
 ) {
-    val tabs = if (chapters.isEmpty()) listOf("Info") else listOf("Chapters", "Info")
+    val tabs =
+        listOfNotNull("Chapters".takeIf { chapters.isNotEmpty() }, "Queue".takeIf { queue.isNotEmpty() }, "Info")
     var tab by remember { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
     val first = remember { FocusRequester() }
     Column(Modifier.padding(top = 16.dp)) {
@@ -1899,6 +2054,17 @@ private fun Shelf(
                             )
                         }
                     }
+                }
+            } else if (tabs[tab] == "Queue") {
+                val list = rememberLazyListState()
+                LazyRow(
+                    modifier = Modifier.frostedEdges(list),
+                    state = list,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    item { QueueCard(title, "Playing now", still, first, close) }
+                    itemsIndexed(queue) { _, next -> QueueCard(next, next.about(), still) { pick(next) } }
                 }
             } else {
                 Column(
@@ -2022,6 +2188,9 @@ private fun Example(
     videoOnly: Boolean = false,
     options: Options = Options(),
     countdown: Countdown? = Countdown(7, 10),
+    cues: PlaybackCues = PlaybackCues(),
+    asking: Boolean = false,
+    queue: List<Title> = emptyList(),
     touchLocked: Boolean = false,
     stats: PlaybackStats? = null,
     qualityNotice: QualityNotice? = null,
@@ -2113,6 +2282,8 @@ private fun Example(
         initialPreview = preview,
         initialTab = tab,
         cue = cue,
+        cues = cues,
+        asking = asking,
         next =
             Title(
                 "next",
@@ -2122,6 +2293,7 @@ private fun Example(
                 TitleKind.Episode("Southern Passage", 1, 9),
                 still = Artwork("/next"),
             ),
+        queue = queue,
         countdown = countdown,
         still = { scene(30f) },
         videoOnly = videoOnly,
@@ -2403,6 +2575,46 @@ private fun TouchNext() =
 @Composable
 private fun TouchManualNext() =
     Example(PlaybackState.Ended, Controls.Hidden, cue = Cue.UpNext(), input = Input.Touch, countdown = null)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun StillWatchingCard() =
+    Example(PlaybackState.Ended, Controls.Hidden, cue = Cue.UpNext(), countdown = null, asking = true)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Preview(widthDp = 960, heightDp = 540, fontScale = 1.6f)
+@Composable
+private fun QueueShelf(
+    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+) = Example(PlaybackState.Playing, Controls.Shelf, scene.profile, scene.layout, tab = 1, queue = exampleQueue)
+
+private val exampleQueue =
+    listOf("The Breakwater", "Slack Water", "A Light at Cape Farewell").mapIndexed { index, name ->
+        val kind = TitleKind.Episode("Southern Passage", 1, 9 + index)
+        Title("$index", name, 2_580_000, 0, kind, still = Artwork("/$index"))
+    }
+
+@Preview(widthDp = 412, heightDp = 915)
+@Preview(widthDp = 320, heightDp = 568, fontScale = 2f)
+@Composable
+private fun TouchStillWatching() =
+    Example(
+        PlaybackState.Ended,
+        Controls.Hidden,
+        cue = Cue.UpNext(),
+        input = Input.Touch,
+        countdown = null,
+        asking = true,
+    )
+
+@Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
+@Composable
+private fun PhoneSkipLengths() =
+    Example(
+        PlaybackState.Playing,
+        input = Input.Touch,
+        cues = PlaybackCues(skipBack = SkipLength.Five, skipForward = SkipLength.Thirty),
+    )
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

@@ -89,7 +89,12 @@ internal class PlayerModel(
     streamDetails: TitleDetails? = null,
     conversionSettings: StreamConversion? = null,
     remoteControlled: Boolean = false,
+    findSubtitles: Boolean = false,
 ) : ViewModel() {
+    /** The film waits on its first picture while the viewer looks for subtitles. */
+    var choosingSubtitles by mutableStateOf(findSubtitles)
+        private set
+
     var replacement by mutableStateOf<Located.Found?>(null)
         private set
     private val playingTitle get() = replacement?.details?.title ?: initialTitle
@@ -518,7 +523,12 @@ internal class PlayerModel(
             listening = false
             engine.audioOnly(false)
         }
-        engine.startLocal()
+        engine.startLocal(play = !choosingSubtitles)
+    }
+
+    fun playWithSubtitles() {
+        choosingSubtitles = false
+        engine.play()
     }
 
     fun stopWindow(
@@ -692,6 +702,7 @@ internal class PlayerModel(
         // A killed process sends no pause, so the journal keeps the place to within one interval.
         viewModelScope.launch {
             state.collectLatest {
+                if (it == PlaybackState.Playing) choosingSubtitles = false
                 if (jellyfin != null && it == PlaybackState.Playing && !switching) {
                     played = true
                     record(engine.positionMs, false)
@@ -706,6 +717,8 @@ internal class PlayerModel(
 
     /** Journals [position] and sends it to Plex. Call on a pause, a stop or the end. */
     fun bookmark(position: Long) {
+        // Looking for subtitles isn't watching.
+        if (choosingSubtitles) return
         val remote = cast?.state as? CastState.Remote
         if (remote?.stream?.session != null) played = true
         record(position, send = jellyfin == null || remote?.playing != true)

@@ -123,7 +123,7 @@ fun offlineMetadata(
                         when (marker) {
                             is Marker.Intro -> "intro"
                             is Marker.Credits -> "credits"
-                            is Marker.Commercial -> "commercial"
+                            is Marker.Commercial, is Marker.Trailer -> "commercial"
                         }
                     JSONObject()
                         .put("kind", kind)
@@ -217,7 +217,7 @@ fun Download.resumableBytes(
     title: Title,
     current: MediaPart,
 ): Long {
-    if (volume != DownloadVolume.Internal || part.quality != DownloadQuality.Original) return 0
+    if (part.quality != DownloadQuality.Original) return 0
     val file = partialFile?.toFile() ?: return 0
     val bytes = file.length()
     if (bytes !in 1 until part.size || !file.isFile || !file.canRead() || !file.canWrite()) return 0

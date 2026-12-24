@@ -24,6 +24,8 @@ import kotlin.coroutines.coroutineContext
 class DownloadEngine internal constructor(
     private val store: DownloadStore,
     private val source: OriginalSource,
+    /** The most every viewer's downloads may take between them, or null for no limit. */
+    private val limit: suspend () -> Long? = { null },
     private val directory: (DownloadVolume) -> Path?,
 ) {
     private val transferLock = Mutex()
@@ -75,6 +77,24 @@ class DownloadEngine internal constructor(
         member: Boolean,
     ) = store.batch(id, member)
 
+    internal suspend fun pause(
+        id: Int,
+        paused: Boolean,
+    ) = store.pause(id, paused)
+
+    /** What the limit leaves for new downloads, or null without one. */
+    internal suspend fun allowance(): Long? = limit()?.let { it - used() }
+
+    /** Finished or not, on storage that is in. */
+    private suspend fun used(): Long =
+        withContext(Dispatchers.IO) {
+            store.queue(batchOnly = false).sumOf { row ->
+                val root = directory(row.volume) ?: return@sumOf 0L
+                root.resolve("${row.id}.original").sizeIfPresent() ?: root.resolve("${row.id}.part").sizeIfPresent()
+                    ?: 0L
+            }
+        }
+
     /**
      * Transfers the batch's members one at a time, oldest first. A member leaves the batch once it
      * is ready or fails for a reason the user must act on. A lost sign-in or missing card must
@@ -88,7 +108,7 @@ class DownloadEngine internal constructor(
             val next =
                 withContext(Dispatchers.IO) {
                     val members = store.queue(batchOnly = true)
-                    members.firstOrNull { it.part.serverId !in signedOut && it.volume !in missing }
+                    members.firstOrNull { !it.paused && it.part.serverId !in signedOut && it.volume !in missing }
                 } ?: return blocked
             when (val state = transfer(next.id, source)) {
                 DownloadState.Failed(DownloadFailure.Network) -> {
@@ -104,6 +124,9 @@ class DownloadEngine internal constructor(
                     missing += next.volume
                     blocked = state
                 }
+
+                // Stopped between the queue being read and this one's turn.
+                is DownloadState.Paused -> {}
 
                 else -> {
                     store.batch(next.id, false)
@@ -185,6 +208,7 @@ class DownloadEngine internal constructor(
                     fileGate.withLock {
                         val row = store.get(id) ?: return@withContext null
                         val root = directory(row.volume) ?: return@withContext DownloadState.Unavailable
+                        if (row.paused) return@withContext snapshot(row).state
                         writer = id to finished
                         row to root
                     }
@@ -243,7 +267,9 @@ class DownloadEngine internal constructor(
                 offset = 0
                 size = it.part.size
             }
-            if (converting) {
+            // A copy made as it downloads has no length until it ends. Until then, go by the estimate.
+            val open = converting && response.contentLength == null
+            if (converting && !open) {
                 size = response.contentLength?.takeIf { it > 0 } ?: fail(DownloadFailure.InvalidResponse)
             }
             if (response.status != 200 && response.status != 206) {
@@ -287,28 +313,30 @@ class DownloadEngine internal constructor(
             try {
                 FileOutputStream(partial.toFile(), offset != 0L).use { out ->
                     checkSpace(root, size - offset)
-                    while (offset < size) {
+                    val room = offset + (allowance() ?: Long.MAX_VALUE - offset)
+                    if (room < size) fail(DownloadFailure.OverLimit)
+                    while (open || offset < size) {
                         coroutineContext.ensureActive()
                         val count =
                             network {
-                                response.body.read(
-                                    buffer,
-                                    0,
-                                    minOf(buffer.size.toLong(), size - offset).toInt(),
-                                )
+                                val most = if (open) buffer.size else minOf(buffer.size.toLong(), size - offset).toInt()
+                                response.body.read(buffer, 0, most)
                             }
+                        if (count < 0 && open) break
                         if (count < 0) fail(DownloadFailure.Network)
+                        if (offset + count > room) fail(DownloadFailure.OverLimit)
                         coroutineContext.ensureActive()
                         out.write(buffer, 0, count)
                         offset += count
                         active = row.id to DownloadState.Downloading(offset)
                     }
                     active = row.id to DownloadState.Verifying
+                    if (open) size = offset
                     if (network { response.body.read() } != -1) fail(DownloadFailure.InvalidResponse)
                     out.fd.sync()
                 }
             } catch (error: IOException) {
-                if (error !is TransferError && root.usableBytes() < size - offset) {
+                if (error !is TransferError && root.usableBytes() < maxOf(size - offset, buffer.size.toLong())) {
                     fail(DownloadFailure.NotEnoughSpace)
                 }
                 throw error
@@ -341,7 +369,8 @@ class DownloadEngine internal constructor(
             if (root == null) {
                 DownloadState.Unavailable
             } else {
-                active?.takeIf { it.first == row.id }?.second ?: ready(row, root, root.resolve("${row.id}.original"))
+                active?.takeIf { it.first == row.id && !row.paused }?.second
+                    ?: ready(row, root, root.resolve("${row.id}.original"))
             }
         return Download(
             row.id,
@@ -374,6 +403,7 @@ class DownloadEngine internal constructor(
         return when {
             directory(row.volume) != root -> DownloadState.Unavailable
             complete -> DownloadState.Ready(final)
+            row.paused -> DownloadState.Paused(root.resolve("${row.id}.part").sizeIfPresent() ?: 0)
             row.failure != null -> DownloadState.Failed(row.failure)
             else -> DownloadState.Queued
         }

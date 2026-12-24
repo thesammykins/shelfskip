@@ -66,9 +66,9 @@ import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
+import com.sammykins.player.model.DownloadLimit
 import com.sammykins.player.model.DownloadQuality
-import com.sammykins.player.model.EpisodeAutoplay
-import com.sammykins.player.model.MarkerSkip
+import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.PlaybackOutput
@@ -87,6 +87,7 @@ internal enum class Category(
     val item: NavDestination,
 ) {
     Playback(NavDestination("Playback", PlayerIcons.Play)),
+    Controls(NavDestination("Controls", PlayerIcons.Forward10)),
     Subtitles(NavDestination("Subtitles", PlayerIcons.Subtitles)),
     Downloads(NavDestination("Downloads", PlayerIcons.Download)),
     Appearance(NavDestination("Appearance", PlayerIcons.Appearance)),
@@ -116,6 +117,7 @@ internal fun SettingsScreen(
     modifier: Modifier = Modifier,
     conversionSaveFailed: ConversionRule? = null,
     plex: Boolean = true,
+    trailers: Boolean = false,
     languages: LanguageDefaults = LanguageDefaults(),
     onLanguages: (LanguageDefaults) -> Unit = {},
     update: UpdateState = UpdateState.Idle,
@@ -125,10 +127,9 @@ internal fun SettingsScreen(
     onParties: (Boolean) -> Unit = {},
     onAirPlay: ((Boolean) -> Unit)? = null,
     onPlayWithScreenOff: ((Boolean) -> Unit)? = null,
-    onAutoplay: (EpisodeAutoplay) -> Unit = {},
-    onIntroSkip: (MarkerSkip) -> Unit = {},
-    onCreditsSkip: (MarkerSkip) -> Unit = {},
+    onCues: (PlaybackCues) -> Unit = {},
     onUnmeteredDownloads: (Boolean) -> Unit = {},
+    onDownloadLimit: (DownloadLimit) -> Unit = {},
     onSavedArtwork: (SavedArtwork) -> Unit = {},
     artworkBytes: Long = 0,
     onClearArtwork: () -> Unit = {},
@@ -193,12 +194,15 @@ internal fun SettingsScreen(
                                 }
                                 PlaybackCueRows(
                                     settings.cues,
-                                    onAutoplay,
-                                    onIntroSkip,
-                                    onCreditsSkip,
+                                    onCues,
                                     Modifier.focusRequester(credits),
                                     showMarkers = plex,
+                                    showTrailers = trailers,
                                 )
+                            }
+
+                            Category.Controls -> {
+                                ControlRows(settings.cues, onCues)
                             }
 
                             Category.Subtitles -> {
@@ -212,14 +216,15 @@ internal fun SettingsScreen(
                             }
 
                             Category.Downloads -> {
-                                if (plex) {
-                                    Picker("Download quality", settings.downloadQuality, {
-                                        DownloadQuality.entries
-                                    }, DownloadQuality::label, onDownloadQuality)
-                                }
+                                Picker("Download quality", settings.downloadQuality, {
+                                    DownloadQuality.entries
+                                }, DownloadQuality::label, onDownloadQuality)
                                 Picker("Download network", settings.unmeteredDownloads, { listOf(false, true) }, {
                                     if (it) "Unmetered only" else "Any network"
                                 }, onUnmeteredDownloads)
+                                Picker("Storage limit", settings.downloadLimit, {
+                                    DownloadLimit.entries
+                                }, DownloadLimit::label, onDownloadLimit)
                                 val artwork = remember { FocusRequester() }
                                 Box(Modifier.focusRequester(artwork)) {
                                     Picker("Save artwork", settings.savedArtwork, {

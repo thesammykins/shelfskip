@@ -6,6 +6,7 @@ plugins {
 dependencies {
     implementation(projects.core.diagnostics)
     implementation(projects.core.model)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.hls)
     implementation(libs.androidx.media3.session)

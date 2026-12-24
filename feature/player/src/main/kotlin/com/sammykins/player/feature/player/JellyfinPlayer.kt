@@ -47,6 +47,7 @@ private sealed interface SourceState {
         val session: JellyfinPlayback,
         val startMs: Long,
         val original: Original,
+        val laterParts: List<Title>,
     ) : SourceState
 }
 
@@ -84,7 +85,10 @@ fun JellyfinPlayer(
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
     onOtherVersion: (() -> Unit)? = null,
-    onQueueEnd: (() -> Unit)? = null,
+    queue: PlayerQueue? = null,
+    /** What is left of a split film, or null when its first file is opening. */
+    laterParts: List<Title>? = null,
+    onPart: (Title, startMs: Long, rest: List<Title>) -> Unit = { _, _, _ -> },
     exit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
@@ -150,7 +154,8 @@ fun JellyfinPlayer(
                             hasAudio = current.hasAudio,
                         )
                     }
-                SourceState.Ready(details.copy(title = owner), session, start, original)
+                val parts = laterParts ?: if (details.split) server.laterParts(owner.id) else emptyList()
+                SourceState.Ready(details.copy(title = owner), session, start, original, parts)
             }
         }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -172,6 +177,22 @@ fun JellyfinPlayer(
                 val source = state.session
                 val part = source.part
                 val version = state.details.versions.first { it.parts.singleOrNull()?.id == part.id }
+                val parts = state.laterParts
+                val following =
+                    if (parts.isEmpty()) {
+                        queue
+                    } else {
+                        PlayerQueue(parts + queue?.next.orEmpty()) { picked ->
+                            val next = picked ?: parts.first()
+                            if (next in parts) {
+                                // Playing on starts the next file from its beginning. Picking one resumes it.
+                                val start = if (picked == null) 0 else next.offsetMs
+                                onPart(next, start, parts.drop(parts.indexOf(next) + 1))
+                            } else {
+                                queue?.play?.invoke(picked)
+                            }
+                        }
+                    }
                 PlayerRoute(
                     state.original,
                     state.details.title,
@@ -180,7 +201,7 @@ fun JellyfinPlayer(
                     null,
                     part.id,
                     exit,
-                    onEnd = onQueueEnd ?: exit,
+                    queue = following,
                     output = output,
                     pip = pip,
                     screenOff = screenOff,
@@ -188,7 +209,7 @@ fun JellyfinPlayer(
                     facts = state.details.facts(part),
                     cues = cues,
                     loadNext =
-                        if (onQueueEnd == null && state.details.title.kind is TitleKind.Episode) {
+                        if (following == null && state.details.title.kind is TitleKind.Episode) {
                             {
                                 withContext(Dispatchers.IO) {
                                     val episode = server.nextEpisode(state.details.title) ?: return@withContext null

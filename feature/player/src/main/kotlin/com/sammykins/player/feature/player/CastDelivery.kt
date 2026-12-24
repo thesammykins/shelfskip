@@ -70,6 +70,8 @@ internal class CastDelivery private constructor(
             val caption = if (subtitle != null) part.captionId(subtitle) ?: return null else null
             // Burn-in needs a video encode. Never turn a request for Direct Stream into one.
             if (caption != null && limit == null) return null
+            // Copied files may not match each other, and only the first would show its subtitles.
+            if (part.rest.isNotEmpty() && (caption != null || limit == null)) return null
             val profile = limit ?: DirectStream.forPart(part, sound) ?: return null
             val track = part.tracks.filterIsInstance<Track.Audio>().singleOrNull { it.id == sound } ?: return null
             val text = subtitle?.let { it.language.displayName()?.let { name -> "$name subtitles" } ?: "Subtitles" }

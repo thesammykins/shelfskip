@@ -18,7 +18,6 @@ import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.TvContractCompat.Channels
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,11 +28,11 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
-/** Plex owns the list. The launcher owns whether and where either surface appears. */
+/** The server owns the list. The launcher owns whether and where either surface appears. */
 class TvHome(
     private val context: Context,
 ) {
-    private val selected = MutableSharedFlow<PlexServer?>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val selected = MutableSharedFlow<LauncherSource?>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val refresh =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val artwork = LauncherArtwork(context)
@@ -56,7 +55,7 @@ class TvHome(
                     if (server == null) {
                         safely { artwork.retain(emptySet()) }
                     } else {
-                        merge(refresh, server.viewingProgressChanges)
+                        merge(refresh, server.changes)
                             .onStart { emit(Unit) }
                             .collect { safely { publish(server) } }
                     }
@@ -65,7 +64,7 @@ class TvHome(
         }
     }
 
-    fun connect(server: PlexServer?) {
+    fun connect(server: LauncherSource?) {
         selected.tryEmit(server)
     }
 
@@ -73,9 +72,9 @@ class TvHome(
         refresh.tryEmit(Unit)
     }
 
-    private fun publish(server: PlexServer) {
+    private fun publish(server: LauncherSource) {
         val candidates =
-            server.continueWatching().filter { title ->
+            server.unfinished().filter { title ->
                 title.offsetMs in 1 until title.durationMs &&
                     (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode) &&
                     WatchLink.read(WatchLink.uri(server.storageId, title.id)) != null
@@ -143,7 +142,7 @@ class TvHome(
 
     private fun reconcile(
         table: Uri,
-        server: PlexServer?,
+        server: LauncherSource?,
         cards: List<Card>? = null,
         channel: Long? = null,
     ) {
@@ -261,7 +260,7 @@ class TvHome(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Keep the last good list when Plex fails. Don't log titles, links or server URLs.
+            // Keep the last good list when the server fails. Don't log titles, links or server URLs.
             Log.w("TvHome", "Could not sync launcher: ${e.javaClass.simpleName}")
         }
     }

@@ -55,11 +55,14 @@ import com.sammykins.player.plex.ExtraStream
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.Inet4Address
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
 
 internal val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
 
@@ -75,7 +78,7 @@ internal suspend fun Downloads.savedOriginal(
             it.matchesSource(part) && it.offlineTitle().guid == guid
     }
 
-internal fun PlexServer.stream(part: MediaPart) =
+internal fun PlexServer.stream(part: MediaPart): Original.Stream =
     Original.Stream(
         partUrl(part),
         calls,
@@ -84,6 +87,8 @@ internal fun PlexServer.stream(part: MediaPart) =
         part.fileVideo,
         part.originalLanguage,
         hasAudio = part.hasAudio,
+        durationMs = (part.durationMs ?: 0) - part.rest.sumOf { it.durationMs ?: 0 },
+        rest = part.rest.map(::stream),
     )
 
 internal val Resolution?.label get() =
@@ -141,12 +146,12 @@ internal fun castQualities(
                     .orEmpty()
                     .trim()
                     .equals(original.edition.orEmpty().trim(), true)
-            // A file relay has no way to select a particular soundtrack or turn subtitles on.
-            val needsSelection =
-                subtitle != null ||
+            // A file relay sends one file, and can't select a particular soundtrack or turn subtitles on.
+            val needsConversion =
+                file.rest.isNotEmpty() || subtitle != null ||
                     (audio != null && (file.audioId(audio) == null || file.tracks.count { it is Track.Audio } > 1))
-            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported || needsSelection)) continue
-            if (format == CastQuality.Format.Unsupported || needsSelection) {
+            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported || needsConversion)) continue
+            if (format == CastQuality.Format.Unsupported || needsConversion) {
                 val container = version.container?.uppercase() ?: "Unknown format"
                 val reason =
                     when {
@@ -404,6 +409,8 @@ data class PlayerStart(
     val startMs: Long,
     val rendition: String? = null,
     val guid: String? = null,
+    /** Opens paused on the subtitle search. Playback starts with the subtitles the viewer picks. */
+    val findSubtitles: Boolean = false,
 )
 
 private data class Source(
@@ -431,8 +438,7 @@ fun OpenPlayer(
     quality: PlaybackQuality = PlaybackQuality(),
     /** Hands over the next episode with the details already read for it, so its launch needn't read them again. */
     onNext: ((titleId: String, partId: String, startMs: Long, resolved: TitleDetails?) -> Unit)? = null,
-    /** The title played to its end with no next episode to hand over to. Back still calls [onExit]. */
-    onEnd: () -> Unit = onExit,
+    queue: PlayerQueue? = null,
     pip: PlayerPictureInPicture? = null,
     screenOff: ScreenOffPlayback? = null,
     remote: PlaybackRemote? = null,
@@ -446,6 +452,8 @@ fun OpenPlayer(
     onNextDownload: ((Int) -> Unit)? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
     conversion: ConversionControls? = null,
+    /** Takes the trailers to play first, then the film itself, when the film starts from the beginning. */
+    onTrailers: ((List<Title>) -> Unit)? = null,
 ) {
     var offline by remember(server, home) { mutableStateOf(false) }
     if (server == null || offline) {
@@ -478,6 +486,7 @@ fun OpenPlayer(
     var previews by remember(server, titleId, partId) { mutableStateOf(false) }
     var failed by remember(server, titleId, partId) { mutableStateOf(false) }
     val chooseVersion by rememberUpdatedState(onOtherVersion)
+    val playTrailers by rememberUpdatedState(onTrailers)
     var nextDetails by remember(server, titleId, start) { mutableStateOf<TitleDetails?>(null) }
     val context = LocalContext.current.applicationContext
     LaunchedEffect(server, titleId, start) {
@@ -517,7 +526,7 @@ fun OpenPlayer(
                 owner = titleId
                 selection = start
             }
-            source =
+            val found =
                 withContext(Dispatchers.IO) {
                     val selectedId = selection.partId
                     val known =
@@ -591,6 +600,11 @@ fun OpenPlayer(
                         )
                     }
                 }
+            val fromStart = found.start.startMs == 0L && !found.start.findSubtitles
+            val film = found.title.takeIf { fromStart && it.kind is TitleKind.Movie }
+            val count = if (playTrailers == null) 0 else cues.trailers.count
+            val trailers = if (film == null || count == 0) emptyList() else server.trailers(film, count)
+            if (trailers.isEmpty()) source = found else playTrailers?.invoke(trailers + listOfNotNull(film))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -615,10 +629,11 @@ fun OpenPlayer(
                     cast = cast,
                     downloadBytes = selected.downloadBytes,
                     output = output,
-                    onEnd = onEnd,
+                    queue = queue,
                     pip = pip,
                     screenOff = screenOff,
                     remote = remote,
+                    findSubtitles = selected.start.findSubtitles,
                     onOtherVersion = onOtherVersion.takeIf { otherVersions },
                     chapters = chapters,
                     facts = facts,
@@ -664,7 +679,24 @@ fun OpenPlayer(
     }
 }
 
-/** Plays extra [extraId] from its start. Like Plex and Infuse, it keeps no place here or on Plex. */
+/** The film matters more than its trailers, so a server that is slow to pick them plays none. */
+private suspend fun PlexServer.trailers(
+    film: Title,
+    count: Int,
+): List<Title> =
+    try {
+        withTimeoutOrNull(5.seconds) { runInterruptible(Dispatchers.IO) { trailersBefore(film.id, count) } }.orEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Player", "Couldn't find trailers", e)
+        emptyList()
+    }
+
+/**
+ * Plays extra [extraId] from its start. Like Plex and Infuse, it keeps no place here or on Plex.
+ * As a trailer before a film, it can be skipped and gives way to what is left in [trailers].
+ */
 @Composable
 fun OpenExtra(
     server: PlexServer,
@@ -675,6 +707,8 @@ fun OpenExtra(
     remote: PlaybackRemote? = null,
     pip: PlayerPictureInPicture? = null,
     screenOff: ScreenOffPlayback? = null,
+    cues: PlaybackCues = PlaybackCues(),
+    trailers: PlayerQueue? = null,
 ) {
     var stream by remember(server, extraId) { mutableStateOf<ExtraStream?>(null) }
     var failed by remember(server, extraId) { mutableStateOf(false) }
@@ -685,7 +719,7 @@ fun OpenExtra(
             throw e
         } catch (e: Exception) {
             Log.w("Player", "Couldn't open the extra", e)
-            failed = true
+            if (trailers != null) trailers.play(null) else failed = true
         }
     }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -705,6 +739,14 @@ fun OpenExtra(
                     remote = remote,
                     pip = pip,
                     screenOff = screenOff,
+                    cues = cues,
+                    queue = trailers,
+                    markers =
+                        if (trailers == null) {
+                            emptyList()
+                        } else {
+                            listOf(Marker.Trailer(selected.title.durationMs.coerceAtLeast(1)))
+                        },
                 )
             }
 

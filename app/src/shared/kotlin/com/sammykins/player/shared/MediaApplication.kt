@@ -36,6 +36,8 @@ import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.feature.settings.SavedArtwork
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.SourceRefused
+import com.sammykins.player.jellyfin.convertedDownload
 import com.sammykins.player.jellyfin.subtitles
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.DownloadQuality
@@ -177,7 +179,13 @@ abstract class MediaApplication :
     /** Theme, layout and display profile. MainActivity themes from it; the Settings screen edits it. */
     val settings: PlayerSettings by lazy { PlayerSettings(this) }
 
-    override val downloadEngine: DownloadEngine by lazy { openDownloads(this, originals()) }
+    override val downloadEngine: DownloadEngine by lazy {
+        openDownloads(this, {
+            settings.values
+                .first()
+                .downloadLimit.bytes
+        }, originals())
+    }
     private val libraries = mutableMapOf<String, Downloads>()
 
     fun downloads(storageId: String): Downloads =
@@ -214,6 +222,8 @@ abstract class MediaApplication :
                 throw error
             } catch (_: ConversionRefused) {
                 throw DownloadSourceFailure(DownloadFailure.ConversionRefused)
+            } catch (_: SourceRefused) {
+                throw DownloadSourceFailure(DownloadFailure.ConversionRefused)
             } catch (_: PlexSignInRequired) {
                 throw DownloadSourceFailure(DownloadFailure.SignInRequired)
             } catch (error: PlexHttpException) {
@@ -241,11 +251,20 @@ abstract class MediaApplication :
             } catch (_: JSONException) {
                 throw DownloadSourceFailure(DownloadFailure.InvalidResponse)
             }
-        if (original.quality != DownloadQuality.Original || part.id != partId || part.size != original.size ||
-            source != part.sourceStamp()
-        ) {
+        if (part.id != partId || source != part.sourceStamp()) {
             throw DownloadSourceFailure(DownloadFailure.ServerRejected)
         }
+        val chapters =
+            details.versions.first { part in it.parts }.chapters.asSequence().map {
+                DownloadChapter(it.startMs, it.name, null)
+            }
+        if (original.quality != DownloadQuality.Original) {
+            val copy = convertedDownload(part, original.quality)
+            return OriginalResponse(200, null, null, null, copy.body, chapters, subtitles = copy.subtitles) {
+                copy.matches(it.toString())
+            }
+        }
+        if (part.size != original.size) throw DownloadSourceFailure(DownloadFailure.ServerRejected)
         val response = download(id, if (part.key == part.id) 0 else offset)
         return OriginalResponse(
             response.code,
@@ -253,9 +272,7 @@ abstract class MediaApplication :
             response.header("Content-Length")?.toLongOrNull(),
             response.header("Content-Encoding"),
             response.body.byteStream(),
-            details.versions.first { part in it.parts }.chapters.asSequence().map {
-                DownloadChapter(it.startMs, it.name, null)
-            },
+            chapters,
             subtitles = subtitles(part),
         )
     }

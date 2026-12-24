@@ -35,6 +35,16 @@ internal sealed interface HomeState {
     ) : HomeState
 }
 
+/** Without the cards this viewer took off Continue Watching. */
+internal fun HomeState.kept(layout: HomeLayout): HomeState {
+    if (this !is HomeState.Hubs) return this
+    val hubs = layout.kept(hubs)
+    return if (hubs.isEmpty()) HomeState.Empty else HomeState.Hubs(hubs)
+}
+
+/** Titles from a place in the shelf, and where the next ones start. */
+internal typealias ReadShelf = suspend (start: Int) -> Pair<List<Title>, Int?>
+
 /** The card after a shelf's last title. It opens the rest. */
 internal const val SEE_ALL = "see-all"
 
@@ -63,12 +73,21 @@ private fun playable(hubs: List<Hub>) =
         .filter { it.titles.isNotEmpty() }
         .distinctBy { it.id }
 
-private fun <T, K> List<T>.inDisplayedOrder(
+/**
+ * Titles already on screen keep their order, so a refresh never shuffles cards in front of the viewer. A new one goes
+ * where the server lists it, so the film just played or the next episode comes first.
+ */
+private fun <T : Any, K> List<T>.inDisplayedOrder(
     shown: List<T>,
     key: (T) -> K,
 ): List<T> {
-    val remaining = associateByTo(LinkedHashMap(), key)
-    return shown.mapNotNull { remaining.remove(key(it)) } + remaining.values
+    val fresh = associateBy(key)
+    val placed = shown.mapNotNullTo(mutableListOf()) { fresh[key(it)] }
+    val known = placed.mapTo(mutableSetOf(), key)
+    forEachIndexed { index, item ->
+        if (known.add(key(item))) placed.add(placed.indexOf(getOrNull(index - 1)) + 1, item)
+    }
+    return placed
 }
 
 internal class HomeViewModel(

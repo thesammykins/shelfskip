@@ -1,5 +1,6 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
@@ -114,20 +115,34 @@ fun ScreenShell(
     content: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // Back from there goes Home.
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val bar = remember(destinations) { destinations.indices.filter { it < MORE_INDEX || destinations[it].pinned } }
     val tabs =
         remember(destinations) {
             bar.map(destinations::get) + listOfNotNull(More.takeIf { destinations.size > MORE_INDEX })
         }
     val current = bar.indexOf(selected).takeIf { it >= 0 } ?: tabs.lastIndex
+    BackHandler(enabled = !touch() && destinations.getOrNull(selected)?.backToMore == true) {
+        leaving = true
+        expanded = true
+    }
     NavigationShell(tabs, current, { index ->
-        if (index in bar.indices) onSelect(bar[index]) else expanded = true
+        if (index in bar.indices) {
+            onSelect(bar[index])
+        } else {
+            leaving = false
+            expanded = true
+        }
     }, selectedFocus, modifier, content)
     if (expanded && destinations.size > MORE_INDEX) {
         MoreMenu(
             destinations.drop(MORE_INDEX),
             selected - MORE_INDEX,
-            onDismiss = { expanded = false },
+            onDismiss = {
+                expanded = false
+                if (leaving) onSelect(0)
+            },
             onSelect = {
                 expanded = false
                 onSelect(it + MORE_INDEX)
@@ -274,6 +289,8 @@ fun PlayerShell(
     onPictureInPicture: (() -> Unit)? = null,
     hiddenControls: (@Composable () -> Unit)? = null,
     skipTimeline: @Composable () -> Unit = {},
+    /** A touch screen stays on, except while the player waits for someone who may have left. */
+    keepAwake: Boolean = true,
 ) {
     val profile = LocalDisplayProfile.current
     val floating = LocalLayout.current == Layout.Floating
@@ -315,6 +332,7 @@ fun PlayerShell(
             onCast,
             onPictureInPicture,
             hiddenControls,
+            keepAwake,
         )
         return
     }
@@ -322,15 +340,7 @@ fun PlayerShell(
         movableVideo()
         hiddenControls?.invoke()
         if (gestures != null && !videoOnly) {
-            SkipAmount(gestures.skips, 1_500)
-            AnimatedVisibility(
-                visible = !dockVisible && gestures.skips.current != null,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                enter = fadeIn(PlayerTheme.effects()),
-                exit = fadeOut(PlayerTheme.effects()),
-            ) {
-                DockScrim(floating, skipTimeline)
-            }
+            SkipOverlay(gestures.skips, skipTimeline, timelineVisible = !dockVisible)
         }
         AnimatedVisibility(
             visible = dockVisible,
@@ -349,6 +359,27 @@ fun PlayerShell(
                 .padding(horizontal = profile.safeHorizontal, vertical = profile.safeVertical),
         ) { corner() }
         if (notice != null) Popover(Modifier.align(Alignment.Center), notice)
+    }
+}
+
+/** What an arrow key skipped, at the side of the film, with where that landed on a [timeline] at its foot. */
+@Composable
+fun SkipOverlay(
+    skips: SkipSignal,
+    timeline: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    timelineVisible: Boolean = true,
+) {
+    Box(modifier.fillMaxSize()) {
+        SkipAmount(skips, 1_500)
+        AnimatedVisibility(
+            visible = timelineVisible && skips.current != null,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            enter = fadeIn(PlayerTheme.effects()),
+            exit = fadeOut(PlayerTheme.effects()),
+        ) {
+            DockScrim(LocalLayout.current == Layout.Floating, timeline)
+        }
     }
 }
 

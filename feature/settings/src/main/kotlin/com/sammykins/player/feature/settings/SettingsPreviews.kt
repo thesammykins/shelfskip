@@ -320,7 +320,7 @@ private fun PlaybackCuePreview(
 ) = PlayerTheme(profile) {
     PlayerBackground {
         Column(Modifier.padding(16.dp)) {
-            PlaybackCueRows(PlaybackCues(), {}, {}, {})
+            PlaybackCueRows(PlaybackCues(), {})
         }
     }
 }
@@ -331,7 +331,7 @@ private fun PhonePlaybackCuePreview() =
     PlayerTheme(DisplayProfile.Tv, input = Input.Touch) {
         PlayerBackground {
             Column(Modifier.padding(16.dp)) {
-                PlaybackCueRows(PlaybackCues(EpisodeAutoplay.Off, MarkerSkip.Automatic, MarkerSkip.Hidden), {}, {}, {})
+                PlaybackCueRows(PlaybackCues(EpisodeAutoplay.Off, MarkerSkip.Automatic, MarkerSkip.Hidden), {})
             }
         }
     }

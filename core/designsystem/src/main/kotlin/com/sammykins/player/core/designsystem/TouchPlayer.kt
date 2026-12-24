@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -49,8 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
@@ -73,9 +77,6 @@ import kotlin.math.roundToInt
 /** How far one drag across the whole film scrubs. */
 const val SCRUB_ACROSS_MS = 5 * 60_000L
 
-/** How far a double tap on either side skips. */
-const val SKIP_MS = 10_000L
-
 /**
  * What the film does under a finger. A tap shows or hides the controls; a double tap on the left
  * or right side skips back or forward; a sideways drag scrubs by [SCRUB_ACROSS_MS] per screen
@@ -92,7 +93,13 @@ class PlayerGestures(
     val gestureKey: Int,
     val skips: SkipSignal,
     val onSwipeDown: (() -> Unit)? = null,
+    /** Changes a level by part of the screen's height and returns where it is now. Replaces [onSwipeDown]. */
+    val onLevel: ((Level, Float) -> Float?)? = null,
+    /** Two fingers moved apart, or together. */
+    val onPinch: ((apart: Boolean) -> Unit)? = null,
 )
+
+enum class Level { Brightness, Volume }
 
 /** The top and bottom of a horizontal hinge, in window pixels, while a foldable is half open flat. */
 internal class Hinge(
@@ -141,7 +148,7 @@ class SkipSignal {
 
     fun show(
         forward: Boolean,
-        ms: Long = SKIP_MS,
+        ms: Long,
     ) {
         current = Skip(forward, (current?.takeIf { it.forward == forward }?.ms ?: 0) + ms)
     }
@@ -158,9 +165,12 @@ internal fun GestureLayer(
     modifier: Modifier = Modifier,
 ) {
     val current by rememberUpdatedState(gestures)
+    var level by remember { mutableStateOf<Pair<Level, Float>?>(null) }
+    var changing by remember { mutableStateOf(false) }
     Box(
         modifier
             .fillMaxSize()
+            .pointerInput(gestures.gestureKey) { detectPinch { current.onPinch?.invoke(it) } }
             .pointerInput(gestures.gestureKey) {
                 detectTapGestures(
                     // Disarm Back immediately, before the wait for a possible second tap.
@@ -179,20 +189,33 @@ internal fun GestureLayer(
             .pointerInput(gestures.gestureKey) {
                 var horizontal: Boolean? = null
                 var dragged = 0f
+                var side: Level? = null
                 val threshold = 64.dp.toPx()
+                // Android's own edge swipes start here.
+                val edge = 48.dp.toPx()
                 detectDragGestures(
                     onDragStart = {
                         horizontal = null
                         dragged = 0f
+                        side =
+                            when {
+                                it.y < edge || it.y > size.height - edge -> null
+                                it.x < size.width / 2 -> Level.Brightness
+                                else -> Level.Volume
+                            }
                     },
                     onDragEnd = {
+                        changing = false
                         if (horizontal == true) {
                             current.onScrubEnd(true)
-                        } else if (dragged >= threshold) {
+                        } else if (current.onLevel == null && dragged >= threshold) {
                             current.onSwipeDown?.invoke()
                         }
                     },
-                    onDragCancel = { if (horizontal == true) current.onScrubEnd(false) },
+                    onDragCancel = {
+                        changing = false
+                        if (horizontal == true) current.onScrubEnd(false)
+                    },
                 ) { change, amount ->
                     change.consume()
                     // Lock the axis once past touch slop. A scrub that curves down must never pin the player.
@@ -206,11 +229,78 @@ internal fun GestureLayer(
                         current.onScrub(dragged / size.width)
                     } else {
                         dragged += amount.y
+                        val kind = side ?: return@detectDragGestures
+                        val now = current.onLevel?.invoke(kind, -amount.y / size.height) ?: return@detectDragGestures
+                        level = kind to now
+                        changing = true
                     }
                 }
             },
     ) {
         SkipAmount(gestures.skips, 700)
+        LevelBar(level, changing)
+    }
+}
+
+/** Reports once per gesture, and keeps a second finger from scrubbing. */
+private suspend fun PointerInputScope.detectPinch(onPinch: (apart: Boolean) -> Unit) =
+    awaitEachGesture {
+        var spread = 0f
+        var told = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val fingers = event.changes.filter { it.pressed }
+            if (fingers.size >= 2) {
+                val distance = (fingers[0].position - fingers[1].position).getDistance()
+                if (spread == 0f) spread = distance
+                if (!told && (distance > spread * 1.2f || distance < spread / 1.2f)) {
+                    told = true
+                    onPinch(distance > spread)
+                }
+                event.changes.forEach { it.consume() }
+            }
+        } while (fingers.isNotEmpty())
+    }
+
+/** The level a swipe is changing, beside the finger, for a moment after it lifts. */
+@Composable
+private fun LevelBar(
+    level: Pair<Level, Float>?,
+    changing: Boolean,
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(changing) {
+        if (!changing) delay(500)
+        visible = changing
+    }
+    AnimatedVisibility(
+        visible && level != null,
+        Modifier.fillMaxSize(),
+        enter = fadeIn(PlayerTheme.effects()),
+        exit = fadeOut(PlayerTheme.effects()),
+    ) {
+        val (kind, value) = level ?: return@AnimatedVisibility
+        val ink = MaterialTheme.colorScheme.onSurface
+        Box(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
+            Box(
+                Modifier
+                    .align(
+                        if (kind == Level.Volume) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft,
+                    ).size(width = 48.dp, height = 176.dp)
+                    .clip(Pill)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .background(ink.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box(Modifier.fillMaxWidth().fillMaxHeight(value).background(ink.copy(alpha = 0.35f)))
+                Icon(
+                    if (kind == Level.Volume) PlayerIcons.Volume else PlayerIcons.Brightness,
+                    contentDescription = null,
+                    Modifier.padding(bottom = 12.dp),
+                    tint = ink,
+                )
+            }
+        }
     }
 }
 
@@ -292,11 +382,12 @@ internal fun TouchPlayerShell(
     onCast: (() -> Unit)? = null,
     onPictureInPicture: (() -> Unit)? = null,
     hiddenControls: (@Composable () -> Unit)? = null,
+    keepAwake: Boolean = true,
 ) {
     val hinge = rememberHinge().takeUnless { videoOnly }
     val view = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
+    DisposableEffect(view, keepAwake) {
+        view.keepScreenOn = keepAwake
         onDispose { view.keepScreenOn = false }
     }
     // Movable, so the dock keeps its state as the device folds into tabletop or opens flat again.
@@ -400,7 +491,8 @@ internal fun TouchPlayerShell(
             }
             if (onClose != null && notice == null) {
                 AnimatedVisibility(
-                    visible = dockVisible || sheet != null || hinge != null,
+                    // A sheet on a narrow screen can reach the top, where this would cover its name. It has its own.
+                    visible = if (sheet != null) !compactWidth() else dockVisible || hinge != null,
                     modifier =
                         Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
                     enter = fadeIn(PlayerTheme.effects()),

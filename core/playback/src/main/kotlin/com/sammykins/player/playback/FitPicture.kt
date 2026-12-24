@@ -17,6 +17,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.SubtitleView
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -31,7 +32,7 @@ data class Projection(
 internal class FitPicture(
     context: Context,
     private val engine: Player,
-    private val matchFrameRate: Boolean,
+    private val filmRate: FilmRate?,
     private val onFrame: ((Rect) -> Unit)? = null,
 ) : FrameLayout(context),
     Player.Listener,
@@ -116,6 +117,13 @@ internal class FitPicture(
         postDelayed(inspect, 1000)
     }
 
+    var fit = PictureFit.Fit
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
+
     var projection: Projection? = null
         set(value) {
             if (field == value) return
@@ -160,26 +168,21 @@ internal class FitPicture(
         events: Player.Events,
     ) {
         if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) keepScreenOn = player.isPlaying
-        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) requestFilmRate()
+        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) requestFilmRate()
     }
 
+    /** Keep the rate through a pause or a stall. Each change can blank a TV. */
     private fun requestFilmRate() {
-        if (!matchFrameRate || Build.VERSION.SDK_INT < 31 || !view.holder.surface.isValid) return
+        val rates = filmRate ?: return
         val video = engine.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
         val index = video?.let { (0 until it.length).firstOrNull(it::isTrackSelected) }
         val rate =
-            if (engine.isPlaying &&
-                index != null
-            ) {
-                video.getTrackFormat(index).frameRate.coerceAtLeast(0f)
-            } else {
-                0f
+            when {
+                engine.playbackState == Player.STATE_ENDED -> 0f
+                index == null -> return
+                else -> video.getTrackFormat(index).frameRate.coerceAtLeast(0f)
             }
-        view.holder.surface.setFrameRate(
-            rate,
-            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-            Surface.CHANGE_FRAME_RATE_ALWAYS,
-        )
+        rates.request(rate, view.holder.surface, display)
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -199,13 +202,23 @@ internal class FitPicture(
         val w = projection?.let { it.aspect * h } ?: (size.width * size.pixelWidthHeightRatio)
         val activeWidth = w * (1 - 2f * borders.x / sample.width)
         val activeHeight = h * (1 - 2f * borders.y / sample.height)
-        val scale = min(measuredWidth / activeWidth, measuredHeight / activeHeight)
+        val across = measuredWidth / activeWidth
+        val down = measuredHeight / activeHeight
+        // A headset's screen already has the picture's shape.
+        val fit = if (projection == null) fit else PictureFit.Fit
+        val scaleX =
+            when (fit) {
+                PictureFit.Fit -> min(across, down)
+                PictureFit.Fill -> max(across, down)
+                PictureFit.Stretch -> across
+            }
+        val scaleY = if (fit == PictureFit.Stretch) down else scaleX
 
-        fun scaled(value: Float) = MeasureSpec.makeMeasureSpec((value * scale).roundToInt(), MeasureSpec.EXACTLY)
-        view.measure(scaled(w), scaled(h))
+        fun exactly(value: Float) = MeasureSpec.makeMeasureSpec(value.roundToInt(), MeasureSpec.EXACTLY)
+        view.measure(exactly(w * scaleX), exactly(h * scaleY))
         // SubtitleView measures its cue canvas inside the padding. Changing it after layout
         // leaves even the current cue at the previous width until the next measure pass.
-        val pictureSpec = scaled(activeWidth)
+        val pictureSpec = exactly((activeWidth * scaleX).coerceAtMost(measuredWidth.toFloat()))
         val pictureWidth = MeasureSpec.getSize(pictureSpec)
         val inset =
             if (subtitleRight == Int.MAX_VALUE) {
@@ -217,7 +230,7 @@ internal class FitPicture(
                 if (available >= pictureWidth / 3) (pictureWidth - available).coerceAtLeast(0) else 0
             }
         if (subtitles.paddingRight != inset) subtitles.setPadding(0, 0, inset, 0)
-        subtitles.measure(pictureSpec, scaled(activeHeight))
+        subtitles.measure(pictureSpec, exactly((activeHeight * scaleY).coerceAtMost(measuredHeight.toFloat())))
     }
 
     override fun onLayout(
@@ -305,6 +318,7 @@ internal class FitPicture(
         removeCallbacks(inspect)
         view.holder.removeCallback(this)
         engine.removeListener(this)
+        filmRate?.release()
         projection?.let { engine.clearVideoSurface(it.surface) } ?: engine.clearVideoSurfaceView(view)
     }
 

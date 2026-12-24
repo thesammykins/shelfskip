@@ -1,5 +1,55 @@
 # Shelfskip changes
 
+## Unreleased (Android)
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.442](https://github.com/thesammykins/shelfskip/releases/tag/build-442).
+
+**Home and Library**
+
+- Take a title off Continue Watching with the cross on its card. You can undo it.
+- On Plex, Continue Watching now starts with the film you just played or the show’s next episode. Before, they joined the end of the row until you left Home and came back.
+- **Suggested for you** on Home shows titles your server relates to the ones you last played. Nothing leaves your server. Hide it in **Home shelves**.
+- Play or shuffle a library, including a filtered one, or shuffle a single show’s episodes.
+- Pin a filtered library view to Home. On TV, you can also list a library by name.
+- Search finds people, genres, collections and playlists.
+- Describe a title you can’t remember and pick from up to five matches. It needs Plex. It sends your words to Wikipedia, so Shelfskip asks first, and managed or restricted viewers don’t get it.
+- Make and change playlists and collections on Plex and Jellyfin.
+- Watchlist shows titles your server doesn’t have, so you can remove them.
+- Unfinished Jellyfin titles can appear in the Android TV launcher, as Plex ones do.
+- Posters on TV no longer creep sideways while one is selected.
+- If you updated from an older version, the wall of posters now appears once while Home gets ready.
+
+**Details**
+
+- Customise Details to add a rating or file format, hide pictures and plots for episodes you haven’t started, or play a show’s theme music.
+- Rate a title on Plex. On Jellyfin, **Info** shows audience and critics’ scores.
+- Long episode titles run onto a second line on TV.
+- Find subtitles on Plex before a film starts.
+- Films split across several files play in order.
+
+**Player**
+
+- Choose how far each skip goes, and rewind a few seconds when you resume after a pause.
+- Left and Right on a remote now skip in Live TV and watch parties too.
+- **Dialogue boost** makes quiet speech louder. **Picture size** fits, fills or stretches the picture.
+- On a touch screen, swipe for brightness and volume. Turn it on in **Settings → Controls**.
+- The Queue shows what’s left in a playlist or collection. Pick a title to skip to it.
+- **Still watching?** appears after two hours without a button press. Change or turn it off in **Settings → Playback**.
+- **Match frame rate** changes the TV’s refresh rate before a film starts instead of partway through the opening.
+- Play trailers before films on Plex. This is off by default.
+
+**Downloads**
+
+- Downloads now work on Android 10 to 13. We haven’t tested this on a physical device.
+- Save seasons and shows from Jellyfin, and playlists and collections from both servers.
+- Jellyfin can make smaller 1080p and 720p copies if your server lets you convert.
+- Pause and resume downloads, set a storage limit, or save to an SD card or USB drive.
+- On TV, **Back** from Downloads returns to **More**.
+
+**Profiles**
+
+- Sign out of Plex in **Profiles**. Your downloads stay.
+
 ## [0.1.442](https://github.com/thesammykins/shelfskip/releases/tag/build-442) (Android)
 
 - A film you have in both 1080p and 4K is now one card on Plex and Jellyfin, even if one of the files has an edition name. Choose **Play version** to pick a file.

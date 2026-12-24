@@ -3,14 +3,9 @@ package com.sammykins.player.plex
 import com.sammykins.player.model.ReviewPage
 import com.sammykins.player.model.TitleRating
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
-private val imdbId = Regex("tt[0-9]{7,10}")
+internal val imdbId = Regex("tt[0-9]{7,10}")
 private val tmdbId = Regex("[1-9][0-9]{0,9}")
 
 internal fun JsonObject.ratings(): List<TitleRating> {
@@ -77,15 +72,6 @@ internal fun JsonObject.ratings(): List<TitleRating> {
     }
 }
 
-// Never send server credentials to Wikidata. Only a click on Rotten Tomatoes needs this client.
-private val reviewsClient by lazy {
-    OkHttpClient
-        .Builder()
-        .callTimeout(7, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .build()
-}
-
 /** Resolve an exact IMDb ID to a Rotten Tomatoes path, never a guessed slug from the title. */
 fun TitleRating.reviewUrl(): String? {
     val page = reviews ?: return null
@@ -93,30 +79,9 @@ fun TitleRating.reviewUrl(): String? {
     require(page is ReviewPage.RottenTomatoes)
     if (!imdbId.matches(page.imdbId)) return null
     val query = "SELECT ?id WHERE { ?item wdt:P345 \"${page.imdbId}\" ; wdt:P1258 ?id . } LIMIT 2"
-    val url =
-        "https://query.wikidata.org/sparql"
-            .toHttpUrl()
-            .newBuilder()
-            .addQueryParameter("query", query)
-            .addQueryParameter("format", "json")
-            .build()
-    val request =
-        Request
-            .Builder()
-            .url(url)
-            .header("User-Agent", "Shelfskip/1.0 (https://github.com/thesammykins/shelfskip)")
-            .build()
     val slug =
         try {
-            reviewsClient
-                .read(request)
-                .jsonObject["results"]
-                ?.jsonObject
-                ?.rows("bindings")
-                ?.singleOrNull()
-                ?.get("id")
-                ?.jsonObject
-                ?.text("value")
+            wikidata(query).singleOrNull()?.value("id")
         } catch (_: IOException) {
             null
         } catch (_: IllegalArgumentException) {

@@ -94,7 +94,8 @@ internal class OnboardingViewModel(
             mutableState.value = saved?.let { OnboardingState.Connecting(it.name) } ?: OnboardingState.Starting
             if (saved != null) {
                 io { session.launchHome(saved) }?.let {
-                    cachedHome.value = CachedHome(it, arrival = arrival(saved.name))
+                    cachedHome.value =
+                        CachedHome(it, arrival = arrival(saved.name).copy(onWall = session.home.wall(it.storageId)))
                     monitor("home-snapshot-ready")
                 }
             }
@@ -338,8 +339,7 @@ internal class OnboardingViewModel(
         if (cachedHome.value.snapshot?.storageId != storageId) {
             cachedHome.value = CachedHome()
             val saved = io { session.cachedHome(storageId) }
-            // This viewer has never opened this server here, so there is no artwork to show yet.
-            if (saved == null) arrival = arrival.copy(setup = true)
+            arrival = arrival.copy(onWall = session.home.wall(storageId, fresh = saved == null))
             saved?.let { cachedHome.value = CachedHome(it, arrival = arrival) }
         }
         monitor("plex-identity-start")

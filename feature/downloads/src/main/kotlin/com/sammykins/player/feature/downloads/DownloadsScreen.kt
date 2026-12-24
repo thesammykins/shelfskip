@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ internal fun DownloadsScreen(
     onCancelDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onUseMeteredData: (Int) -> Unit = {},
+    onPause: (Set<Int>, Boolean) -> Unit = { _, _ -> },
     actions: DeleteActions = remember(onDeleteClick) { DeleteActions { onDeleteClick(it, false) } },
 ) {
     BackHandler(enabled = actions.revealed != null) { actions.close() }
@@ -79,11 +81,12 @@ internal fun DownloadsScreen(
     val (ready, transfers) = rows.partition { it.status == RowStatus.Ready }
     val start = ready.firstOrNull() ?: transfers.firstOrNull()
     val art = (rows.firstOrNull { it.id == focused } ?: start)?.poster
-    val initial = remember { FocusRequester() }
-    LaunchedEffect(start != null) { if (start != null) initial.requestFocus() }
+    // The row the remote is on. One that finishes is drawn again in the other list, and takes the remote back there.
+    var held by remember { mutableStateOf<Int?>(null) }
+    val finished by rememberUpdatedState(ready.mapTo(mutableSetOf()) { it.id })
     CatalogFrame(destinations, selected, onSelect, art, modifier) {
         val page = state as? DownloadsState.Ready
-        val storage = page?.storage
+        val storage = page?.storage.orEmpty()
         Column(Modifier.widthIn(max = 1140.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -91,11 +94,11 @@ internal fun DownloadsScreen(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PlayerText("Downloads", style = PlayerTheme.type.headline)
-                val space = storage?.let { "${formatBytes(it.freeBytes)} free" }
+                val space = storage.singleOrNull()?.let { "${formatBytes(it.freeBytes)} free" }
                 val status = listOfNotNull("Offline".takeIf { page?.offline == true }, space).joinToString(" · ")
                 if (status.isNotEmpty()) PlayerText(status, style = PlayerTheme.type.title)
             }
-            storage?.let { StorageBar(it) }
+            storage.forEach { StorageBar(it, showFree = storage.size > 1) }
             val failed = page?.removalFailures ?: 0
             if (failed > 0) {
                 PlayerText(
@@ -113,25 +116,41 @@ internal fun DownloadsScreen(
                 )
             } else {
                 val item: @Composable (DownloadRow) -> Unit = { row ->
+                    val focus = remember { FocusRequester() }
+                    var holds by remember { mutableStateOf(false) }
                     DownloadItem(
                         row = row,
                         offline = page.offline,
                         onClick = { if (!actions.close()) onRowClick(row) },
                         actions = actions,
                         onUseMeteredData = { onUseMeteredData(row.id) },
-                        focus = initial.takeIf { row.id == start.id },
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focused = row.id },
+                        focus = focus,
+                        modifier =
+                            Modifier.onFocusChanged {
+                                if (it.hasFocus) {
+                                    focused = row.id
+                                    held = row.id
+                                } else if (holds && held == row.id) {
+                                    val moved = (row.id in finished) != (row.status == RowStatus.Ready)
+                                    if (!moved) held = null
+                                }
+                                holds = it.hasFocus
+                            },
                     )
+                    LaunchedEffect(Unit) {
+                        if (held == row.id || (focused == null && row.id == start.id)) focus.requestFocus()
+                    }
                 }
                 BoxWithConstraints {
                     val wide = maxWidth >= 840.dp * LocalDensity.current.fontScale
-                    if (wide && ready.isNotEmpty() && transfers.isNotEmpty()) {
+                    if (wide) {
                         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            DownloadList(listOf(ready), actions, Modifier.weight(1f), item)
-                            DownloadList(listOf(transfers), actions, Modifier.weight(1f), item)
+                            val side = Modifier.weight(1f)
+                            if (ready.isNotEmpty()) DownloadList(listOf(ready), actions, onPause, side, item)
+                            if (transfers.isNotEmpty()) DownloadList(listOf(transfers), actions, onPause, side, item)
                         }
                     } else {
-                        DownloadList(listOf(ready, transfers), actions, Modifier.fillMaxWidth(), item)
+                        DownloadList(listOf(ready, transfers), actions, onPause, Modifier.fillMaxWidth(), item)
                     }
                 }
                 page.armed?.let { request ->
@@ -148,6 +167,7 @@ internal fun DownloadsScreen(
 private fun DownloadList(
     groups: List<List<DownloadRow>>,
     actions: DeleteActions,
+    onPause: (Set<Int>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable (DownloadRow) -> Unit,
 ) {
@@ -162,13 +182,40 @@ private fun DownloadList(
         for (rows in groups) {
             if (rows.isEmpty()) continue
             val section = if (rows.first().status == RowStatus.Ready) "Ready offline" else "Transfers"
-            item(key = section) { PlayerText("$section · ${rows.size}", style = PlayerTheme.type.title) }
+            item(key = section) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayerText("$section · ${rows.size}", style = PlayerTheme.type.title)
+                    PauseAll(rows, onPause)
+                }
+            }
             rows.forEachIndexed { index, row ->
                 groupHeaders(section, rows, index, actions)
                 item(key = row.id) { content(row) }
             }
         }
     }
+}
+
+/** Stops or resumes every transfer at once, when there is more than one to stop. */
+@Composable
+private fun PauseAll(
+    rows: List<DownloadRow>,
+    onPause: (Set<Int>, Boolean) -> Unit,
+) {
+    val going = rows.filter { it.status.canPause }.mapTo(mutableSetOf()) { it.id }
+    val paused = rows.filter { it.status is RowStatus.Paused }.mapTo(mutableSetOf()) { it.id }
+    if (going.size + paused.size < 2) return
+    val action =
+        if (going.isNotEmpty()) {
+            ButtonAction("Pause all", { onPause(going, true) }, PlayerIcons.Pause, cue = Cue.Tap)
+        } else {
+            ButtonAction("Resume all", { onPause(paused, false) }, PlayerIcons.Download, cue = Cue.Tap)
+        }
+    PlayerButton(action)
 }
 
 /** A show's name above its first episode, and a season's above the first episode of each season. */
@@ -224,6 +271,7 @@ private fun LazyListScope.groupHeaders(
 @Composable
 private fun StorageBar(
     storage: Storage,
+    showFree: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = PlayerTheme.colors
@@ -245,6 +293,7 @@ private fun StorageBar(
             listOfNotNull(
                 storage.name,
                 storage.downloadsBytes.takeIf { it > 0 }?.let { "${formatBytes(it)} downloads" },
+                "${formatBytes(storage.freeBytes)} free".takeIf { showFree },
             ).joinToString(" · "),
             style = PlayerTheme.type.caption,
             color = colors.onSurfaceVariant,
@@ -294,16 +343,15 @@ private fun DownloadItem(
     onClick: () -> Unit,
     actions: DeleteActions,
     onUseMeteredData: () -> Unit,
-    focus: FocusRequester?,
+    focus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val focusRow = if (focus != null) Modifier.focusRequester(focus) else Modifier
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val narrow = maxWidth < 580.dp * LocalDensity.current.fontScale
         val showThumb = maxWidth >= 350.dp * LocalDensity.current.fontScale
         Column {
             actions.Row("copy:${row.id}", row.name, { row.removal() }) {
-                WideRow(onClick = onClick, modifier = focusRow.fillMaxWidth()) {
+                WideRow(onClick = onClick, modifier = Modifier.focusRequester(focus).fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -334,8 +382,10 @@ private fun DownloadItem(
                             if (narrow) Status(row.status, offline)
                         }
                         if (!narrow) Status(row.status, offline)
-                        if (row.status == RowStatus.Ready) {
-                            PlayerIcon(PlayerIcons.Play, "Play")
+                        when {
+                            row.status == RowStatus.Ready -> PlayerIcon(PlayerIcons.Play, "Play")
+                            row.status.canPause && !offline -> PlayerIcon(PlayerIcons.Pause, "Pause download")
+                            row.status is RowStatus.Paused -> PlayerIcon(PlayerIcons.Download, "Resume download")
                         }
                     }
                 }
@@ -392,6 +442,8 @@ private fun Status(
 
             RowStatus.Verifying -> "Checking"
 
+            is RowStatus.Paused -> "Paused · ${(status.progress * 100).toInt()}%"
+
             RowStatus.CardRemoved -> "Card removed"
 
             is RowStatus.Failed -> failureText(status.reason, offline)
@@ -414,8 +466,9 @@ private fun failureText(
     FailureReason.Interrupted -> "Interrupted · Retry"
     FailureReason.Network -> if (offline) "Paused · offline" else "Interrupted · Retry"
     FailureReason.NotEnoughSpace -> "Not enough space · Retry"
+    FailureReason.OverLimit -> "Over your limit · Retry"
     FailureReason.ServerRejected -> "Server refused · Retry"
-    FailureReason.ConversionRefused -> "Plex can’t convert · Retry"
+    FailureReason.ConversionRefused -> "Couldn’t convert · Retry"
     FailureReason.InvalidResponse -> "Unexpected reply · Retry"
     FailureReason.Storage -> "Couldn't save · Retry"
 }

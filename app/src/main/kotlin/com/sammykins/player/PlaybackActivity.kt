@@ -34,16 +34,19 @@ import com.sammykins.player.feature.player.CastPlayback
 import com.sammykins.player.feature.player.ConversionControls
 import com.sammykins.player.feature.player.HomeResume
 import com.sammykins.player.feature.player.JellyfinPlayer
+import com.sammykins.player.feature.player.LastInput
 import com.sammykins.player.feature.player.OpenDownload
 import com.sammykins.player.feature.player.OpenExtra
 import com.sammykins.player.feature.player.OpenPlayer
 import com.sammykins.player.feature.player.PlayerPictureInPicture
+import com.sammykins.player.feature.player.PlayerQueue
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.ScreenOffPlayback
 import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.model.PlaybackQuality
+import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.shared.PlaybackSystemBars
@@ -54,7 +57,10 @@ internal class JellyfinVideo(
     val id: String,
     val part: String?,
     val offset: Long,
-    val queued: Boolean = false,
+    /** What follows in a collection or playlist, or null when the viewer opened this title alone. */
+    val queue: List<Title>? = null,
+    /** What is left of a split film once an earlier part has played. */
+    val laterParts: List<Title>? = null,
 ) : Video
 
 internal data class LocalPlayer(
@@ -69,9 +75,23 @@ internal data class Player(
     val titleId: String,
     val start: PlayerStart? = null,
     val launcherVisit: Long? = null,
-    val queued: Boolean = false,
+    val queue: List<Title>? = null,
     val home: HomeResume? = null,
+    /** False once the trailers before this film have played. */
+    val trailers: Boolean = true,
 ) : Video
+
+/** The trailers still to play, ending with the film's own title, and the [film] to open after them. */
+internal data class TrailersFirst(
+    val next: List<Title>,
+    val film: Player,
+) : Video {
+    /** What to play after this trailer: [title], or the one after it for null. */
+    fun after(title: Title?): Video {
+        val rest = if (title == null) next.drop(1) else next.dropWhile { it.id != title.id }
+        return if (rest.size > 1) copy(next = rest) else film
+    }
+}
 
 /** Keep resolved Plex data out of navigation keys and Android intents. */
 internal class PlayerHandoff {
@@ -146,7 +166,7 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
     store: PlayerSettings,
     replace: (Video) -> Unit,
     exit: (Video) -> Unit,
-    advance: (JellyfinVideo) -> Unit,
+    advance: (JellyfinVideo, titleId: String?) -> Unit,
     otherVersion: (JellyfinVideo) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
@@ -171,7 +191,11 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
             screenOff = screenOff,
             cast = cast,
             onOtherVersion = { otherVersion(route) },
-            onQueueEnd = if (route.queued) ({ advance(route) }) else null,
+            queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(route, it?.cardId) } },
+            laterParts = route.laterParts,
+            onPart = { part, start, rest ->
+                replace(JellyfinVideo(part.id, part.id, start, route.queue, laterParts = rest))
+            },
         ) { exit(route) }
     }
 }
@@ -186,7 +210,7 @@ internal fun EntryProviderScope<Any>.players(
     replace: (Video) -> Unit,
     exit: () -> Unit,
     otherVersion: (Player) -> Unit,
-    advance: () -> Unit,
+    advance: (titleId: String?) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
@@ -196,7 +220,15 @@ internal fun EntryProviderScope<Any>.players(
     downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload) { exit() }
     entry<ExtraPlayer> {
         NotePlayerOpened(it, Provider.Plex)
-        OpenExtra(checkNotNull(server), it.extraId, exit, output = settings.playback, pip = pip, screenOff = screenOff)
+        OpenExtra(
+            checkNotNull(server),
+            it.extraId,
+            exit,
+            output = settings.playback,
+            pip = pip,
+            screenOff = screenOff,
+            cues = settings.cues,
+        )
     }
     entry<Player> { route ->
         NotePlayerOpened(route, Provider.Plex)
@@ -219,14 +251,34 @@ internal fun EntryProviderScope<Any>.players(
             cues = settings.cues,
             resolved = resolved,
             onNext =
-                if (route.queued) {
+                if (route.queue != null) {
                     null
                 } else {
                     { id, part, ms, details ->
                         replace(handoff.prepare(checkNotNull(server), Player(id, PlayerStart(part, ms)), details))
                     }
                 },
-            onEnd = if (route.queued) advance else exit,
+            queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(it?.cardId) } },
+            // Only before a film picked on its own, not between the films of a playlist.
+            onTrailers =
+                if (route.trailers && route.queue == null) {
+                    { replace(TrailersFirst(it, route.copy(trailers = false))) }
+                } else {
+                    null
+                },
+        )
+    }
+    entry<TrailersFirst> { route ->
+        NotePlayerOpened(route, Provider.Plex)
+        OpenExtra(
+            checkNotNull(server),
+            route.next.first().id,
+            exit,
+            output = settings.playback,
+            pip = pip,
+            screenOff = screenOff,
+            cues = settings.cues,
+            trailers = PlayerQueue(route.next.drop(1)) { replace(route.after(it)) },
         )
     }
 }
@@ -308,8 +360,11 @@ class PlaybackActivity : ComponentActivity() {
                                     app.settings,
                                     replace = { back[0] = it },
                                     exit = { finish() },
-                                    advance = {
-                                        setResult(RESULT_OK, Intent().putExtra("playback", request.id))
+                                    advance = { _, next ->
+                                        setResult(
+                                            RESULT_OK,
+                                            Intent().putExtra("playback", request.id).putExtra("next", next),
+                                        )
                                         finish()
                                     },
                                     otherVersion = {
@@ -343,8 +398,11 @@ class PlaybackActivity : ComponentActivity() {
                                     )
                                     finish()
                                 },
-                                advance = {
-                                    setResult(RESULT_OK, Intent().putExtra("playback", request.id))
+                                advance = { next ->
+                                    setResult(
+                                        RESULT_OK,
+                                        Intent().putExtra("playback", request.id).putExtra("next", next),
+                                    )
                                     finish()
                                 },
                                 pip = pip,
@@ -359,6 +417,11 @@ class PlaybackActivity : ComponentActivity() {
     override fun onDestroy() {
         if (isFinishing && app.playback?.id == requestId) app.playback = null
         super.onDestroy()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        LastInput.note()
     }
 
     override fun onUserLeaveHint() {

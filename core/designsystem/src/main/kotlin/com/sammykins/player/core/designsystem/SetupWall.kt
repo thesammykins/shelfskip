@@ -120,6 +120,7 @@ internal fun SetupPosters(
     wall: SetupWall,
     shelves: List<List<String>>,
     complete: Boolean,
+    cacheOnly: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val tile = if (touch()) 130.dp else 148.dp
@@ -158,6 +159,7 @@ internal fun SetupPosters(
             key(poster.url) {
                 SetupPoster(
                     poster,
+                    cacheOnly,
                     Modifier
                         .offset(left + (tile + gap) * x, top + (tile * 1.5f + gap) * y)
                         .size(tile, tile * 1.5f),
@@ -170,18 +172,20 @@ internal fun SetupPosters(
 @Composable
 private fun SetupPoster(
     tile: SetupWall.Tile,
+    cacheOnly: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     // Ask for the size a card on Home draws, so both use one file and one bitmap.
     val width = with(LocalDensity.current) { posterWidth.roundToPx() }
-    val request = rememberThumbnailRequest(tile.url, cacheOnly = false, IntSize(width, width * 3 / 2))
+    val request = rememberThumbnailRequest(tile.url, cacheOnly, IntSize(width, width * 3 / 2))
     LaunchedEffect(tile, request) {
         if (tile.settled) return@LaunchedEffect
         val result = SingletonImageLoader.get(context).execute(request)
         val bitmap: Bitmap? = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap
         tile.image = bitmap?.asImageBitmap()
-        tile.settled = true
+        // A saved Home shows before its server connects. Ask again then for a poster that isn't saved.
+        tile.settled = bitmap != null || !cacheOnly
     }
     val shown by animateFloatAsState(
         if (tile.image == null) 0f else 1f,

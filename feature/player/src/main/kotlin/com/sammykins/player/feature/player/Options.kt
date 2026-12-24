@@ -33,6 +33,8 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.touch
+import com.sammykins.player.playback.DialogueBoost
+import com.sammykins.player.playback.PictureFit
 import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.PlaybackTrack
 import com.sammykins.player.playback.SubtitleSample
@@ -47,6 +49,8 @@ internal data class Options(
     val passthrough: Boolean = false,
     val fixedColours: String? = null,
     val episode: Boolean = false,
+    val dialogue: DialogueBoost = DialogueBoost.Off,
+    val picture: PictureFit = PictureFit.Fit,
 )
 
 @Composable
@@ -75,6 +79,8 @@ internal fun OptionsRoute(
                 engine.subtitleStyle,
                 passthrough = passthrough,
                 episode = episode,
+                dialogue = engine.dialogue,
+                picture = engine.pictureFit,
             ),
         )
     }
@@ -92,6 +98,8 @@ internal fun OptionsRoute(
         if (next.audio != current.audio) engine.audioDelayMs = next.audio
         if (next.subtitles != current.subtitles) engine.subtitleDelayMs = next.subtitles
         if (next.style != current.style) engine.subtitleStyle = next.style
+        if (next.dialogue != current.dialogue) engine.dialogue = next.dialogue
+        if (next.picture != current.picture) engine.pictureFit = next.picture
         if (next.sleep != sleep) model.setSleepTimer(next.sleep)
         current = next
     }, mobile, close, model.quality, model.choices, model.switching, failure, model.conversionReason?.description) {
@@ -105,6 +113,8 @@ private enum class Setting(
     Quality("Quality"),
     Speed("Speed"),
     Sleep("Sleep timer"),
+    Dialogue("Dialogue boost"),
+    Picture("Picture size"),
     Size("Subtitle size"),
     Colour("Colour"),
     Background("Background"),
@@ -213,6 +223,14 @@ internal fun OptionsSheet(
                 is SleepTimer.Minutes -> "${it.count} min"
             }
         }) { change(value.copy(sleep = it)) }
+        Option(Setting.Picture, PictureFit.entries, value.picture, { it.name }) { change(value.copy(picture = it)) }
+        if (value.passthrough) {
+            if (!choosing) Locked("Dialogue boost", "Passthrough")
+        } else {
+            Option(Setting.Dialogue, DialogueBoost.entries, value.dialogue, { it.name }) {
+                change(value.copy(dialogue = it))
+            }
+        }
         if (!choosing) {
             if (value.passthrough) {
                 Locked(

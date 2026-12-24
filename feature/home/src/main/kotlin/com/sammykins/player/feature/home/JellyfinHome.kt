@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.NavDestination
@@ -121,13 +122,29 @@ fun JellyfinHome(
     var retry by remember { mutableStateOf(false) }
     val layout = preferences.layout
     LaunchedEffect(server, retry, playbackRevision) { model.refresh(server, layout) }
-    val state = model.state
     val shelves = model.shelves
+    val suggested = suggestedModel(server.storageId)
+    val includeSuggested = layout.shelf(SUGGESTED).visible
+    if (includeSuggested) {
+        // The shelves come first. Suggestions follow once they are on screen.
+        LaunchedEffect(suggested, model.state is HomeState.Hubs, retry, playbackRevision) {
+            if (model.state is HomeState.Hubs) suggested.refresh(server.tastes())
+        }
+    }
+    val state = model.state.withSuggested(suggested.hub.takeIf { includeSuggested })
     val channels = rememberLiveShelf(live, layout)
     LaunchedEffect(preferences, shelves, channels) {
         if (shelves.isNotEmpty() || channels != null) preferences.discover(shelves.withLive(channels))
     }
-    val all = remember(state, channels) { state.withLive(channels) }
+    val ready = model.state is HomeState.Hubs || model.state == HomeState.Empty
+    val pinned = pinnedShelves(server.storageId, server, layout, ready, retry to playbackRevision, server::titles)
+    val all =
+        remember(state, channels, layout.removed, pinned) {
+            state.kept(layout).withPinned(pinned).withLive(channels)
+        }
+    // Jellyfin has no request for this. The layout hides the card on this device.
+    val removal = remember(model, preferences) { Removal(preferences, model.viewModelScope) {} }
+    FinishRemoval(removal)
     val display =
         remember(all, layout) {
             if (all !is HomeState.Hubs) return@remember all
@@ -182,6 +199,7 @@ fun JellyfinHome(
                 model.returnTo = card
                 channels?.onWatch?.invoke(channel)
             },
+            removal = removal,
         )
     }
 }

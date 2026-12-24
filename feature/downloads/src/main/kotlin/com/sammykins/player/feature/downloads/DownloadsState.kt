@@ -11,11 +11,11 @@ sealed interface DownloadsState {
 
     /**
      * The downloads, oldest first, with each show's episodes together by season and number.
-     * [storage] is null when the volume can't be read. [armed] freezes the scope shown in the dialog.
+     * [storage] is this device, then each card that is in. [armed] freezes the scope shown in the dialog.
      */
     data class Ready(
         val rows: List<DownloadRow>,
-        val storage: Storage?,
+        val storage: List<Storage>,
         val offline: Boolean,
         val armed: Removal? = null,
         val removalFailures: Int = 0,
@@ -115,6 +115,11 @@ sealed interface RowStatus {
 
     data object Verifying : RowStatus
 
+    /** Stopped by the viewer. */
+    data class Paused(
+        val progress: Float,
+    ) : RowStatus
+
     data class Failed(
         val reason: FailureReason,
     ) : RowStatus
@@ -123,17 +128,22 @@ sealed interface RowStatus {
     data object CardRemoved : RowStatus
 }
 
+/** Whether the viewer can stop it for now. */
+internal val RowStatus.canPause
+    get() = this == RowStatus.Queued || this == RowStatus.WaitingForUnmetered || this is RowStatus.Downloading
+
 enum class FailureReason {
     Interrupted,
     Network,
     ServerRejected,
     InvalidResponse,
     NotEnoughSpace,
+    OverLimit,
     Storage,
     ConversionRefused,
 }
 
-/** The volume downloads are on: what they take, what everything else takes, and what is free. */
+/** Somewhere downloads can go: what they take, what everything else takes, and what is free. */
 @Immutable
 data class Storage(
     val name: String,

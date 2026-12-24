@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.sammykins.player.model.Title
-import com.sammykins.player.plex.PlexServer
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
@@ -18,7 +17,7 @@ internal class LauncherArtwork(
     private val directory = File(context.cacheDir, "tvhome")
 
     fun poster(
-        server: PlexServer,
+        server: LauncherSource,
         title: Title,
     ): Uri? {
         val art = title.poster ?: return null

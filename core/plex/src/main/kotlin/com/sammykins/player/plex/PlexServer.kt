@@ -3,6 +3,7 @@ package com.sammykins.player.plex
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Extra
+import com.sammykins.player.model.GroupEditor
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LibraryChoice
 import com.sammykins.player.model.LibraryFilter
@@ -10,7 +11,12 @@ import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.MediaPart
+import com.sammykins.player.model.QUEUE_LIMIT
+import com.sammykins.player.model.SEARCH_GROUPS
+import com.sammykins.player.model.STARS
 import com.sammykins.player.model.SavedFile
+import com.sammykins.player.model.SearchGroup
+import com.sammykins.player.model.SearchResults
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.StreamLimit
@@ -36,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -108,6 +115,7 @@ private class Resource(
     val provides: String,
     val accessToken: String? = null,
     val connections: List<Connection> = emptyList(),
+    val owned: Boolean = false,
 )
 
 @Serializable
@@ -136,6 +144,21 @@ class PlexAccount internal constructor(
     @Volatile private var credential = token
 
     internal val watchlist = PlexWatchlist(device, this)
+
+    @Volatile private var limited: Boolean? = null
+
+    /** Whether Plex Home limits this viewer, as it does a child. No answer counts as yes. */
+    internal fun isRestricted(): Boolean {
+        limited?.let { return it }
+        val user =
+            try {
+                withCredential { device.call("user", token = it) }.jsonObject
+            } catch (_: IOException) {
+                return true
+            }
+        return (user["restricted"]?.jsonPrimitive?.booleanOrNull ?: true).also { limited = it }
+    }
+
     internal val together = WatchTogether(device, this)
 
     fun userId(): String =
@@ -266,7 +289,7 @@ class PlexAccount internal constructor(
                         }.flatMap { it.connections }
                         .distinctBy { it.uri },
                     device,
-                    ServerAccess(first.accessToken ?: token),
+                    ServerAccess(first.accessToken ?: token, first.owned),
                     this,
                     refreshAccess = { renewServerAccess(machine) },
                 )
@@ -278,6 +301,8 @@ class ServerUnreachable internal constructor() : IOException("No secure connecti
 
 internal class ServerAccess(
     val token: String,
+    /** Whether this viewer runs the server, rather than sharing it. */
+    val owned: Boolean = false,
 )
 
 class ServerChoice internal constructor(
@@ -420,6 +445,10 @@ class PlexServer internal constructor(
     val together get() = account.together
 
     @Volatile private var access = access
+
+    internal val owned get() = access.owned
+
+    val groupEditor: GroupEditor = PlexGroups(this)
 
     @Synchronized
     private fun renew(rejected: ServerAccess): ServerAccess {
@@ -566,6 +595,8 @@ class PlexServer internal constructor(
         section: LibrarySection,
         previous: LibraryPage? = null,
         query: LibraryQuery = LibraryQuery(),
+        /** One large page of titles picked at random. Plex reorders every request, so there is no next page. */
+        shuffle: Boolean = false,
     ): LibraryPage {
         val offset = if (previous == null) 0 else requireNotNull(previous.nextOffset)
         // Collections and playlists come in one response, so they are one page.
@@ -574,7 +605,7 @@ class PlexServer internal constructor(
             SectionKind.Playlists -> return LibraryPage(playlists(), null)
             else -> Unit
         }
-        val pageSize = 60
+        val pageSize = if (shuffle) QUEUE_LIMIT else 60
         val shows = section.kind == SectionKind.Shows
         val merged = section.id == "merged:${section.kind}"
         val matches =
@@ -595,7 +626,9 @@ class PlexServer internal constructor(
                         require(section.id.toIntOrNull()?.let { it > 0 } == true)
                         addPathSegments("library/sections").addPathSegment(section.id).addPathSegment("all")
                     }
-                    if (merged || query.sort != LibrarySort.Title || query.descending) {
+                    if (shuffle) {
+                        addQueryParameter("sort", "random")
+                    } else if (merged || query.sort != LibrarySort.Title || query.descending) {
                         addQueryParameter("sort", query.sort.field + if (query.descending) ":desc" else "")
                     }
                     if (query.unwatched) addQueryParameter(if (shows) "unwatchedLeaves" else "unwatched", "1")
@@ -611,7 +644,8 @@ class PlexServer internal constructor(
         val rows = page.rows("Metadata")
         val end = offset + rows.size
         val total = page.text("totalSize")?.toIntOrNull()
-        val next = end.takeIf { rows.isNotEmpty() && (total?.let { end < it } ?: (rows.size == pageSize)) }
+        val more = rows.isNotEmpty() && !shuffle && (total?.let { end < it } ?: (rows.size == pageSize))
+        val next = end.takeIf { more }
         // Keep identities across page boundaries. A later copy can even bridge two earlier groups.
         val records =
             previous?.records.orEmpty() +
@@ -659,9 +693,70 @@ class PlexServer internal constructor(
                 .flatten()
         }
 
-    suspend fun search(query: String): List<Title> {
+    /** Every movie, show and episode of a person or genre from [search]. */
+    suspend fun titles(group: SearchGroup): List<Title> =
+        coroutineScope {
+            val types = if (group.kind == SearchGroup.Kind.Genre) listOf("1", "2") else listOf("1", "2", "4")
+            types
+                .flatMap { type ->
+                    group.ids.map { filter ->
+                        async(Dispatchers.IO) {
+                            libraryRecords(type, ::LibraryRecord) {
+                                addQueryParameter(filter.substringBefore('='), filter.substringAfter('='))
+                            }.mergedTitles(emptyMap())
+                        }
+                    }
+                }.awaitAll()
+                .flatten()
+                .distinctBy { it.id }
+        }
+
+    private fun searchGroups(
+        hubs: List<JsonObject>,
+        wanted: List<String>,
+    ): List<SearchGroup> {
+        // Plex lists a person or genre once for each library that has one, by an ID they share.
+        val tags = { jobs: List<String> ->
+            hubs
+                .filter { it.text("type") in jobs }
+                .flatMap { it.rows("Directory") }
+                .filter { matchesQuery(wanted, it.text("tag")) && it.text("filter")?.matches(tagFilter) == true }
+                .groupBy { requireNotNull(it.text("tag")) }
+        }
+        val people =
+            tags(Credit.Job.entries.map { it.name.lowercase() }).map { (name, rows) ->
+                val photo = rows.firstNotNullOfOrNull { row -> row.text("thumb")?.takeIf { it.startsWith("https://") } }
+                val ids = rows.mapNotNull { it.text("filter") }.distinct()
+                SearchGroup(name, SearchGroup.Kind.Person, ids, photo?.let(::Artwork))
+            }
+        val genres =
+            tags(listOf("genre")).map { (name, rows) ->
+                SearchGroup(name, SearchGroup.Kind.Genre, rows.mapNotNull { it.text("filter") }.distinct())
+            }
+        // The search names a collection without the ID its page needs.
+        val collections =
+            if (hubs.none { it.text("type") == "collection" && it.rows("Directory").isNotEmpty() }) {
+                emptyList()
+            } else {
+                try {
+                    collections().filter { matchesQuery(wanted, it.name) }
+                } catch (_: IOException) {
+                    emptyList()
+                }
+            }
+        val playlists =
+            hubs
+                .flatMap { it.rows("Metadata") }
+                .filter { it.text("type") == "playlist" && it.text("playlistType") == "video" }
+                .map { it.title() }
+                .filter { matchesQuery(wanted, it.name) }
+        val holders = (collections + playlists).map { SearchGroup(it.name, SearchGroup.Kind.Collection, listOf(it.id)) }
+        return (people + holders + genres).take(SEARCH_GROUPS)
+    }
+
+    suspend fun search(query: String): SearchResults {
         val wanted = searchWords(query)
-        if (wanted.isEmpty()) return emptyList()
+        if (wanted.isEmpty()) return SearchResults(emptyList())
         val url =
             requireNotNull(base.resolve("/hubs/search"))
                 .newBuilder()
@@ -677,16 +772,18 @@ class PlexServer internal constructor(
                     continuation.resumeWith(runCatching { call.container() })
                 }
             }
-        return results
-            .rows("Hub")
-            .flatMap { it.rows("Metadata") }
-            .filter { it.text("type") in searchableKinds }
-            // Some hubs contain discovery results with no rating key on this server.
-            .filter { !it.text("ratingKey").isNullOrBlank() && !it.text("title").isNullOrBlank() }
-            // Plex also returns spelling guesses and titles related by cast or genre; keep only real matches.
-            .filter { matchesQuery(wanted, it.text("title"), it.text("originalTitle")) }
-            .copyGroups()
-            .map { it.mergedTitle() }
+        val hubs = results.rows("Hub")
+        val titles =
+            hubs
+                .flatMap { it.rows("Metadata") }
+                .filter { it.text("type") in searchableKinds }
+                // Some hubs contain discovery results with no rating key on this server.
+                .filter { !it.text("ratingKey").isNullOrBlank() && !it.text("title").isNullOrBlank() }
+                // Plex also returns spelling guesses and titles related by cast or genre; keep only real matches.
+                .filter { matchesQuery(wanted, it.text("title"), it.text("originalTitle")) }
+                .copyGroups()
+                .map { it.mergedTitle() }
+        return SearchResults(titles, groups = withContext(Dispatchers.IO) { searchGroups(hubs, wanted) })
     }
 
     /** Resolve the public identifier locally on PMS, without asking Plex's subtitle provider. */
@@ -858,7 +955,7 @@ class PlexServer internal constructor(
                 .newBuilder()
                 .addPathSegments("library/parts")
                 .addPathSegment(part.id)
-                .addQueryParameter("allParts", "0")
+                .addQueryParameter("allParts", if (part.rest.isEmpty()) "0" else "1")
         if (from.audio != to.audio) url.addQueryParameter("audioStreamID", to.audio.toString())
         if (from.subtitle != to.subtitle) url.addQueryParameter("subtitleStreamID", (to.subtitle ?: 0L).toString())
         val request =
@@ -876,8 +973,9 @@ class PlexServer internal constructor(
         val versions = metadata(id).singleOrNull()?.rows("Media").orEmpty()
         return versions
             .mapIndexedNotNull { index, version ->
-                val file = version.rows("Part").singleOrNull() ?: return@mapIndexedNotNull null
-                if (file.text("id") == part.id) IndexedValue(index, file) else null
+                val files = version.rows("Part")
+                val same = files.map { it.text("id") } == listOf(part.id) + part.rest.map { it.id }
+                if (same) IndexedValue(index, files.first()) else null
             }.singleOrNull() ?: throw ConversionRefused()
     }
 
@@ -887,7 +985,10 @@ class PlexServer internal constructor(
         audio: Long,
         subtitle: Long? = null,
         index: Int = conversionSource(part).index,
-    ) = HlsRequest(base, device.identifier, requireNotNull(part.titleId), index, profile, audio, subtitle)
+    ): HlsRequest {
+        val title = requireNotNull(part.titleId)
+        return HlsRequest(base, device.identifier, title, index, profile, audio, subtitle, part.rest.isNotEmpty())
+    }
 
     fun partUrl(
         part: MediaPart,
@@ -899,7 +1000,20 @@ class PlexServer internal constructor(
         return if (download) url.newBuilder().addQueryParameter("download", "1").build() else url
     }
 
-    private fun container(url: HttpUrl): JsonObject = http.newCall(Request.Builder().url(url).build()).container()
+    internal fun container(
+        url: HttpUrl,
+        method: String = "GET",
+    ): JsonObject {
+        val body = ByteArray(0).toRequestBody().takeIf { method != "GET" }
+        return http
+            .newCall(
+                Request
+                    .Builder()
+                    .url(url)
+                    .method(method, body)
+                    .build(),
+            ).container()
+    }
 
     private fun Call.container(): JsonObject {
         val response = read() as? JsonObject
@@ -927,13 +1041,44 @@ class PlexServer internal constructor(
         return rows.map { HomeSnapshot.resumeCard(it, copies[it.text("ratingKey")]) }
     }
 
-    fun watchlistTitles(): List<Title> =
-        matchWatchlist(watchlist.guids()) { type, guids ->
+    /**
+     * This server's titles from the Watchlist, in its order. [missing] keeps the ones it doesn't have in their places,
+     * except for a restricted viewer, whose server may be hiding them on purpose.
+     */
+    fun watchlistTitles(missing: Boolean = false): List<Title> {
+        val listed = watchlist.titles()
+        val owned = owned(listed.keys)
+        val all = missing && owned.size < listed.size && !account.isRestricted()
+        return listed.mapNotNull { (guid, title) -> owned[guid] ?: title.takeIf { all } }.distinctBy { it.id }
+    }
+
+    /** This server's playable copies of titles Plex knows by [guids]. */
+    internal fun owned(guids: Collection<String>): Map<String?, Title> =
+        matchWatchlist(guids) { type, some ->
             libraryRecords(
                 type,
                 { it },
                 includeMedia = type == "1",
-            ) { addQueryParameter("guid", guids.joinToString(",")) }
+            ) { addQueryParameter("guid", some.joinToString(",")) }
+        }
+
+    /** Wikipedia ignores the limits on a child's library, so a restricted viewer never gets to ask it. */
+    internal fun mayDescribe(): Boolean = !account.isRestricted()
+
+    /** Up to [limit] films and series that fit [description], likeliest first, as Plex describes them. */
+    internal suspend fun described(
+        description: String,
+        limit: Int,
+    ): List<Title> =
+        withContext(Dispatchers.IO) {
+            check(mayDescribe())
+            wikipediaTitles(description)
+                .take(limit + 3)
+                .map { async { watchlist.matching(it) } }
+                .awaitAll()
+                .filterNotNull()
+                .distinctBy { it.guid }
+                .take(limit)
         }
 
     fun continueWatching(): List<Title> = HomeSnapshot.continuingTitles(continueWatchingCards())
@@ -1034,12 +1179,16 @@ class PlexServer internal constructor(
         return rows
     }
 
+    /** The new revision makes Library read its sections again. A first playlist adds one; the last takes it away. */
+    @Synchronized
+    internal fun forgetCollections() {
+        collectionListing = null
+        libraryRevision++
+    }
+
     private fun forgetLibraryCaches() {
         copyIndexes.clear()
-        synchronized(this) {
-            collectionListing = null
-            libraryRevision++
-        }
+        forgetCollections()
     }
 
     /**
@@ -1079,7 +1228,7 @@ class PlexServer internal constructor(
         )
     }
 
-    private fun send(
+    internal fun send(
         method: String,
         url: HttpUrl,
     ) = http
@@ -1283,7 +1432,8 @@ class PlexServer internal constructor(
 
     /** A collection or video playlist with its titles in the server's order. */
     fun group(id: String): TitleGroup {
-        val title = metadata(id).single().title()
+        val row = metadata(id).single()
+        val title = row.title()
         val playlist =
             when (title.kind) {
                 is TitleKind.Collection -> false
@@ -1292,7 +1442,8 @@ class PlexServer internal constructor(
             }
         val rows = groupRows(id, playlist)
         val cards = rows.groupItems()
-        return TitleGroup(title, cards, if (playlist) rows.map { it.title() } else cards)
+        val editable = row.editable && (playlist || owned)
+        return TitleGroup(title, cards, if (playlist) rows.map { it.title() } else cards, editable)
     }
 
     /** The count shown on the collection screen. Plex's listing counts the copies separately. */
@@ -1301,7 +1452,7 @@ class PlexServer internal constructor(
     /** Queue entries are positional. Unlike the catalog, a queue must retain repeated titles. */
     fun playlistEntries(id: String): List<Title> = groupRows(id, playlist = true).map { it.title() }
 
-    private fun groupRows(
+    internal fun groupRows(
         id: String,
         playlist: Boolean,
     ): List<JsonObject> =
@@ -1358,7 +1509,7 @@ class PlexServer internal constructor(
         return container(url).rows("Metadata").map { it.title() }
     }
 
-    private fun metadata(
+    internal fun metadata(
         id: String,
         children: Boolean = false,
     ): List<JsonObject> =
@@ -1524,6 +1675,26 @@ class PlexServer internal constructor(
             .sortedBy { it.first().text("index")?.toIntOrNull() }
             .map { it.mergedTitle() }
 
+    /** Every episode of show [id], including those that exist in only one of the matched libraries. */
+    fun episodes(id: String): List<Title> =
+        currentCopies(metadata(id).single())
+            .flatMap { show ->
+                val path = "/library/metadata/${requireNotNull(show.text("ratingKey"))}/allLeaves"
+                container(
+                    base
+                        .newBuilder()
+                        .encodedPath(path)
+                        .titleFields()
+                        .build(),
+                ).rows("Metadata")
+            }.childGroups()
+            .sortedWith(
+                compareBy(
+                    { it.first().text("parentIndex")?.toIntOrNull() },
+                    { it.first().text("index")?.toIntOrNull() },
+                ),
+            ).map { it.mergedTitle() }
+
     /**
      * The episode after [id] in its show: the next in its season, else the first of the next season.
      * After a file that spans several episodes, that is the one after its last.
@@ -1613,6 +1784,31 @@ class PlexServer internal constructor(
             .sortedBy { it.kind }
 
     /**
+     * Movies and shows this viewer last played, latest first. This reads their own watch state. The server's history
+     * would show an owner what everyone else played.
+     */
+    fun recentlyPlayed(): List<Title> =
+        sectionRows()
+            .filter { it.text("type") in setOf("movie", "show") }
+            .flatMap { section ->
+                container(
+                    base
+                        .newBuilder()
+                        .addPathSegments("library/sections")
+                        .addPathSegment(requireNotNull(section.text("key")))
+                        .addPathSegment("all")
+                        .addQueryParameter("sort", "lastViewedAt:desc")
+                        .addQueryParameter("X-Plex-Container-Start", "0")
+                        .addQueryParameter("X-Plex-Container-Size", "10")
+                        .titleFields()
+                        .build(),
+                ).rows("Metadata")
+            }.map { it.title() }
+            .filter { it.lastViewedAtMs != null }
+            .distinctBy { it.id }
+            .sortedByDescending { it.lastViewedAtMs }
+
+    /**
      * Movies and shows in this server's libraries that Plex relates to [id]: similar titles first, then
      * those that share a director or actor. Matched copies are one title, and [id]'s own copies are left out.
      */
@@ -1635,6 +1831,38 @@ class PlexServer internal constructor(
             .map { it.mergedTitle() }
             .distinctBy { it.id }
             .take(20)
+
+    /**
+     * Up to [count] trailers that Plex picks to play before film [id], for [extraStream]. A trailer has no age rating
+     * to hold against a restricted viewer's limits, so they get none.
+     */
+    fun trailersBefore(
+        id: String,
+        count: Int,
+    ): List<Title> {
+        if (account.isRestricted()) return emptyList()
+        val url =
+            base
+                .newBuilder()
+                .addPathSegment("playQueues")
+                .addQueryParameter("type", "video")
+                .addQueryParameter(
+                    "uri",
+                    "server://$identifier/com.plexapp.plugins.library/library/metadata/$id",
+                ).addQueryParameter("extrasPrefixCount", count.toString())
+                .build()
+        return container(url, "POST").rows("Metadata").filter { it.text("type") == "clip" }.take(count).map {
+            it.title()
+        }
+    }
+
+    /** The theme of show [id], for [calls], or null when Plex has none. */
+    fun themeMusic(id: String): HttpUrl? =
+        metadata(id)
+            .single()
+            .text("theme")
+            ?.takeIf { it.startsWith("/library/metadata/") }
+            ?.let(base::resolve)
 
     /**
      * The widest single-file version of extra [id]. A file beside the title plays from the server. Plex
@@ -1791,7 +2019,7 @@ class PlexServer internal constructor(
     }
 
     // An index entry can outlive a rescan. Recheck identities before merging files or writing progress.
-    private fun currentCopies(row: JsonObject): List<JsonObject> {
+    internal fun currentCopies(row: JsonObject): List<JsonObject> {
         val id = requireNotNull(row.text("ratingKey"))
         val rows =
             listOf(row) +
@@ -1911,6 +2139,55 @@ class PlexServer internal constructor(
         return affected
     }
 
+    /** Rates [title] and its copies in other libraries for this viewer. Null takes the rating away. */
+    fun rate(
+        title: Title,
+        stars: Int?,
+    ) {
+        require(stars == null || stars in 1..STARS)
+        val row = metadata(title.id).single()
+        if (title.guid != null && title.guid != row.text("guid")) throw IOException("Title changed before rating")
+        for (copy in currentCopies(row)) {
+            val url =
+                requireNotNull(base.resolve("/:/rate"))
+                    .newBuilder()
+                    .addQueryParameter("identifier", "com.plexapp.plugins.library")
+                    .addQueryParameter("key", copy.text("ratingKey"))
+                    .addQueryParameter("rating", (stars?.times(10 / STARS) ?: -1).toString())
+                    .build()
+            http
+                .newCall(
+                    Request
+                        .Builder()
+                        .url(url)
+                        .put(ByteArray(0).toRequestBody())
+                        .build(),
+                ).execute()
+                .use { if (!it.isSuccessful) throw PlexHttpException(it.code) }
+        }
+    }
+
+    /** Takes [title] and its copies off Continue Watching. Plex keeps the place, and playing it again brings it back. */
+    fun removeFromContinueWatching(title: Title) {
+        for (copy in currentCopies(metadata(title.id).single())) {
+            val url =
+                requireNotNull(base.resolve("/actions/removeFromContinueWatching"))
+                    .newBuilder()
+                    .addQueryParameter("ratingKey", copy.text("ratingKey"))
+                    .build()
+            http
+                .newCall(
+                    Request
+                        .Builder()
+                        .url(url)
+                        .put(ByteArray(0).toRequestBody())
+                        .build(),
+                ).execute()
+                .use { if (!it.isSuccessful) throw PlexHttpException(it.code) }
+        }
+        timelineChanges.tryEmit(Unit)
+    }
+
     private fun sendTimeline(
         title: Title,
         positionMs: Long,
@@ -1951,6 +2228,7 @@ class PlexServer internal constructor(
     }
 }
 
+private val tagFilter = Regex("[a-z]+=\\d+")
 private val searchableKinds = setOf("movie", "show", "episode")
 private val accents = Regex("\\p{Mn}+")
 private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")

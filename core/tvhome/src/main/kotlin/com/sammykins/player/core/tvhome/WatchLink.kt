@@ -16,11 +16,13 @@ import kotlinx.coroutines.withContext
  * `continue` resumes the title from the launcher; `details` only opens its Details, as the box gate does.
  */
 class WatchLink private constructor(
-    val item: PlexItemId,
+    /** The viewer's storage ID, which names their server too. */
+    val serverId: String,
+    val titleId: String,
     val opensPlayer: Boolean,
 ) {
-    val serverId: String get() = item.scope.storageId
-    val titleId: String get() = item.titleId
+    /** The title on a Plex server, or null for a Jellyfin one. */
+    val item: PlexItemId? = PlexScope.read(serverId)?.let { PlexItemId(it, titleId) }
 
     data class Resume(
         val titleId: String,
@@ -34,7 +36,7 @@ class WatchLink private constructor(
         quality: PlaybackQuality,
     ): Resume? =
         withContext(Dispatchers.IO) {
-            if (!item.belongsTo(server)) return@withContext null
+            if (item?.belongsTo(server) != true) return@withContext null
             val details = server.details(titleId)
             val part = quality.preferred(details) ?: return@withContext null
             val title = details.cut(part.titleId).title
@@ -46,7 +48,9 @@ class WatchLink private constructor(
         private const val SCHEME = "notinfuse"
         private const val HOST = "continue"
         private const val DETAILS_HOST = "details"
-        private val title = Regex("[0-9]{1,20}")
+        private val plexTitle = Regex("[0-9]{1,20}")
+        private val jellyfin = Regex("jellyfin_[0-9a-f]{32}_[0-9a-f]{32}")
+        private val jellyfinTitle = Regex("[0-9a-f]{32}")
 
         internal fun uri(
             serverId: String,
@@ -66,10 +70,20 @@ class WatchLink private constructor(
             if (uri.scheme != SCHEME || host !in setOf(HOST, DETAILS_HOST)) return null
             if (uri.query != null || uri.fragment != null) return null
             val segments = uri.pathSegments
-            if (segments.size != 2 || !title.matches(segments[1])) return null
-            val scope = PlexScope.read(segments[0]) ?: return null
-            return WatchLink(PlexItemId(scope, segments[1]), host == HOST)
-                .takeIf { uri == uri(it.serverId, it.titleId, host) }
+            if (segments.size != 2) return null
+            val (server, title) = segments
+            val known =
+                (PlexScope.read(server) != null && title.matches(plexTitle)) ||
+                    (server.matches(jellyfin) && title.matches(jellyfinTitle))
+            return if (known) {
+                WatchLink(
+                    server,
+                    title,
+                    host == HOST,
+                ).takeIf { uri == uri(server, title, host) }
+            } else {
+                null
+            }
         }
 
         fun from(intent: Intent): WatchLink? = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW }?.let(::read)

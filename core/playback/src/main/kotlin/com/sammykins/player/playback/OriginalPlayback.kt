@@ -34,9 +34,11 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.extractor.text.Subtitle
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
@@ -85,6 +87,9 @@ sealed interface Original {
         override val originalLanguage: String? = null,
         val converted: Boolean = false,
         override val hasAudio: Boolean = false,
+        val durationMs: Long = 0,
+        /** The files after this one in a split film. Each has its own [durationMs] and subtitles. */
+        val rest: List<Stream> = emptyList(),
     ) : Original
 
     class Download(
@@ -191,7 +196,7 @@ class OriginalPlayback(
             .setTrackSelector(selector)
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), false)
             .setVideoChangeFrameRateStrategy(
-                if (output.matchFrameRate && android.os.Build.VERSION.SDK_INT < 31) {
+                if (android.os.Build.VERSION.SDK_INT < 31) {
                     C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
                 } else {
                     C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
@@ -217,6 +222,15 @@ class OriginalPlayback(
             if (!encodedAudio.value) renderers.audioDelayMs = value.coerceIn(-1000L, 1000L)
         }
 
+    /** Encoded sound leaves the device untouched, so nothing here can raise it. */
+    var dialogue: DialogueBoost
+        get() = if (encodedAudio.value) DialogueBoost.Off else renderers.dialogue.boost
+        set(value) {
+            if (!encodedAudio.value) renderers.dialogue.boost = value
+        }
+
+    var pictureFit by mutableStateOf(output.pictureFit)
+
     var subtitleDelayMs: Long
         get() = player.subtitleDelayMilliseconds
         set(value) {
@@ -230,7 +244,50 @@ class OriginalPlayback(
     private var focus: PlaybackFocus? = null
     private var resumeAfterFailure = false
     private var stoppedPosition: Long? = null
-    val playWhenReady get() = player.playWhenReady
+    private val resume = ResumePoint(startMs)
+
+    /** How far [play] goes back after a pause. A room or a live channel leaves it at 0. */
+    var rewindMs = 0L
+
+    /** A TV is changing its refresh rate. The film starts once it has, if the viewer still wants it to. */
+    private var holding = false
+    private var wanted = false
+    val playWhenReady get() = if (holding) wanted else player.playWhenReady
+
+    private fun hold(on: Boolean) {
+        // A room or a live channel keeps its own clock, so only the ordinary player waits.
+        if (on == holding || (on && focus == null)) return
+        if (on) wanted = player.playWhenReady
+        holding = on
+        setPlaying(wanted)
+    }
+
+    private fun setPlaying(playing: Boolean) {
+        wanted = playing
+        if (!playing) transfer?.stall = null
+        player.playWhenReady = playing && !holding
+        if (holding) current.value = now()
+    }
+
+    private fun now() =
+        when (player.playbackState) {
+            Player.STATE_ENDED -> {
+                PlaybackState.Ended
+            }
+
+            Player.STATE_READY -> {
+                when {
+                    player.isPlaying -> PlaybackState.Playing
+                    holding && wanted -> PlaybackState.Loading
+                    else -> PlaybackState.Paused
+                }
+            }
+
+            else -> {
+                PlaybackState.Loading
+            }
+        }
+
     val positionMs get() = if (switching != null) switchPosition else stoppedPosition ?: player.currentPosition
     val durationMs get() = player.duration.takeIf { it > 0 }
     private var liveBaseMs = 0L
@@ -632,12 +689,7 @@ class OriginalPlayback(
                         transfer?.beginStall()
                     }
                     if (player.playbackState == Player.STATE_ENDED && focus != null) pause()
-                    current.value =
-                        when (player.playbackState) {
-                            Player.STATE_ENDED -> PlaybackState.Ended
-                            Player.STATE_READY -> if (player.isPlaying) PlaybackState.Playing else PlaybackState.Paused
-                            else -> PlaybackState.Loading
-                        }
+                    current.value = now()
                 }
             },
         )
@@ -697,6 +749,7 @@ class OriginalPlayback(
             val selection = player.trackSelectionParameters.buildUpon()
             for (match in matches) {
                 val group = player.currentTracks.groups[match.group]
+                selector.picked(group, match.index)
                 selection.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, match.index))
             }
             player.trackSelectionParameters = selection.build()
@@ -752,15 +805,27 @@ class OriginalPlayback(
         original: Original,
         startMs: Long,
     ) {
-        transfer = null
+        transfer = (original as? Original.Stream)?.let { StreamThroughput(appContext, it) }
         lastSelection = emptyList()
+        val rest = (original as? Original.Stream)?.rest.orEmpty()
+        val source =
+            if (original is Original.Stream && rest.isNotEmpty()) {
+                val whole = ConcatenatingMediaSource2.Builder()
+                for (file in listOf(original) + rest) whole.add(source(file), file.durationMs)
+                whole.build()
+            } else {
+                source(original)
+            }
+        player.setMediaSource(source, startMs)
+        player.prepare()
+    }
+
+    private fun source(original: Original): MediaSource {
         val (uri, video) =
             when (original) {
                 is Original.Stream -> {
                     Uri.parse(original.url.toString()) to
-                        OkHttpDataSource
-                            .Factory(original.calls)
-                            .setTransferListener(StreamThroughput(appContext, original).also { transfer = it })
+                        OkHttpDataSource.Factory(original.calls).setTransferListener(transfer)
                 }
 
                 is Original.Download -> {
@@ -780,12 +845,9 @@ class OriginalPlayback(
                 .setUri(uri)
                 .setSubtitleConfigurations(original.subtitles.map { it.track.configuration() })
                 .build()
-        val source =
-            DefaultMediaSourceFactory(sources, OriginalExtractors())
-                .withFfmpegSubtitles(sources)
-                .createMediaSource(item)
-        player.setMediaSource(source, startMs)
-        player.prepare()
+        return DefaultMediaSourceFactory(sources, OriginalExtractors())
+            .withFfmpegSubtitles(sources)
+            .createMediaSource(item)
     }
 
     /** Parse before swapping cues. The original, its clock and its selected streams keep running. */
@@ -830,6 +892,7 @@ class OriginalPlayback(
         }
         val group = player.currentTracks.groups[track.group]
         if (group.type == C.TRACK_TYPE_TEXT) hideOnlineSubtitle()
+        selector.picked(group, track.index)
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -869,6 +932,7 @@ class OriginalPlayback(
         transfer?.windows?.clear()
         transfer?.segments?.clear()
         if (switching != null) switchPosition = positionMs.coerceAtLeast(0)
+        resume.chose(positionMs)
         player.seekTo(positionMs.coerceAtLeast(0))
     }
 
@@ -881,17 +945,14 @@ class OriginalPlayback(
     }
 
     /** Only the local Android player owns focus. A room or Quest remote has its own playback clock. */
-    fun startLocal() {
+    fun startLocal(play: Boolean = true) {
         focus?.let {
             it.active = true
             return
         }
         player.setWakeMode(C.WAKE_MODE_LOCAL)
-        focus =
-            PlaybackFocus(appContext) { playing ->
-                if (!playing) transfer?.stall = null
-                player.playWhenReady = playing
-            }
+        focus = PlaybackFocus(appContext, ::setPlaying)
+        if (!play) return
         when (current.value) {
             PlaybackState.Loading, PlaybackState.Playing, PlaybackState.Paused -> play()
             else -> Unit
@@ -913,7 +974,7 @@ class OriginalPlayback(
     }
 
     private fun pauseForFailure() {
-        resumeAfterFailure = player.playWhenReady
+        resumeAfterFailure = playWhenReady
         focus?.abandon()
         player.pause()
     }
@@ -923,11 +984,15 @@ class OriginalPlayback(
         focus?.abandon()
         transfer?.stall = null
         transfer?.windows?.clear()
+        if (holding) setPlaying(false)
         player.pause()
     }
 
     fun play() {
         resumeAfterFailure = false
+        if (current.value == PlaybackState.Paused && !player.playWhenReady) {
+            resume.after(positionMs, rewindMs)?.let(::seekTo)
+        }
         focus?.play() ?: player.play()
     }
 
@@ -953,7 +1018,10 @@ class OriginalPlayback(
         }
         key(player) {
             AndroidView(
-                factory = { FitPicture(it, player, output.matchFrameRate, onFrame).also { view -> picture = view } },
+                factory = {
+                    val rate = if (output.matchFrameRate) FilmRate(it, ::hold) else null
+                    FitPicture(it, player, rate, onFrame).also { view -> picture = view }
+                },
                 modifier = modifier.fillMaxSize(),
                 onRelease = {
                     if (picture === it) picture = null
@@ -962,6 +1030,7 @@ class OriginalPlayback(
                 onReset = null,
                 update = {
                     it.projection = projection
+                    it.fit = pictureFit
                     it.showSubtitles(subtitleStyle, external ?: cues.cues, subtitleRight)
                 },
             )
