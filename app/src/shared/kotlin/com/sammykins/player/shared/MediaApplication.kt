@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Network
-import androidx.core.content.edit
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -50,6 +49,7 @@ import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.plexSizedArtwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -63,7 +63,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import kotlin.math.abs
 
 abstract class MediaApplication :
     Application(),
@@ -119,30 +118,25 @@ abstract class MediaApplication :
         }
     }
 
-    /** When each library's artwork was last saved in full. */
-    private val savedLibraries by lazy { getSharedPreferences("artwork", MODE_PRIVATE) }
-
     val artwork =
         object : ArtworkStore {
             override suspend fun size() = withContext(Dispatchers.IO) { artworkCache.size }
 
-            override suspend fun clear() =
-                withContext(Dispatchers.IO) {
-                    savedLibraries.edit { clear() }
-                    artworkCache.clear()
-                }
+            override suspend fun clear() = withContext(Dispatchers.IO) { artworkCache.clear() }
         }
 
-    internal fun libraryDue(key: String) =
-        abs(System.currentTimeMillis() - savedLibraries.getLong(key, 0L)) > 24 * 60 * 60 * 1000L
+    internal suspend fun libraryDue(key: String): Boolean {
+        while (!artworkCache.dropOldArtwork()) delay(100)
+        return artworkCache.libraryDue(key)
+    }
 
-    internal fun librarySaved(key: String) = savedLibraries.edit { putLong(key, System.currentTimeMillis()) }
+    internal fun librarySaved(key: String) = artworkCache.librarySaved(key)
 
     private fun watchArtworkSetting() {
         CoroutineScope(Dispatchers.IO).launch {
             settings.values.map { it.savedArtwork }.distinctUntilChanged().drop(1).collect {
                 // A smaller limit may drop files that a library had counted as saved.
-                savedLibraries.edit { clear() }
+                artworkCache.forgetLibraries()
                 artworkCache.recheck()
             }
         }

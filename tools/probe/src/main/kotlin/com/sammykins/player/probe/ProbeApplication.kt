@@ -41,6 +41,7 @@ class ProbeApplication :
                 response.header("Content-Length")?.toLongOrNull(),
                 response.header("Content-Encoding"),
                 response.body.byteStream(),
+                subtitles = server.subtitles(part),
             )
         }
     }

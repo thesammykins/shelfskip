@@ -172,7 +172,8 @@ internal fun JsonObject.part(
                         index.toLong(),
                         if (format == null || format == Sidecar.Format.Srt) Sidecar.Format.WebVtt else format,
                         it.text("Language"),
-                        it.text("DisplayTitle"),
+                        // DisplayTitle adds the codec and "External" to the language the player already shows.
+                        it.text("Title"),
                         it.text("IsForced") == "true",
                         it.text("IsHearingImpaired") == "true",
                     )

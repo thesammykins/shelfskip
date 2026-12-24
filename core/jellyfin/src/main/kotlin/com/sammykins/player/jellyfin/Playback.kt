@@ -19,6 +19,16 @@ class SourceRefused internal constructor(
     message: String,
 ) : IOException(message)
 
+/** Jellyfin's numbers for the tracks in use. A null track isn't known, so the report leaves it out. */
+class JellyfinTracks(
+    val audio: Long?,
+    val subtitle: Long?,
+) {
+    companion object {
+        const val SUBTITLES_OFF = -1L
+    }
+}
+
 /** Resolve again at play time. A server can withdraw direct play or change the available sources. */
 fun Jellyfin.open(
     part: MediaPart,
@@ -146,7 +156,8 @@ fun Jellyfin.convert(
                     addQueryParameter("AllowAudioStreamCopy", (copied != null).toString())
                 }
             }.build()
-    return JellyfinPlayback(this, part, session, stream, direct != null)
+    val tracks = JellyfinTracks(audio, subtitle ?: JellyfinTracks.SUBTITLES_OFF)
+    return JellyfinPlayback(this, part, session, stream, direct != null, tracks)
 }
 
 fun Jellyfin.subtitles(part: MediaPart): List<SubtitleSource> {
@@ -167,6 +178,8 @@ class JellyfinPlayback internal constructor(
     private val session: String,
     private val converted: HttpUrl? = null,
     private val directStream: Boolean = false,
+    /** The tracks the server put in a conversion. */
+    val tracks: JellyfinTracks? = null,
 ) {
     private val item = requireNotNull(part.titleId)
     val url =
@@ -209,19 +222,22 @@ class JellyfinPlayback internal constructor(
     fun start(
         positionMs: Long,
         paused: Boolean = false,
-    ) = report("", positionMs, paused)
+        tracks: JellyfinTracks? = null,
+    ) = report("", positionMs, paused, tracks)
 
     fun progress(
         positionMs: Long,
         paused: Boolean,
-    ) = report("/Progress", positionMs, paused)
+        tracks: JellyfinTracks? = null,
+    ) = report("/Progress", positionMs, paused, tracks)
 
-    fun stop(positionMs: Long) = report("/Stopped", positionMs, false)
+    fun stop(positionMs: Long) = report("/Stopped", positionMs, false, null)
 
     private fun report(
         event: String,
         positionMs: Long,
         paused: Boolean,
+        tracks: JellyfinTracks?,
     ) {
         server.post(
             "Sessions/Playing$event",
@@ -240,6 +256,8 @@ class JellyfinPlayback internal constructor(
                 put("CanSeek", true)
                 put("IsPaused", paused)
                 put("PositionTicks", positionMs * TICKS_PER_MS)
+                tracks?.audio?.let { put("AudioStreamIndex", it) }
+                tracks?.subtitle?.let { put("SubtitleStreamIndex", it) }
             },
         )
     }

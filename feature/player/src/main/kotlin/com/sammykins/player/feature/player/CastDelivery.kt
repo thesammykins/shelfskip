@@ -1,5 +1,6 @@
 package com.sammykins.player.feature.player
 
+import com.sammykins.player.jellyfin.JellyfinTracks
 import com.sammykins.player.model.DirectStream
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.StreamLimit
@@ -82,20 +83,59 @@ private fun String?.displayName() = audioLanguage(this)?.let { Locale.forLanguag
 private fun MediaPart.captionId(track: PlaybackTrack): Long? {
     if (track.onlineId != null) return null
     if (track.sidecarId != null) return sidecars.singleOrNull { it.id == track.sidecarId }?.id
+    return captions(track).singleOrNull()?.id
+}
+
+/** The file's own subtitles that match [track]. */
+private fun MediaPart.captions(track: PlaybackTrack): List<Track.Subtitle> {
     val codecs =
         when (track.mime) {
             "application/x-subrip" -> setOf("srt", "subrip")
             "text/x-ssa" -> setOf("ass", "ssa")
             "application/pgs" -> setOf("pgs", "pgssub", "hdmv_pgs_subtitle")
             "text/vtt" -> setOf("vtt", "webvtt")
-            else -> return null
+            else -> return emptyList()
         }
     return tracks
         .filterIsInstance<Track.Subtitle>()
-        .singleOrNull {
+        .filter {
             it.codec?.lowercase() in codecs && it.forced == track.forced &&
                 audioLanguage(it.language) == audioLanguage(track.language)
-        }?.id
+        }
+}
+
+/** What Jellyfin calls the tracks playing here. One it can't be sure of stays unknown. */
+internal fun MediaPart.reported(
+    playing: List<PlaybackTrack>,
+    audio: PlaybackTrack?,
+    subtitle: PlaybackTrack?,
+): JellyfinTracks {
+    // Nothing is selected before the file opens, which isn't the same as subtitles being off.
+    if (playing.isEmpty()) return JellyfinTracks(null, null)
+
+    // Tracks that look alike keep the file's order, so the second here is the second there.
+    fun PlaybackTrack.among(streams: List<Track>): Long? {
+        val alike =
+            playing.filter {
+                it.sidecarId == null && it.onlineId == null && it.mime == mime && it.channels == channels &&
+                    it.forced == forced && audioLanguage(it.language) == audioLanguage(language)
+            }
+        return streams.getOrNull(alike.indexOf(this))?.id?.takeIf { alike.size == streams.size }
+    }
+    return JellyfinTracks(
+        audio?.let { sound ->
+            audioId(sound) ?: sound.among(
+                tracks.filterIsInstance<Track.Audio>().filter {
+                    it.format.channels == sound.channels && audioLanguage(it.language) == audioLanguage(sound.language)
+                },
+            )
+        },
+        if (subtitle == null) {
+            JellyfinTracks.SUBTITLES_OFF
+        } else {
+            captionId(subtitle) ?: subtitle.among(captions(subtitle))
+        },
+    )
 }
 
 internal fun PlexServer.relay(

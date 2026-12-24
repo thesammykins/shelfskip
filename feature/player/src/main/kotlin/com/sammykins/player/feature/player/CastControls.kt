@@ -387,7 +387,7 @@ private fun CastPassword(
                     ),
                 )
             }
-            if (state.rejected) {
+            if (state.rejected && typed.text.isEmpty()) {
                 PlayerText(
                     "That password didn’t match. Enter the AirPlay password for ${state.name} again.",
                     color = colors.error,

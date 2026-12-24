@@ -12,6 +12,7 @@ import com.sammykins.player.core.downloads.DownloadVolume
 import com.sammykins.player.core.downloads.OfflineSnapshot
 import com.sammykins.player.core.downloads.OriginalPart
 import com.sammykins.player.core.downloads.scheduleDownload
+import com.sammykins.player.core.downloads.subtitles
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.OriginalPlayback
 import com.sammykins.player.playback.PlaybackOutput
@@ -47,7 +48,8 @@ class PlayOriginalActivity : ComponentActivity() {
                             val row = requireNotNull(downloads.get(intent.getIntExtra("downloadId", 0)))
                             serverId = row.part.serverId
                             titleId = org.json.JSONObject(row.snapshot.metadataJson).getString("titleId")
-                            return@withContext Original.Download((row.state as DownloadState.Ready).file.toFile())
+                            val ready = row.state as DownloadState.Ready
+                            return@withContext Original.Download(ready.file.toFile(), subtitles = ready.subtitles())
                         }
                         val name = intent.getStringExtra("server")
                         val choice = probeDevice().refresh().servers().single { it.name == name }
@@ -86,7 +88,7 @@ class PlayOriginalActivity : ComponentActivity() {
                             )
                             Log.i("Probe", "Scheduled download $id")
                         }
-                        Original.Stream(server.partUrl(part), server.calls)
+                        Original.Stream(server.partUrl(part), server.calls, part.roles, server.subtitles(part))
                     }
                 val player =
                     OriginalPlayback(

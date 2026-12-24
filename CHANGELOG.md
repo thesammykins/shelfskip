@@ -1,5 +1,16 @@
 # Shelfskip changes
 
+## Unreleased (Android)
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.425](https://github.com/thesammykins/shelfskip/releases/tag/build-425).
+
+- [Saved artwork](docs/android.md#saved-artwork) fills up again after an update from an older version. Before, pictures the app no longer used could take all the space and stop new ones saving. It also recovers after Android clears the cache or storage runs low.
+- Jellyfin’s dashboard shows the audio and subtitles you’re using, and other Jellyfin apps can start with the same ones.
+- On Jellyfin, [subtitle files](docs/android.md#external-subtitles) show their language without extra text such as **SUBRIP - External**.
+- [Profiles](docs/android.md#profiles) names the Plex viewer while you’re using Jellyfin.
+- After a wrong [AirPlay password](docs/android.md#airplay-experimental), the message clears when you start typing.
+- With TalkBack on a TV, the X in player windows now reads **Close**.
+
 ## [0.1.425](https://github.com/thesammykins/shelfskip/releases/tag/build-425) (Android)
 
 - Press Left or Right on a remote to [skip 10 seconds](docs/android.md#android-playback-controls) without opening the controls. Hold to move faster. The screen shows how far you’ve skipped.

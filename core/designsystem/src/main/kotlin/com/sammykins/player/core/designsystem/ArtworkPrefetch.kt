@@ -20,6 +20,7 @@ import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BlackholeDecoder
 import coil3.decode.DataSource
+import coil3.disk.DiskCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
@@ -260,7 +261,7 @@ interface ArtworkLibrary {
     val unmetered: Boolean
 
     /** [sizes] names the pixels this screen needs. Another screen's files don't count as saved. */
-    fun due(sizes: String): Boolean
+    suspend fun due(sizes: String): Boolean
 
     fun list(): LibraryArtwork
 
@@ -268,9 +269,8 @@ interface ArtworkLibrary {
 }
 
 /**
- * Save a library's artwork two files at a time while the app is open and nothing plays. A saved file is only
- * looked up, so a later pass fetches just what is new or changed. It stops short of filling the cache, because
- * going on would push out what it had just saved.
+ * Save a library's artwork while the app is open and nothing plays. Leaving the app pauses it, and coming back
+ * carries on from there.
  */
 @OptIn(ExperimentalCoilApi::class)
 @Composable
@@ -281,57 +281,74 @@ fun SaveLibraryArtwork(library: ArtworkLibrary) {
     val poster = with(LocalDensity.current) { posterWidth.roundToPx() }
     val hero = heroPixels()
     LaunchedEffect(library, lifecycle, poster, hero) {
-        val sizes = "$poster-${hero.width}x${hero.height}"
-        var files: List<Pair<String, Size>>? = null
-        val next = AtomicInteger()
-        var finished = false
+        val pass =
+            LibraryPass(library, cardSize(poster), Size(hero.width, hero.height)) { url, size ->
+                save(context, url, size, false) is SuccessResult
+            }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (finished) return@repeatOnLifecycle
+            if (pass.finished) return@repeatOnLifecycle
             // Home's own artwork comes first.
             delay(20.seconds)
-            withContext(Dispatchers.IO) {
-                if (!library.due(sizes)) {
-                    finished = true
-                    return@withContext
-                }
-                val cache = SingletonImageLoader.get(context).diskCache ?: return@withContext
-                val all =
-                    files ?: try {
-                        val artwork = library.list()
-                        artwork.posters.distinct().map { it to cardSize(poster) } +
-                            artwork.backdrops.distinct().map { it to Size(hero.width, hero.height) }
-                    } catch (_: IOException) {
-                        return@withContext // Try again when the viewer comes back.
-                    } catch (_: IllegalArgumentException) {
-                        return@withContext // One malformed title must not close the app.
-                    }
-                files = all
-                // Leaving the app can cancel the last two part-way.
-                next.set(maxOf(0, next.get() - 2))
-                val failures = AtomicInteger()
-                coroutineScope {
-                    repeat(2) {
-                        launch {
-                            while (failures.get() < 5 && cache.size < cache.maxSize / 10 * 9) {
-                                if (!library.unmetered) {
-                                    delay(60.seconds)
-                                    continue
-                                }
-                                val (url, size) = all.getOrNull(next.getAndIncrement()) ?: break
-                                if (save(context, url, size, false) is SuccessResult) {
-                                    failures.set(0)
-                                } else {
-                                    failures.incrementAndGet()
-                                }
-                            }
+            withContext(Dispatchers.IO) { SingletonImageLoader.get(context).diskCache?.let { pass.run(it) } }
+        }
+    }
+}
+
+/**
+ * One look through a library, two files at a time. A saved file is only looked up, so a later pass fetches just
+ * what is new or changed. It stops short of filling the cache, because going on would push out what it had just
+ * saved.
+ */
+@OptIn(ExperimentalCoilApi::class)
+internal class LibraryPass(
+    private val library: ArtworkLibrary,
+    private val poster: Size,
+    private val hero: Size,
+    private val save: suspend (url: String, size: Size) -> Boolean,
+) {
+    private val sizes = "${poster.width}-${hero.width}x${hero.height}"
+    private var files: List<Pair<String, Size>>? = null
+    private val next = AtomicInteger()
+    var finished = false
+        private set
+
+    suspend fun run(cache: DiskCache) {
+        if (!library.due(sizes)) {
+            finished = true
+            return
+        }
+        // With no room to save anything, look again when the viewer comes back.
+        if (cache.maxSize == 0L) return
+        val all =
+            files ?: try {
+                val artwork = library.list()
+                artwork.posters.distinct().map { it to poster } + artwork.backdrops.distinct().map { it to hero }
+            } catch (_: IOException) {
+                return // Try again when the viewer comes back.
+            } catch (_: IllegalArgumentException) {
+                return // One malformed title must not close the app.
+            }
+        files = all
+        // Leaving the app can cancel the last two part-way.
+        next.set(maxOf(0, next.get() - 2))
+        val failures = AtomicInteger()
+        coroutineScope {
+            repeat(2) {
+                launch {
+                    while (failures.get() < 5 && cache.size < cache.maxSize / 10 * 9) {
+                        if (!library.unmetered) {
+                            delay(60.seconds)
+                            continue
                         }
+                        val (url, size) = all.getOrNull(next.getAndIncrement()) ?: break
+                        if (save(url, size)) failures.set(0) else failures.incrementAndGet()
                     }
-                }
-                if (failures.get() < 5) {
-                    finished = true
-                    library.saved(sizes)
                 }
             }
+        }
+        if (failures.get() < 5 && cache.maxSize > 0L) {
+            finished = true
+            library.saved(sizes)
         }
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sammykins.player.jellyfin.JellyfinPlayback
+import com.sammykins.player.jellyfin.JellyfinTracks
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.Marker
@@ -97,6 +98,7 @@ internal class PlayerModel(
         original is Original.Download && title.completionMs == null && !serverId.startsWith("jellyfin_")
     private var sources = streamDetails?.let { StreamSources(it, server, jellyfin) }
     private var reporting = jellyfin
+    private var receiverFinished = false
     private var conversion: Closeable? = null
     private var convertedAudio: PlaybackTrack? = null
     private val automation = conversionSettings?.let(::StreamAutomation)
@@ -585,6 +587,7 @@ internal class PlayerModel(
     private fun finishOnReceiver(stream: CastStream) {
         // The picker is local again, but the receiver owns the final Jellyfin report.
         reporting = stream.session
+        receiverFinished = true
         if (reporting != null) played = true
         engine.finishOnReceiver(playingTitle.durationMs)
         saveFinalPosition()
@@ -623,6 +626,7 @@ internal class PlayerModel(
         val title: Title,
         val at: Long = System.currentTimeMillis(),
         val session: JellyfinPlayback? = null,
+        val tracks: JellyfinTracks? = null,
     )
 
     private val bookmarks = Channel<Bookmark>(Channel.UNLIMITED)
@@ -660,9 +664,9 @@ internal class PlayerModel(
                     if (active !== target) {
                         stopActive()
                         delivered[point.title.id] = false
-                        runCatching { target.start(last, point.send) }.onSuccess { active = target }
+                        runCatching { target.start(last, point.send, point.tracks) }.onSuccess { active = target }
                     } else {
-                        runCatching { target.progress(last, point.send) }
+                        runCatching { target.progress(last, point.send, point.tracks) }
                     }
                 }
                 stopActive()
@@ -732,15 +736,26 @@ internal class PlayerModel(
         position: Long,
         send: Boolean,
     ) {
-        val session = (cast?.state as? CastState.Remote)?.stream?.session ?: reporting
+        val remote = (cast?.state as? CastState.Remote)?.stream?.session
+        val session = remote ?: reporting
         val title = session?.let { sources?.details?.owner(it.part) } ?: playingTitle
         if ((keepsPlace || played) &&
             title.durationMs > 0
         ) {
             // The last sample can precede Plex's duration. Only the player's end event proves a finish.
             val ended = legacyPlexDownload && state.value == PlaybackState.Ended
+            val tracks =
+                if (remote != null || receiverFinished) {
+                    // This device's selection doesn't change what the receiver plays.
+                    session?.tracks
+                } else {
+                    session?.part?.reported(engine.tracks, selectedAudio(), selectedSubtitle())?.let {
+                        // A conversion has one sound track. Its subtitles are still drawn here.
+                        JellyfinTracks(session.tracks?.audio ?: it.audio, it.subtitle)
+                    }
+                }
             val place = if (ended) title.durationMs else position.coerceIn(0, title.durationMs)
-            bookmarks.trySend(Bookmark(place, send, title, session = session))
+            bookmarks.trySend(Bookmark(place, send, title, session = session, tracks = tracks))
         }
     }
 

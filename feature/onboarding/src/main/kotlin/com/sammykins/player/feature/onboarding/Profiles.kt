@@ -145,6 +145,9 @@ class Profiles internal constructor(
     private var signIn: Jellyfin.SignIn? = null
     private var user by mutableStateOf("")
     private var hasPlex by mutableStateOf(false)
+
+    /** Who Plex opens as when it isn't the active account. Null when it asks at launch. */
+    private var plexViewer by mutableStateOf<String?>(null)
     var generation by mutableIntStateOf(0)
         private set
     private var added: Jellyfin? = null
@@ -159,11 +162,10 @@ class Profiles internal constructor(
                 withContext(Dispatchers.IO) {
                     store.all.keys
                         .filter { it.startsWith("jellyfin_") }
-                        .mapNotNull(context::savedJellyfin) to
-                        plex.hasAccount()
+                        .mapNotNull(context::savedJellyfin)
                 }
-            accounts = saved.first
-            hasPlex = saved.second
+            accounts = saved
+            loadPlex()
             active = accounts.find { it.storageId == store.getString("active", null) }
             if (active == null && (!hasPlex || store.contains("active"))) {
                 choosing = true
@@ -177,7 +179,13 @@ class Profiles internal constructor(
 
     fun open() {
         show(Page.Accounts)
-        viewModelScope.launch { hasPlex = withContext(Dispatchers.IO) { plex.hasAccount() } }
+        viewModelScope.launch { loadPlex() }
+    }
+
+    private suspend fun loadPlex() {
+        val (linked, viewer) = withContext(Dispatchers.IO) { plex.hasAccount() to plex.home.last()?.title }
+        hasPlex = linked
+        plexViewer = viewer.takeIf { linked }
     }
 
     private fun show(next: Page?) {
@@ -338,7 +346,7 @@ class Profiles internal constructor(
                 when {
                     current == Page.Choose -> "Plex"
                     plexUser.isNotBlank() -> "✓  $plexUser · Plex"
-                    linked -> "Plex"
+                    linked -> listOfNotNull(plexViewer, "Plex").joinToString(" · ")
                     else -> "Sign in with Plex"
                 }
             add(ButtonAction(label, { if (active == null && !choosing && linked) show(null) else select(null) }))
@@ -347,6 +355,7 @@ class Profiles internal constructor(
                     add(
                         ButtonAction("Switch Plex user", {
                             plex.switchUser()
+                            plexViewer = null
                             select(null)
                         }),
                     )

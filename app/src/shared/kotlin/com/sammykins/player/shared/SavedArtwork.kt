@@ -75,7 +75,7 @@ private fun MediaApplication.SaveLibrary(
             object : ArtworkLibrary {
                 override val unmetered get() = !network.isActiveNetworkMetered
 
-                override fun due(sizes: String) = libraryDue("$storageId $sizes")
+                override suspend fun due(sizes: String) = libraryDue("$storageId $sizes")
 
                 override fun list(): LibraryArtwork {
                     val all = titles()

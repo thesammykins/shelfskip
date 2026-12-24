@@ -12,9 +12,12 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.io.IOException
+import java.util.UUID
+import kotlin.math.abs
 
 private const val MIB = 1024L * 1024
 private const val RESERVE = 512 * MIB
+private const val DAY = 24 * 60 * 60 * 1000L
 
 /** The most a whole library may take. */
 internal const val LIBRARY_CACHE = 512 * MIB
@@ -108,6 +111,7 @@ internal class ArtworkCache(
         if (inUse.isNotEmpty() || disk.maxSize <= limit) return
         onDisk {
             if (disk.size <= limit) return
+            forgetLibraries() // Some of their files are about to go.
             if (limit == 0L) {
                 disk.clear()
             } else {
@@ -177,7 +181,71 @@ internal class ArtworkCache(
     override fun remove(key: String) = disk.remove(key)
 
     @Synchronized
-    override fun clear() = disk.clear()
+    override fun clear() {
+        forgetLibraries()
+        disk.clear()
+    }
+
+    private fun file(name: String) = File(directory.toFile(), name)
+
+    // Kept beside the artwork, so Android clearing the cache clears this too.
+    private fun record(library: String) = file("saved-${UUID.nameUUIDFromBytes(library.toByteArray())}")
+
+    /** Whether [library] was last saved in full over a day ago, or its files are gone. */
+    fun libraryDue(library: String) = abs(System.currentTimeMillis() - record(library).lastModified()) > DAY
+
+    fun librarySaved(library: String) {
+        val record = record(library)
+        try {
+            record.createNewFile()
+        } catch (_: IOException) {
+            return // Only costs another look through the library.
+        }
+        record.setLastModified(System.currentTimeMillis())
+    }
+
+    fun forgetLibraries() {
+        directory.toFile().listFiles { file -> file.name.startsWith("saved-") }?.forEach(File::delete)
+    }
+
+    /**
+     * Before build 420, artwork was saved as JPEG under addresses nothing asks for now. A heavily used cache was
+     * full of it, which left a library no room. Frees that space once. False while a picture is being read.
+     */
+    fun dropOldArtwork(): Boolean {
+        val done = file("webp")
+        if (done.exists()) return true
+        val bodies = directory.toFile().listFiles { file -> file.name.endsWith(".1") } ?: return true
+        val old =
+            bodies.filterNot(::isWebp).sumOf { it.length() + File(it.path.removeSuffix("1") + "0").length() }
+        return synchronized(this) {
+            if (inUse.isNotEmpty()) return false
+            onDisk {
+                if (old > 0) {
+                    // Nothing has read the old files since the update, so they are the first Coil evicts.
+                    val keep = disk.size - old
+                    val limit = disk.maxSize
+                    if (keep > 0) {
+                        reopen(keep)
+                        disk.size
+                        reopen(limit)
+                    } else {
+                        disk.clear()
+                    }
+                }
+                done.createNewFile()
+            }
+            true
+        }
+    }
+
+    private fun isWebp(file: File): Boolean =
+        try {
+            val start = file.inputStream().use { input -> ByteArray(12).also { input.read(it) } }
+            start.decodeToString(8, 12) == "WEBP"
+        } catch (_: IOException) {
+            true // Evicted since it was listed.
+        }
 
     /** Apply a changed [limit] now rather than at the next check. */
     @Synchronized
