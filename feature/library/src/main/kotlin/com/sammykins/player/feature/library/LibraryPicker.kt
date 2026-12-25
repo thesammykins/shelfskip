@@ -35,7 +35,7 @@ class LibraryPins(
 
 internal fun Context.libraryPreferences(shelf: PlexShelf): SharedPreferences {
     // Keep existing single-server preferences. A list of machine IDs can exceed the filename limit.
-    val ids = shelf.sources.map { it.server.storageId }.sorted()
+    val ids = shelf.members
     val id = ids.singleOrNull() ?: "all:${UUID.nameUUIDFromBytes(ids.joinToString(":").toByteArray())}"
     return getSharedPreferences("library-$id", Context.MODE_PRIVATE)
 }

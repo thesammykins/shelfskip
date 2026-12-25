@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.InterruptedIOException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** Number names by machine, never by response order. Reserve the name of the filter itself. */
 internal fun Map<PlexScope, String>.serverLabels(): Map<PlexScope, String> {
@@ -80,10 +83,13 @@ data class PlexSource internal constructor(
 @ConsistentCopyVisibility
 data class PlexShelf internal constructor(
     val sources: List<PlexSource>,
-    val failures: List<String> = emptyList(),
     val connecting: Boolean = false,
+    /** The storage ID of every server the viewer chose, answering or not. */
+    val members: List<String> = sources.map { it.server.storageId },
 ) {
     constructor(server: PlexServer) : this(listOf(PlexSource(server)))
+
+    internal val several get() = members.size > 1
 
     fun server(sourceId: String?): PlexServer? =
         sources
@@ -118,8 +124,11 @@ data class PlexShelf internal constructor(
                 )
             }.sortedBy { it.id != "continueWatching" }
 
-    fun watchlistTitles(): List<Title> =
-        sources.filter { it.active() }.flatMap { source -> source.server.watchlistTitles().map(source::card) }
+    suspend fun watchlistTitles(): List<Title> {
+        val found = sources.readEach(several) { it.server.watchlistTitles() }
+        if (found.isEmpty()) throw IOException("No Plex server answered")
+        return found.flatMap { (source, titles) -> titles.map(source::card) }
+    }
 
     private val viewer get() = sources.firstOrNull { it.active() }?.server
 
@@ -176,21 +185,51 @@ data class PlexShelf internal constructor(
 
 internal const val HUB_PAGE = 60
 
+/** How long a server that says nothing gets before the others go on without it. */
+internal val PATIENCE = 30.seconds
+
+/**
+ * No reply, rather than a refusal. A server waking its disks looks like this. A name with several addresses reports
+ * the first to fail, and the others as suppressed.
+ */
+internal val Throwable.silent: Boolean
+    get() = this is InterruptedIOException || (this is ServerUnreachable && silent) || suppressed.any { it.silent }
+
+/** What [load] reads, or null once this server can't answer. [patience] is for reads nobody is waiting on. */
+internal suspend fun <T : Any> PlexSource.read(
+    patience: Duration,
+    load: suspend (PlexSource) -> T,
+): T? {
+    val until = System.nanoTime() + patience.inWholeNanoseconds
+    while (active()) {
+        try {
+            return load(this)
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            if (error.silent && System.nanoTime() < until) continue
+            failed(error)
+            return null
+        }
+    }
+    return null
+}
+
 /** Ask every server at once. With several, one that can't answer is left out. */
 internal suspend fun <T : Any> Collection<PlexSource>.readEach(
     several: Boolean,
+    patience: Duration = Duration.ZERO,
     load: suspend (PlexSource) -> T,
 ): Map<PlexSource, T> =
     coroutineScope {
         map { source ->
             async(Dispatchers.IO) {
+                if (several) return@async source.read(patience, load)?.let { source to it }
                 if (!source.active()) return@async null
                 try {
                     source to load(source)
                 } catch (error: IOException) {
                     source.failed(error)
-                    if (!several) throw error
-                    null
+                    throw error
                 }
             }
         }.awaitAll().filterNotNull().toMap()

@@ -18,7 +18,6 @@ import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.TvContractCompat.Channels
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -257,8 +256,6 @@ class TvHome(
     private fun safely(block: () -> Unit) {
         try {
             block()
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             // Keep the last good list when the server fails. Don't log titles, links or server URLs.
             Log.w("TvHome", "Could not sync launcher: ${e.javaClass.simpleName}")

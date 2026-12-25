@@ -40,6 +40,7 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
+import com.sammykins.player.core.designsystem.RowGroup
 import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
@@ -55,6 +56,7 @@ import com.sammykins.player.model.ResumeRewind
 import com.sammykins.player.model.SkipLength
 import com.sammykins.player.model.StillWatching
 import com.sammykins.player.model.StreamConversion
+import com.sammykins.player.model.label
 import com.sammykins.player.playback.DialogueBoost
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
@@ -79,48 +81,82 @@ internal fun PlaybackSection(
     conversion: StreamConversion,
     onConversion: ((ConversionRule, ConversionPermission) -> Unit)?,
     saveFailed: ConversionRule? = null,
+    extras: List<@Composable () -> Unit> = emptyList(),
 ) {
     val options = { listOf(Resolution.SD, Resolution.HD, Resolution.FULL_HD, Resolution.UHD) }
-    Picker("Highest quality", quality.highest, options, ::qualityLabel) {
-        onQuality(PlaybackQuality(maxOf(it, quality.lowest), it))
-    }
-    Picker("Lowest quality", quality.lowest, options, ::qualityLabel) {
-        onQuality(PlaybackQuality(it, minOf(it, quality.highest)))
-    }
-    if (onConversion != null) {
-        for (rule in ConversionRule.entries) {
-            val title =
-                when (rule) {
-                    ConversionRule.Compatibility -> "Convert if Original fails"
-                    ConversionRule.AutoQuality -> "Auto quality"
+    RowGroup(
+        buildList {
+            add {
+                Picker("Highest quality", quality.highest, options, { it.label.orEmpty() }) {
+                    onQuality(PlaybackQuality(maxOf(it, quality.lowest), it))
                 }
-            Picker(title, conversion[rule], { ConversionPermission.entries }, {
-                if (it == ConversionPermission.Ask) "Ask first" else it.name
-            }) { onConversion(rule, it) }
-            if (saveFailed == rule) PlayerText("Couldn’t save this choice. Try again.")
-        }
-    }
-    Picker("Speed", playback.speed, { PlaybackSpeed.entries }, { "${it.rate.toString().removeSuffix(".0")}×" }) {
-        onPlayback(playback.copy(speed = it))
-    }
-    Picker(
-        "Audio language",
-        languages.audio,
-        ::languageOptions,
-        { if (it == null) "Original language" else languageName(it) },
-    ) { onLanguages(languages.copy(audio = it)) }
-    Picker("Dialogue boost", playback.dialogue, { DialogueBoost.entries }, { it.name }) {
-        onPlayback(playback.copy(dialogue = it))
-    }
-    Picker("Picture size", playback.pictureFit, { PictureFit.entries }, { it.name }) {
-        onPlayback(playback.copy(pictureFit = it))
-    }
-    ToggleRow("Match frame rate", playback.matchFrameRate, {
-        onPlayback(playback.copy(matchFrameRate = !playback.matchFrameRate))
-    })
-    ToggleRow("Audio passthrough", playback.audioPassthrough, {
-        onPlayback(playback.copy(audioPassthrough = !playback.audioPassthrough))
-    })
+            }
+            add {
+                Picker("Lowest quality", quality.lowest, options, { it.label.orEmpty() }) {
+                    onQuality(PlaybackQuality(it, minOf(it, quality.highest)))
+                }
+            }
+            if (onConversion != null) {
+                for (rule in ConversionRule.entries) {
+                    add {
+                        val title =
+                            when (rule) {
+                                ConversionRule.Compatibility -> "Convert if Original fails"
+                                ConversionRule.AutoQuality -> "Auto quality"
+                            }
+                        Column {
+                            Picker(title, conversion[rule], { ConversionPermission.entries }, {
+                                if (it == ConversionPermission.Ask) "Ask first" else it.name
+                            }) { onConversion(rule, it) }
+                            if (saveFailed == rule) PlayerText("Couldn’t save this choice. Try again.")
+                        }
+                    }
+                }
+            }
+        },
+    )
+    RowGroup(
+        listOf(
+            {
+                Picker("Picture size", playback.pictureFit, { PictureFit.entries }, { it.name }) {
+                    onPlayback(playback.copy(pictureFit = it))
+                }
+            },
+            {
+                ToggleRow("Match frame rate", playback.matchFrameRate, {
+                    onPlayback(playback.copy(matchFrameRate = !playback.matchFrameRate))
+                })
+            },
+            {
+                Picker("Speed", playback.speed, { PlaybackSpeed.entries }, {
+                    "${it.rate.toString().removeSuffix(".0")}×"
+                }) { onPlayback(playback.copy(speed = it)) }
+            },
+        ),
+    )
+    RowGroup(
+        listOf(
+            {
+                Picker(
+                    "Audio language",
+                    languages.audio,
+                    ::languageOptions,
+                    { if (it == null) "Original language" else languageName(it) },
+                ) { onLanguages(languages.copy(audio = it)) }
+            },
+            {
+                Picker("Dialogue boost", playback.dialogue, { DialogueBoost.entries }, { it.name }) {
+                    onPlayback(playback.copy(dialogue = it))
+                }
+            },
+            {
+                ToggleRow("Audio passthrough", playback.audioPassthrough, {
+                    onPlayback(playback.copy(audioPassthrough = !playback.audioPassthrough))
+                })
+            },
+        ),
+    )
+    if (extras.isNotEmpty()) RowGroup(extras)
 }
 
 @Composable
@@ -135,27 +171,51 @@ internal fun SubtitleSection(
 
     fun update(value: SubtitleStyle) = onPlayback(playback.copy(subtitles = value))
     SubtitleSample(style, visible = languages.mode != SubtitleMode.Off)
-    Picker("Show subtitles", languages.mode, { SubtitleMode.entries }, {
-        if (it == SubtitleMode.Foreign) "Foreign audio only" else it.name
-    }) { onLanguages(languages.copy(mode = it)) }
-    Picker("Subtitle language", languages.subtitles, ::languageOptions, ::languageName) {
-        onLanguages(languages.copy(subtitles = it))
-    }
-    if (showProvider) {
-        SubtitleProviderRow(
-            playback.subtitleProvider,
-        ) { onPlayback(playback.copy(subtitleProvider = it)) }
-    }
-    Picker("Subtitle size", style.size, { SubtitleStyle.Size.entries }, {
-        if (it == SubtitleStyle.Size.ExtraLarge) "Extra large" else it.name
-    }) { update(style.copy(size = it)) }
-    Picker("Colour", style.colour, { SubtitleStyle.Colour.entries }, { it.name }) { update(style.copy(colour = it)) }
-    Picker("Background", style.background, {
-        SubtitleStyle.Background.entries
-    }, { it.name }) { update(style.copy(background = it)) }
-    Picker("Position", style.position, {
-        SubtitleStyle.Position.entries
-    }, { it.name }) { update(style.copy(position = it)) }
+    RowGroup(
+        buildList {
+            add {
+                Picker("Show subtitles", languages.mode, { SubtitleMode.entries }, {
+                    if (it == SubtitleMode.Foreign) "Foreign audio only" else it.name
+                }) { onLanguages(languages.copy(mode = it)) }
+            }
+            add {
+                Picker("Subtitle language", languages.subtitles, ::languageOptions, ::languageName) {
+                    onLanguages(languages.copy(subtitles = it))
+                }
+            }
+            if (showProvider) {
+                add {
+                    SubtitleProviderRow(playback.subtitleProvider) {
+                        onPlayback(playback.copy(subtitleProvider = it))
+                    }
+                }
+            }
+        },
+    )
+    RowGroup(
+        listOf(
+            {
+                Picker("Subtitle size", style.size, { SubtitleStyle.Size.entries }, {
+                    if (it == SubtitleStyle.Size.ExtraLarge) "Extra large" else it.name
+                }) { update(style.copy(size = it)) }
+            },
+            {
+                Picker("Colour", style.colour, { SubtitleStyle.Colour.entries }, { it.name }) {
+                    update(style.copy(colour = it))
+                }
+            },
+            {
+                Picker("Background", style.background, { SubtitleStyle.Background.entries }, { it.name }) {
+                    update(style.copy(background = it))
+                }
+            },
+            {
+                Picker("Position", style.position, { SubtitleStyle.Position.entries }, { it.name }) {
+                    update(style.copy(position = it))
+                }
+            },
+        ),
+    )
 }
 
 private fun languageName(code: String?) = code?.let { Locale.forLanguageTag(it).displayLanguage } ?: "Automatic"
@@ -163,56 +223,80 @@ private fun languageName(code: String?) = code?.let { Locale.forLanguageTag(it).
 private fun languageOptions(): List<String?> = listOf(null) + LanguagePreferences.orderedLanguages()
 
 @Composable
-internal fun PlaybackCueRows(
-    cues: PlaybackCues,
-    onCues: (PlaybackCues) -> Unit,
-    modifier: Modifier = Modifier,
-    showMarkers: Boolean = true,
-    showTrailers: Boolean = false,
-) {
-    Picker("Episode autoplay", cues.autoplay, { EpisodeAutoplay.entries }, {
-        it.seconds?.let { seconds -> "$seconds s" }
-            ?: "Off"
-    }) { onCues(cues.copy(autoplay = it)) }
-    Picker("Ask “Still watching?”", cues.stillWatching, { StillWatching.entries }, {
-        when (it) {
-            StillWatching.Never -> "Never"
-            StillWatching.One -> "After 1 hour"
-            StillWatching.Two -> "After 2 hours"
-            StillWatching.Three -> "After 3 hours"
-        }
-    }) { onCues(cues.copy(stillWatching = it)) }
-    if (showTrailers) {
-        Picker("Trailers before films", cues.trailers, { FilmTrailers.entries }, {
-            if (it == FilmTrailers.Off) it.name else it.count.toString()
-        }) { onCues(cues.copy(trailers = it)) }
-    }
-    if (!showMarkers) return
-    Picker("Skip intro", cues.intro, { MarkerSkip.entries }, { it.name }) { onCues(cues.copy(intro = it)) }
-    Box(modifier) {
-        Picker("Skip credits", cues.credits, { MarkerSkip.entries }, { it.name }) { onCues(cues.copy(credits = it)) }
-    }
-}
-
-@Composable
 internal fun ControlRows(
     cues: PlaybackCues,
     onCues: (PlaybackCues) -> Unit,
+    showTrailers: Boolean = false,
+    quest: Boolean = false,
 ) {
-    Picker("Skip back", cues.skipBack, { SkipLength.entries }, { "${it.seconds} s" }) {
-        onCues(cues.copy(skipBack = it))
-    }
-    Picker("Skip forward", cues.skipForward, { SkipLength.entries }, { "${it.seconds} s" }) {
-        onCues(cues.copy(skipForward = it))
-    }
-    Picker("Rewind on resume", cues.rewind, { ResumeRewind.entries }, {
-        if (it == ResumeRewind.Off) it.name else "${it.seconds} s"
-    }) { onCues(cues.copy(rewind = it)) }
-    if (touch()) {
-        ToggleRow("Swipe for brightness and volume", cues.swipeLevels, {
-            onCues(cues.copy(swipeLevels = !cues.swipeLevels))
-        })
-    }
+    RowGroup(
+        buildList {
+            add {
+                Picker("Skip back", cues.skipBack, { SkipLength.entries }, { "${it.seconds} s" }) {
+                    onCues(cues.copy(skipBack = it))
+                }
+            }
+            add {
+                Picker("Skip forward", cues.skipForward, { SkipLength.entries }, { "${it.seconds} s" }) {
+                    onCues(cues.copy(skipForward = it))
+                }
+            }
+            add {
+                Picker("Rewind on resume", cues.rewind, { ResumeRewind.entries }, {
+                    if (it == ResumeRewind.Off) it.name else "${it.seconds} s"
+                }) { onCues(cues.copy(rewind = it)) }
+            }
+            if (touch() && !quest) {
+                add {
+                    ToggleRow("Swipe for brightness and volume", cues.swipeLevels, {
+                        onCues(cues.copy(swipeLevels = !cues.swipeLevels))
+                    })
+                }
+            }
+        },
+    )
+    RowGroup(
+        listOf(
+            {
+                Picker("Skip intro", cues.intro, { MarkerSkip.entries }, { it.name }) {
+                    onCues(cues.copy(intro = it))
+                }
+            },
+            {
+                Picker("Skip credits", cues.credits, { MarkerSkip.entries }, { it.name }) {
+                    onCues(cues.copy(credits = it))
+                }
+            },
+        ),
+    )
+    RowGroup(
+        buildList {
+            add {
+                Picker("Episode autoplay", cues.autoplay, { EpisodeAutoplay.entries }, {
+                    it.seconds?.let { seconds -> "$seconds s" } ?: "Off"
+                }) { onCues(cues.copy(autoplay = it)) }
+            }
+            if (!quest) {
+                add {
+                    Picker("Ask “Still watching?”", cues.stillWatching, { StillWatching.entries }, {
+                        when (it) {
+                            StillWatching.Never -> "Never"
+                            StillWatching.One -> "After 1 hour"
+                            StillWatching.Two -> "After 2 hours"
+                            StillWatching.Three -> "After 3 hours"
+                        }
+                    }) { onCues(cues.copy(stillWatching = it)) }
+                }
+            }
+            if (showTrailers) {
+                add {
+                    Picker("Trailers before films", cues.trailers, { FilmTrailers.entries }, {
+                        if (it == FilmTrailers.Off) it.name else it.count.toString()
+                    }) { onCues(cues.copy(trailers = it)) }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -225,7 +309,6 @@ internal fun UpdateSection(
     val scope = rememberCoroutineScope()
     val fade = with(LocalDensity.current) { 16.dp.toPx() }
     val reader = remember(state.changes, fade) { NoteReader(scroll, scope, fade) }
-    val remoteScroll = reader.rowModifier
     val incompatible = state is UpdateState.Incompatible
     if (!incompatible || !touch()) {
         // Removing the focused row on TV sends focus back to the first settings category.
@@ -233,7 +316,7 @@ internal fun UpdateSection(
             "App updates",
             if (incompatible) "Back" else state.label,
             if (incompatible) onBack else onUpdate,
-            remoteScroll,
+            reader.rowModifier,
         )
     }
     val clock =
@@ -363,27 +446,17 @@ internal fun AppearanceSection(
     }
     if (!touch()) {
         val profile = if (settings.profile == ProfileSetting.Automatic) detected else settings.profile.resolve(null)
-        Picker("Layout", settings.layout, { LayoutSetting.entries }, { it.label(profile) }, onLayout)
-        Picker("Display", settings.profile, { ProfileSetting.entries }, { it.label(detected) }, onProfile)
+        RowGroup(
+            listOf(
+                { Picker("Layout", settings.layout, { LayoutSetting.entries }, { it.label(profile) }, onLayout) },
+                { Picker("Display", settings.profile, { ProfileSetting.entries }, { it.label(detected) }, onProfile) },
+            ),
+        )
     }
 }
 
-private fun qualityLabel(resolution: Resolution) =
-    when (resolution) {
-        Resolution.SD -> "SD"
-        Resolution.HD -> "720p"
-        Resolution.FULL_HD -> "1080p"
-        Resolution.UHD -> "4K"
-        Resolution.UNKNOWN -> "Unknown"
-    }
-
 private fun LayoutSetting.label(profile: DisplayProfile) =
-    when (this) {
-        LayoutSetting.Automatic -> "Automatic · ${LayoutSetting.Automatic.resolve(profile).label()}"
-        LayoutSetting.Backdrop -> "Backdrop"
-        LayoutSetting.TonalRail -> "Tonal rail"
-        LayoutSetting.Floating -> "Floating"
-    }
+    (if (this == LayoutSetting.Automatic) "Automatic · " else "") + resolve(profile).label()
 
 private fun Layout.label() =
     when (this) {
@@ -393,12 +466,7 @@ private fun Layout.label() =
     }
 
 private fun ProfileSetting.label(detected: DisplayProfile) =
-    when (this) {
-        ProfileSetting.Automatic -> "Automatic · ${detected.label()}"
-        ProfileSetting.Tv -> "TV"
-        ProfileSetting.Projector -> "Projector"
-        ProfileSetting.Glasses -> "Glasses"
-    }
+    if (this == ProfileSetting.Automatic) "Automatic · ${detected.label()}" else resolve(null).label()
 
 private fun DisplayProfile.label() =
     when (this) {

@@ -76,17 +76,10 @@ private class LobbyExamples : PreviewParameterProvider<PartyState> {
         )
 }
 
-private class PartyDisplays : PreviewParameterProvider<Pair<DisplayProfile, Layout>> {
-    override val values =
-        DisplayProfile.entries.asSequence().flatMap { profile ->
-            Layout.entries.map { profile to it }
-        }
-}
-
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun TogetherPreview(
-    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+    @PreviewParameter(CastDisplays::class) display: Pair<DisplayProfile, Layout>,
 ) {
     PlayerTheme(display.first, display.second) {
         PlayerBackground {
@@ -156,7 +149,7 @@ private fun TogetherLobbyPreview() {
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun PartyChoicePreview(
-    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+    @PreviewParameter(CastDisplays::class) display: Pair<DisplayProfile, Layout>,
 ) {
     PlayerTheme(display.first, display.second) {
         PlayerBackground { PartyChoice(null, {}, {}) }
@@ -174,7 +167,7 @@ private fun PartyPreferencePreview() {
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun HostPreview(
-    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+    @PreviewParameter(CastDisplays::class) display: Pair<DisplayProfile, Layout>,
 ) {
     PlayerTheme(display.first, display.second) {
         PlayerBackground { PartyControls(exampleRoom, true, {}, {}, {}, {}, {}, {}) }
@@ -247,7 +240,7 @@ private fun ExampleLobby(screen: PartyState) {
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun HostLobbyPreview(
-    @PreviewParameter(PartyDisplays::class) display: Pair<DisplayProfile, Layout>,
+    @PreviewParameter(CastDisplays::class) display: Pair<DisplayProfile, Layout>,
 ) {
     PlayerTheme(display.first, display.second) {
         PlayerBackground { ExampleLobby(PartyState.Lobby) }

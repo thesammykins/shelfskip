@@ -19,6 +19,8 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
+import com.sammykins.player.core.downloads.SavedChapter
+import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.stereoHint
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinPlayback
@@ -28,7 +30,6 @@ import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.model.Track
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
@@ -48,6 +49,7 @@ private sealed interface SourceState {
         val startMs: Long,
         val original: Original,
         val laterParts: List<Title>,
+        val savedChapters: List<SavedChapter>,
     ) : SourceState
 }
 
@@ -120,11 +122,7 @@ fun JellyfinPlayer(
                     }
                 val session = server.open(part, start)
                 val current = session.part
-                val video =
-                    current.tracks
-                        .filterIsInstance<Track.Video>()
-                        .singleOrNull()
-                        ?.format
+                val video = current.fileVideo
                 val saved =
                     if (part in downloadable && current.key == part.key && current.size == part.size) {
                         downloads.savedOriginal(server.storageId, owner.id, current, owner.guid)
@@ -155,7 +153,8 @@ fun JellyfinPlayer(
                         )
                     }
                 val parts = laterParts ?: if (details.split) server.laterParts(owner.id) else emptyList()
-                SourceState.Ready(details.copy(title = owner), session, start, original, parts)
+                val chapters = ready?.chapters().orEmpty()
+                SourceState.Ready(details.copy(title = owner), session, start, original, parts, chapters)
             }
         }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -206,6 +205,7 @@ fun JellyfinPlayer(
                     pip = pip,
                     screenOff = screenOff,
                     chapters = version.chapters,
+                    savedChapters = state.savedChapters,
                     facts = state.details.facts(part),
                     cues = cues,
                     loadNext =

@@ -5,9 +5,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
-import com.sammykins.player.core.designsystem.NavDestination
-import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PreviewDestinations
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.LibraryQuery
@@ -47,14 +46,7 @@ private fun LibraryPreview(
     PlayerTheme(profile = profile, input = input) {
         LibraryScreen(
             state,
-            listOf(
-                NavDestination("Home", PlayerIcons.Home),
-                NavDestination("Library", PlayerIcons.Library),
-                NavDestination("Search", PlayerIcons.Search),
-                NavDestination("Downloads", PlayerIcons.Download),
-                NavDestination("Profiles", PlayerIcons.Account),
-                NavDestination("Settings", PlayerIcons.Settings),
-            ),
+            PreviewDestinations,
             selected = 1,
             onSelect = {},
             onSection = {},
@@ -82,7 +74,7 @@ private fun FilteredLibraryPreview() =
             ),
         ),
         input = Input.Touch,
-        servers = ServerFilter(mapOf("a" to "Studio", "b" to "Loft"), "b", {}, emptyList(), {}, true, false),
+        servers = ServerFilter(mapOf("a" to "Studio", "b" to "Loft"), "b", {}, emptyMap(), {}, true, false),
     )
 
 @Preview(widthDp = 960, heightDp = 540)

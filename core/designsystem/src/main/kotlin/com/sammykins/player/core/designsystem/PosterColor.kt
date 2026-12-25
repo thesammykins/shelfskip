@@ -3,7 +3,6 @@
 package com.sammykins.player.core.designsystem
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.RuntimeShader
@@ -73,26 +72,13 @@ private val fields =
         override fun create(key: IntSize) = PosterField(key.width, key.height)
     }
 
-/** Use the decoded thumbnail, including offline artwork. Never fetch a backdrop just for colour. */
-@Composable
-fun CatalogTheme(
-    poster: ImageBitmap?,
-    content: @Composable () -> Unit,
-) = CatalogTheme(poster, { it }, content)
-
-@Composable
-fun CatalogTheme(
-    poster: ByteArray?,
-    content: @Composable () -> Unit,
-) = CatalogTheme(poster, { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }, content)
-
 internal class Palette(
     val seed: Color?,
     val image: ImageBitmap?,
 )
 
 private data class PaletteKey(
-    val poster: Any,
+    val poster: Bitmap,
     val mode: PosterBackground?,
     val size: IntSize,
     val projector: Boolean,
@@ -102,11 +88,11 @@ private data class PaletteKey(
 private val palettes = LruCache<PaletteKey, Palette>(4)
 
 private fun paletteKey(
-    poster: Any,
+    poster: ImageBitmap,
     mode: PosterBackground?,
     size: IntSize,
     projector: Boolean,
-) = PaletteKey((poster as? ImageBitmap)?.asAndroidBitmap() ?: poster, mode, size, projector)
+) = PaletteKey(poster.asAndroidBitmap(), mode, size, projector)
 
 internal fun palette(
     poster: ImageBitmap,
@@ -131,10 +117,10 @@ internal fun palette(
     return Palette(seed, image)
 }
 
+/** Use the decoded thumbnail, including offline artwork. Never fetch a backdrop just for colour. */
 @Composable
-private fun <T : Any> CatalogTheme(
-    poster: T?,
-    decode: (T) -> ImageBitmap?,
+fun CatalogTheme(
+    poster: ImageBitmap?,
     content: @Composable () -> Unit,
 ) {
     val mode = LocalBackground.current
@@ -151,7 +137,7 @@ private fun <T : Any> CatalogTheme(
     var current by remember(mode, projector) {
         mutableStateOf(poster?.let { palettes[paletteKey(it, mode, size, projector)] })
     }
-    LaunchedEffect(poster, mode, size, projector, decode, touch) {
+    LaunchedEffect(poster, mode, size, projector, touch) {
         if (current != null) {
             when {
                 // A selection can arrive before its thumbnail. Don't flash the default theme in between.
@@ -185,7 +171,7 @@ private fun <T : Any> CatalogTheme(
             } else {
                 val key = paletteKey(poster, mode, size, projector)
                 palettes[key] ?: withContext(Dispatchers.Default) {
-                    decode(poster)?.let { palette(it, mode, size, projector) }
+                    palette(poster, mode, size, projector)
                 }?.also { palettes.put(key, it) }
             }
     }

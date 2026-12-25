@@ -236,7 +236,8 @@ internal fun JsonObject.track(): Track? {
                         DynamicRange.Sdr
                     }
 
-                    "HDR10", "HDR10Plus" -> {
+                    // Jellyfin plays Dolby Vision it can't read as HDR10.
+                    "HDR10", "HDR10Plus", "DOVIInvalid" -> {
                         DynamicRange.Hdr10
                     }
 
@@ -244,7 +245,9 @@ internal fun JsonObject.track(): Track? {
                         DynamicRange.Hlg
                     }
 
-                    "DOVI", "DOVIWithHDR10", "DOVIWithHLG", "DOVIWithSDR" -> {
+                    "DOVI", "DOVIWithHDR10", "DOVIWithHLG", "DOVIWithSDR", "DOVIWithEL",
+                    "DOVIWithHDR10Plus", "DOVIWithELHDR10Plus",
+                    -> {
                         DynamicRange.DolbyVision(number("DvProfile"))
                     }
 

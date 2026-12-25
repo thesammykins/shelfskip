@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.materialkolor)
     implementation(libs.haze)
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.window)
     implementation(libs.zxing.core)
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.sammykins.player.plex.PlexDevice
+import com.sammykins.player.plex.PlexServer
+import com.sammykins.player.plex.ServerChoice
 import java.io.File
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -31,6 +33,13 @@ internal fun Context.probeDevice(): PlexDevice {
             }.generateKeyPair()
     return PlexDevice(id, keys)
 }
+
+internal fun Context.probeServer(match: (ServerChoice) -> Boolean): PlexServer =
+    probeDevice()
+        .refresh()
+        .servers()
+        .single(match)
+        .connect()
 
 internal fun Context.linkProbe() {
     val device = probeDevice()

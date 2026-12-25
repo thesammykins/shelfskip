@@ -134,7 +134,7 @@ fun ShelfRoute(
             val listing = PlexHubListing(plex, shelf.id)
             val read: ReadShelf = { start ->
                 if (shelf.id == WATCHLIST) {
-                    withContext(Dispatchers.IO) { plex.watchlistTitles() } to null
+                    plex.watchlistTitles() to null
                 } else {
                     listing.page(start).let { it.titles to it.nextOffset }
                 }
@@ -166,7 +166,7 @@ fun JellyfinShelf(
             val read: ReadShelf = { start ->
                 withContext(Dispatchers.IO) {
                     if (shelf.id == NEXT_UP) {
-                        server.nextUp(server.resume()) to null
+                        server.nextUp { server.resume() } to null
                     } else {
                         val library = server.libraries().single { it.id == shelf.id }
                         LibraryListing(server, library, order.query).page(start).let { it.titles to it.nextIndex }
@@ -210,7 +210,7 @@ private fun ShelfPage(
         onResume = { _, _ -> },
         grid = true,
         onNearEnd = model::more,
-        emptyMessage = "Nothing on this shelf now.",
+        emptyMessage = "Nothing on this shelf now",
         provider = provider,
     )
 }

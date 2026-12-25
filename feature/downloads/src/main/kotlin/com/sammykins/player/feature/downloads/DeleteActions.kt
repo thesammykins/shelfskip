@@ -1,8 +1,13 @@
 package com.sammykins.player.feature.downloads
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -21,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -48,6 +54,8 @@ internal class DeleteActions(
         name: String,
         request: () -> Removal,
         modifier: Modifier = Modifier,
+        /** Under a remote, the trash waits until its row has focus. */
+        quiet: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         val confirm = {
@@ -93,13 +101,24 @@ internal class DeleteActions(
                             )
                     }
             }
+        var focused by remember(key) { mutableStateOf(false) }
         Row(
-            modifier.fillMaxWidth().heightIn(min = 48.dp).then(gesture),
+            modifier
+                .onFocusChanged { focused = it.hasFocus }
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .then(gesture),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f)) { content() }
             if (!swipe) {
-                DeleteButton(name, null, confirm, Modifier.padding(start = 8.dp))
+                AnimatedVisibility(
+                    !quiet || focused,
+                    enter = expandHorizontally() + fadeIn(),
+                    exit = shrinkHorizontally() + fadeOut(),
+                ) {
+                    DeleteButton(name, null, confirm, Modifier.padding(start = 8.dp))
+                }
             } else if (fraction > 0f) {
                 Box(
                     Modifier

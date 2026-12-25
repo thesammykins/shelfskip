@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.DisplayProfile
@@ -23,6 +22,8 @@ import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerShell
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PreviewScene
+import com.sammykins.player.core.designsystem.SceneProvider
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
 import java.time.LocalDateTime
@@ -120,7 +121,7 @@ private val frame =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Guide(
-    @PreviewParameter(Scenes::class) scene: Scene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = ExampleGuide(scene.profile, Input.Remote, layout = scene.layout)
 
 @Preview(widthDp = 360, heightDp = 720)
@@ -138,13 +139,13 @@ private fun Loading() = PlayerTheme { WaitForTv() }
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
-private fun NoChannels() = PlayerTheme { Framed(frame) { CatalogMessage("No channels on this server.") } }
+private fun NoChannels() = PlayerTheme { Framed(frame) { NoChannelList() } }
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
 private fun Unavailable() =
     PlayerTheme(input = Input.Touch) {
-        Framed(frame) { CatalogMessage("Can’t reach the server.", retry = {}) }
+        Framed(frame) { NoGuide {} }
     }
 
 @Preview(widthDp = 960, heightDp = 540)
@@ -166,21 +167,9 @@ private fun Conflict() =
         )
     }
 
-private class Scene(
-    val profile: DisplayProfile,
-    val layout: Layout,
-)
-
-private class Scenes : PreviewParameterProvider<Scene> {
-    override val values =
-        DisplayProfile.entries.asSequence().flatMap { profile ->
-            Layout.entries.map { Scene(profile, it) }
-        }
-}
-
 @Composable
 private fun ExamplePlayer(
-    scene: Scene,
+    scene: PreviewScene,
     input: Input,
 ) {
     PlayerTheme(scene.profile, scene.layout, input = input) {
@@ -200,10 +189,10 @@ private fun ExamplePlayer(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Watching(
-    @PreviewParameter(Scenes::class) scene: Scene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = ExamplePlayer(scene, Input.Remote)
 
 @Preview(widthDp = 360, heightDp = 720)
 @Preview(widthDp = 640, heightDp = 360, fontScale = 1.5f)
 @Composable
-private fun WatchingPhone() = ExamplePlayer(Scene(DisplayProfile.Tv, Layout.Backdrop), Input.Touch)
+private fun WatchingPhone() = ExamplePlayer(PreviewScene(DisplayProfile.Tv, Layout.Backdrop), Input.Touch)

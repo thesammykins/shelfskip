@@ -28,6 +28,8 @@ import com.sammykins.player.core.downloads.SaveSource
 import com.sammykins.player.core.downloads.TitleSaver
 import com.sammykins.player.core.downloads.saved
 import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.seasons
 import com.sammykins.player.jellyfin.withoutCoveredEpisodes
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
@@ -35,11 +37,11 @@ import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.PlaybackQuality
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.model.Track
 import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.RemoteProgress
 import com.sammykins.player.playback.ThemeMusic
+import com.sammykins.player.playback.Unsent
 import com.sammykins.player.playback.screenOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,8 +89,12 @@ private class JellyfinDetailsModel(
 
     private fun withProgress(title: Title): Title {
         val remote = RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
-        val position = progress.pendingPosition(title.id, remote) ?: return title
-        return title.copy(offsetMs = position.takeIf { it in 1 until title.durationMs } ?: 0L)
+        val pending = progress.pendingProgress(title.id, remote) ?: return title
+        return title.copy(
+            offsetMs = (pending as? Unsent.Position)?.ms?.takeIf { it in 1 until title.durationMs } ?: 0L,
+            lastViewedAtMs = maxOf(title.lastViewedAtMs ?: 0L, pending.atMs),
+            watched = title.watched || pending is Unsent.Watched,
+        )
     }
 
     suspend fun load(
@@ -111,28 +117,20 @@ private class JellyfinDetailsModel(
                     val copies = details.copies.map(::withProgress)
                     val title = if (details.cuts.size > 1) copies.mergedTitle { it } else withProgress(details.title)
                     Triple(details.copy(title = title, copies = copies), episodes, sources)
-                }.getOrNull()
+                }
             }
-        if (result == null) {
-            state = DetailsState.Failed
-            return
-        }
-        val (details, episodes, sources) = result
+        val (details, episodes, sources) =
+            result.getOrElse {
+                // A dropped connection leaves the page as it was. One the server refuses must not stay.
+                val refused = it is JellyfinError && it.status in listOf(401, 403, 404)
+                if (refused || state !is DetailsState.Ready) state = DetailsState.Failed
+                return
+            }
         qualities = withContext(Dispatchers.IO) { runCatching(saves::qualities).getOrDefault(emptyList()) }
         originals = sources
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
-        val seasons =
-            grouped.map { (number, members) ->
-                Title(
-                    "$id:$number",
-                    if (number == 0) "Specials" else "Season $number",
-                    0,
-                    0,
-                    TitleKind.Season(details.title.name, number, id),
-                    watched = members.all { it.watched },
-                )
-            }
+        val seasons = grouped.seasons(details.title)
         val regular = episodes.filter { (it.kind as TitleKind.Episode).season != 0 }.ifEmpty { episodes }
         val next =
             episodes.filter { it.offsetMs in 1 until it.durationMs }.maxByOrNull { it.lastViewedAtMs ?: 0L }
@@ -227,14 +225,8 @@ fun JellyfinDetails(
                         openDownloads()
                     }
                 },
-                { title, part, offset -> play(title.id, part.id, offset) },
-                { part ->
-                    part.tracks
-                        .filterIsInstance<Track.Video>()
-                        .firstOrNull()
-                        ?.let { context.screenOutput(it.format) }
-                        .orEmpty()
-                },
+                { part, offset -> play(id, part.id, offset) },
+                { part -> part.video?.let { context.screenOutput(it.format) }.orEmpty() },
                 info,
                 { info = it },
                 server.storageId,
@@ -262,7 +254,6 @@ fun JellyfinDetails(
                 onLibraries = onLibraries,
                 groups = server.groupEditor,
                 preview = preview,
-                allowDownload = model.originals.isNotEmpty(),
                 originals = model.originals,
                 converts = model.qualities.size > 1,
                 storage = target.choice,

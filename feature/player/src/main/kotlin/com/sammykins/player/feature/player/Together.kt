@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,13 +25,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CheckRow
+import com.sammykins.player.core.designsystem.KeepScreenOn
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
@@ -206,13 +205,13 @@ internal fun TogetherHome(
 ) {
     PartyPanel {
         Heading("Plex Watch Together")
-        Actions(
+        PartyChoices(
             listOf(
-                ButtonAction("Choose a movie or episode", browse, primary = true),
-                ButtonAction("Invitations", invitations),
+                ButtonAction("Choose a movie or episode", browse, PlayerIcons.Library),
+                ButtonAction("Invitations", invitations, PlayerIcons.Party),
+                ButtonAction("Change preference", change, PlayerIcons.Settings),
             ),
         )
-        PlayerButton(ButtonAction("Change preference", change))
     }
 }
 
@@ -273,12 +272,7 @@ private fun TogetherVideo(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val previous = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = previous }
-    }
+    KeepScreenOn()
     var player by remember { mutableStateOf<PartyPlayback?>(null) }
     LaunchedEffect(owner, session) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

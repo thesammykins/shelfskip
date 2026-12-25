@@ -14,6 +14,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) =
         with(target) {
             pluginManager.apply("com.android.application")
+            val build = providers.gradleProperty("mainBuild").orNull
             extensions.configure<ApplicationExtension> {
                 namespace = "com.sammykins.player"
                 compileSdk { version = release(COMPILE_SDK) { minorApiLevel = COMPILE_SDK_MINOR } }
@@ -21,8 +22,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     applicationId = "com.sammykins.player"
                     minSdk = MIN_SDK
                     targetSdk = TARGET_SDK
-                    versionCode = 1
-                    versionName = "0.1"
+                    versionCode = build?.toInt() ?: 1
+                    versionName = listOfNotNull("0.1", build).joinToString(".")
                     // The Pocket TV Pro's chip family ships Android with a 32-bit userspace.
                     ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
                 }
@@ -34,7 +35,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                         isMinifyEnabled = true
                         isShrinkResources = true
                         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-                        signingConfig = signingConfigs.getByName("debug")
+                        // The publisher signs a main build outside Gradle with the private release key.
+                        if (build == null) signingConfig = signingConfigs.getByName("debug")
                     }
                 }
                 compileOptions {

@@ -45,6 +45,11 @@ internal val Int.rejectsCredential: Boolean get() = this == 401 || this == 498
 
 internal fun OkHttpClient.read(request: Request): JsonElement = newCall(request).read()
 
+internal fun Call.container(): JsonObject {
+    val response = read() as? JsonObject
+    return response?.get("MediaContainer") as? JsonObject ?: throw IOException("Missing Plex media container")
+}
+
 internal fun Call.read(): JsonElement =
     execute().use {
         if (!it.isSuccessful) {

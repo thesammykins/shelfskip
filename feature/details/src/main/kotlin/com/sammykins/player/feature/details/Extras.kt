@@ -39,6 +39,7 @@ import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.detailInset
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.ExtraKind
@@ -102,7 +103,7 @@ private val ExtraKind.label
             ExtraKind.Other -> "Extra"
         }
 
-private val Title.year
+internal val Title.year
     get() =
         when (val kind = kind) {
             is TitleKind.Movie -> kind.year
@@ -180,13 +181,18 @@ private fun <T> CardRow(
 ) {
     PrefetchArtwork(state) { items.getOrNull(it)?.let(artwork) }
     Column {
-        PlayerText(heading, Modifier.padding(horizontal = 12.dp), style = PlayerTheme.type.title, maxLines = 1)
+        PlayerText(
+            heading,
+            Modifier.padding(start = detailInset, end = 12.dp),
+            style = PlayerTheme.type.shelf,
+            maxLines = 1,
+        )
         LazyRow(
             Modifier.fillMaxWidth().frostedEdges(state),
             state = state,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             // Room for the focus lift and glow, which would otherwise be clipped.
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = detailInset, end = 12.dp, top = 14.dp, bottom = 14.dp),
         ) {
             items(items, key = key) { card(it) }
         }

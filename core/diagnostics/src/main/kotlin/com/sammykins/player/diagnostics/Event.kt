@@ -58,7 +58,7 @@ enum class Field(
     private val shape = Regex(shape)
 
     internal fun accepts(value: String) =
-        value.length <= MAX_VALUE && shape.matches(value) && (from != From.Text || Safe.of(value) != null)
+        value.length <= MAX_VALUE && shape.matches(value) && (from != From.Text || Safe.accepts(value))
 
     internal companion object {
         val byKey = entries.associateBy { it.key }
@@ -78,26 +78,17 @@ internal const val MAX_FRAMES = 8
  * decoder or exception class name. The filter is a backstop for a caller's mistake, so a value
  * that could be an address, a token or an identifier becomes nothing.
  */
-@JvmInline
-value class Safe private constructor(
-    val text: String,
-) {
-    override fun toString() = text
+internal object Safe {
+    private const val MAX = 80
+    private val shape = Regex("[A-Za-z][A-Za-z0-9_.$/+-]*")
+    private val address = Regex("\\d+\\.\\d+\\.\\d+")
 
-    companion object {
-        private const val MAX = 80
-        private val shape = Regex("[A-Za-z][A-Za-z0-9_.$/+-]*")
-        private val address = Regex("\\d+\\.\\d+\\.\\d+")
+    // Tokens and machine identifiers are long runs that mix letters and digits; words are not.
+    private val opaque = Regex("(?=[A-Za-z0-9]*\\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}")
 
-        // Tokens and machine identifiers are long runs that mix letters and digits; words are not.
-        private val opaque = Regex("(?=[A-Za-z0-9]*\\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}")
-
-        fun of(raw: String?): Safe? {
-            if (raw == null || raw.length > MAX || !shape.matches(raw)) return null
-            if ("//" in raw || address.containsMatchIn(raw) || opaque.containsMatchIn(raw)) return null
-            return Safe(raw)
-        }
-    }
+    fun accepts(raw: String) =
+        raw.length <= MAX && shape.matches(raw) && "//" !in raw && !address.containsMatchIn(raw) &&
+            !opaque.containsMatchIn(raw)
 }
 
 /** Collects one event's values. A value its field does not accept is left out. */

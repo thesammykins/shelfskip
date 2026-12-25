@@ -46,8 +46,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.Cue
@@ -62,7 +64,9 @@ import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.SaveDialog
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
+import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.time
@@ -86,6 +90,7 @@ import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleGroup
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
+import com.sammykins.player.model.duration
 import com.sammykins.player.model.start
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.CancellationException
@@ -194,7 +199,12 @@ internal class CollectionModel(
     /** Titles still to play after the one playing now, in order. */
     var queue = emptyList<Title>()
         private set
+
+    /** The next title, ready to play. The page on screen takes it, as Android can rebuild the page while it loads. */
+    var opening by mutableStateOf<QueueStart?>(null)
+        private set
     private var loading: Job? = null
+    private var starting: Job? = null
 
     /** Loads the group, and reloads it on return so watched state is current without clearing the screen. */
     fun load() {
@@ -242,10 +252,14 @@ internal class CollectionModel(
     private var unsent = 0
     private var stale = false
 
+    /** Whether the server refused a change that the viewer hasn't been told about, or hasn't answered yet. */
+    private var refused = false
+
     fun edit() {
         val group = group ?: return
         editing = EditState.Loading
-        viewModelScope.launch { readEntries(group, refused = false) }
+        refused = false
+        viewModelScope.launch { readEntries(group) }
     }
 
     fun closeEditor() {
@@ -255,10 +269,7 @@ internal class CollectionModel(
 
     private val group get() = (mutableState.value as? CollectionState.Ready)?.group?.title
 
-    private suspend fun readEntries(
-        group: Title,
-        refused: Boolean,
-    ) {
+    private suspend fun readEntries(group: Title) {
         val edit = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).read(group) } }.getOrNull()
         when {
             editing == null -> Unit
@@ -277,16 +288,18 @@ internal class CollectionModel(
     ) {
         val group = group ?: return
         val now = editing as? EditState.Ready ?: return
+        if (now.refused) refused = false
         editing = EditState.Ready(shown(now.edit))
         unsent++
         viewModelScope.launch {
             changes.withLock {
                 val sent = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).send(group) } }
                 if (sent.isFailure) stale = true
+                refused = refused || sent.isFailure
                 unsent--
                 if (stale) {
                     stale = false
-                    readEntries(group, refused = true)
+                    readEntries(group)
                 }
             }
         }
@@ -303,7 +316,12 @@ internal class CollectionModel(
         viewModelScope.launch {
             changes.withLock {
                 val sent = withContext(Dispatchers.IO) { runCatching { checkNotNull(editor).delete(group) } }
-                if (sent.isSuccess) onDeleted() else readEntries(group, refused = true)
+                if (sent.isSuccess) {
+                    onDeleted()
+                } else {
+                    refused = true
+                    readEntries(group)
+                }
             }
         }
     }
@@ -315,7 +333,6 @@ internal class CollectionModel(
     fun play(
         start: CollectionFocus,
         quality: PlaybackQuality,
-        onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
     ) {
         val ready = mutableState.value as? CollectionState.Ready ?: return
         if (ready.starting) return
@@ -334,53 +351,62 @@ internal class CollectionModel(
                     }
                 }
             }
-        next(quality, resume = start != CollectionFocus.Playback(true)) { id, part, ms, details ->
-            returnTo = start
-            onPlay(id, part, ms, details)
-        }
+        next(quality, resume = start != CollectionFocus.Playback(true), from = start)
     }
 
     /** Plays the next queued title, or [pick] without those before it. Does nothing at the end of the queue. */
     fun advance(
         quality: PlaybackQuality,
-        onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
         pick: String? = null,
     ) {
         if (pick != null) queue = queue.dropWhile { it.cardId != pick }
-        next(quality, resume = true, onPlay)
+        next(quality, resume = true)
+    }
+
+    fun opened() {
+        opening = null
+    }
+
+    /** Going to another page gives up a title still loading, which would otherwise play on the way back. */
+    fun giveUp() {
+        starting?.cancel()
+        opening = null
+        (mutableState.value as? CollectionState.Ready)?.let { mutableState.value = it.copy(starting = false) }
     }
 
     private fun next(
         quality: PlaybackQuality,
         resume: Boolean,
-        onPlay: (titleId: String, partId: String, startMs: Long, details: TitleDetails) -> Unit,
+        from: CollectionFocus? = null,
     ) {
         val ready = mutableState.value as? CollectionState.Ready ?: return
         if (ready.starting || queue.isEmpty()) return
         mutableState.value = ready.copy(starting = true)
-        viewModelScope.launch {
-            // The viewer may have lost access since playback started. Reserve this start before waiting.
-            while (loading?.isActive == true) loading?.join()
-            val playlist = ready.group.title.kind is TitleKind.Playlist
-            var start: QueueStart? = null
-            // A title with no single-file original is skipped, as are ones that fail to load.
-            while (start == null && queue.isNotEmpty()) {
-                val title = queue.first()
-                queue = queue.drop(1)
-                start =
-                    withContext(Dispatchers.IO) {
-                        try {
-                            quality.start(title, resolve(title), resume, exact = playlist)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
+        starting =
+            viewModelScope.launch {
+                // The viewer may have lost access since playback started. Reserve this start before waiting.
+                while (loading?.isActive == true) loading?.join()
+                val playlist = ready.group.title.kind is TitleKind.Playlist
+                var start: QueueStart? = null
+                // A title with no single-file original is skipped, as are ones that fail to load.
+                while (start == null && queue.isNotEmpty()) {
+                    val title = queue.first()
+                    queue = queue.drop(1)
+                    start =
+                        withContext(Dispatchers.IO) {
+                            try {
+                                quality.start(title, resolve(title), resume, exact = playlist)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
                         }
-                    }
+                }
+                (mutableState.value as? CollectionState.Ready)?.let { mutableState.value = it.copy(starting = false) }
+                if (start != null && from != null) returnTo = from
+                opening = start
             }
-            (mutableState.value as? CollectionState.Ready)?.let { mutableState.value = it.copy(starting = false) }
-            start?.let { onPlay(it.titleId, it.partId, it.startMs, it.details) }
-        }
     }
 }
 
@@ -472,8 +498,13 @@ private fun GroupContent(
     LaunchedEffect(model, advance) {
         if (advance != null) {
             advanced()
-            model.advance(quality, play, advance.titleId)
+            model.advance(quality, advance.titleId)
         }
+    }
+    LaunchedEffect(model, model.opening) {
+        val next = model.opening ?: return@LaunchedEffect
+        model.opened()
+        play(next.titleId, next.partId, next.startMs, next.details)
     }
     val group = (state as? CollectionState.Ready)?.group
     model.editing?.let { editing ->
@@ -500,7 +531,7 @@ private fun GroupContent(
         onRetry = model::load,
         onBack = onBack,
         modifier = modifier,
-        onPlay = { model.play(it, quality, play) },
+        onPlay = { model.play(it, quality) },
         onEdit = model::edit,
         onSave =
             {
@@ -511,6 +542,7 @@ private fun GroupContent(
         artwork = artwork,
         onOpen = { title ->
             title.destination?.let {
+                model.giveUp()
                 model.returnTo = CollectionFocus.Card(title.id)
                 onOpen(it)
             }
@@ -529,15 +561,7 @@ private fun List<Title>.noun() =
     }
 
 private fun TitleGroup.meta(): String {
-    val total = playable.sumOf { it.durationMs } / 60_000
-    val time =
-        if (total >= 60) {
-            "${total / 60} h ${total % 60} min"
-        } else if (total > 0) {
-            "$total min"
-        } else {
-            null
-        }
+    val time = playable.sumOf { it.durationMs }.takeIf { it >= 60_000 }?.let(::duration)
     return listOfNotNull("${items.size} ${items.noun()}${if (items.size == 1) "" else "s"}", time).joinToString(" · ")
 }
 
@@ -558,7 +582,7 @@ internal fun Title.subtitle(): String? =
         is TitleKind.Episode -> {
             listOfNotNull(
                 kind.show.takeIf(String::isNotBlank),
-                if (kind.season != null && kind.episode != null) "S${kind.season} E${kind.episode}" else null,
+                kind.number,
             ).joinToString(" · ").ifBlank { null }
         }
 
@@ -587,13 +611,15 @@ internal fun CollectionScreen(
         PlayerBackground(modifier) {
             when (state) {
                 CollectionState.Loading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
+                    CatalogLoading()
                 }
 
                 CollectionState.Error -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CatalogMessage("Can’t load this collection or playlist.", retry = onRetry)
-                    }
+                    CatalogStatus(
+                        "Can’t load this page",
+                        PlayerIcons.Offline,
+                        actions = listOf(ButtonAction("Try again", onRetry, primary = true)),
+                    )
                 }
 
                 is CollectionState.Ready -> {
@@ -639,8 +665,8 @@ private fun Ready(
         LazyVerticalGrid(
             columns = if (playlist) GridCells.Fixed(1) else GridCells.Adaptive(posterWidth),
             state = grid,
-            modifier = Modifier.fillMaxSize().frostedEdges(grid, vertical = true),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+            modifier = Modifier.bleed(focusRoom).fillMaxSize().frostedEdges(grid, vertical = true),
+            contentPadding = PaddingValues(horizontal = focusRoom, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(if (playlist) 6.dp else 20.dp),
         ) {
@@ -665,7 +691,7 @@ private fun Ready(
                     group.title.summary?.let { PlayerText(it, Modifier.widthIn(max = 520.dp), maxLines = 3) }
                     if (playable.isNotEmpty() || (group.editable && !beside)) {
                         val resume = next != null && playable.any { it.watched || it.offsetMs > 0 }
-                        ButtonGroup(
+                        val buttons =
                             buildList {
                                 val play = if (resume) "Resume ${next.name}" else "Play"
                                 val start = { onPlay(CollectionFocus.Playback(false)) }
@@ -680,12 +706,21 @@ private fun Ready(
                                     add(ButtonAction(save, onSave, icon, iconOnly = true, cue = Cue.Open))
                                 }
                                 if (group.editable && !beside) add(edit)
-                            },
-                            actionModifier = { index ->
-                                if (index == actionIndex) Modifier.focusRequester(actions) else Modifier
-                            },
-                        )
-                        if (state.starting) Loading()
+                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            ButtonGroup(
+                                modifier = Modifier.weight(1f, fill = false),
+                                actions = buttons,
+                                actionModifier = { index ->
+                                    if (index == actionIndex) Modifier.focusRequester(actions) else Modifier
+                                },
+                            )
+                            // Beside the buttons, so the posters stay where they are.
+                            if (state.starting) Loading(Modifier.size(40.dp))
+                        }
                         if (notSaved) PlayerText("Couldn’t start the download")
                         if (restoreIndex < 0) LaunchedEffect(Unit) { if (!placed) placed = actions.requestFocus() }
                     }
@@ -793,7 +828,7 @@ private fun QueueEntry(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (touch()) 8.dp else 16.dp),
     ) {
-        PlayerText("$number", style = PlayerTheme.type.label)
+        PlayerText("$number", Modifier.widthIn(min = 20.dp), style = PlayerTheme.type.readout)
         if (url != null) {
             Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) { CatalogThumbnail(url, receive) }
         }
@@ -806,7 +841,8 @@ private fun QueueEntry(
                     }
 
                     title.durationMs > 0 -> {
-                        time(title.durationMs)
+                        val total = title.durationMs / 60_000
+                        if (total >= 60) "${total / 60} h ${total % 60} min" else "$total min"
                     }
 
                     else -> {
@@ -814,7 +850,7 @@ private fun QueueEntry(
                     }
                 }
             val meta = listOfNotNull(title.subtitle(), duration).joinToString(" · ")
-            if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.label)
+            if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.body)
         }
         if (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode) {
             PlayerIcon(PlayerIcons.Play, "Play")

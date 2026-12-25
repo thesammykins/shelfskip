@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import java.util.UUID
-import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "Bookmarks"
 
@@ -96,8 +95,6 @@ suspend fun syncBookmarks(
                     }
                 }
             if (sent != null) resolved = true
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             if (e is JellyfinError && e.status in setOf(401, 403, 404, 410)) journal.defer(id)
             Log.w(TAG, "Jellyfin progress not sent")
@@ -142,8 +139,6 @@ internal fun PlexServer.sync(
                 }
             }
         sent?.let { Log.i(TAG, if (it) "Sent progress" else "Plex holds newer viewing; kept it") }
-    } catch (e: CancellationException) {
-        throw e
     } catch (e: Exception) {
         if (e is PlexHttpException && e.status in setOf(401, 403, 404, 410)) journal.defer(titleId)
         Log.w(TAG, "Progress not sent: ${e.message}")

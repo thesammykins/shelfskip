@@ -19,10 +19,10 @@ internal class PlayQueue<T : Any>(
 
     /** Opens the first title that can play, or [pick] without those before it. Null once nothing is left. */
     suspend fun next(pick: String? = null): T? {
-        if (pick != null) rest = rest.dropWhile { it.cardId != pick }
-        while (rest.isNotEmpty()) {
-            val title = rest.first()
-            rest = rest.drop(1)
+        var left = if (pick == null) rest else rest.dropWhile { it.cardId != pick }
+        while (left.isNotEmpty()) {
+            val title = left.first()
+            left = left.drop(1)
             val opened =
                 withContext(Dispatchers.IO) {
                     try {
@@ -33,8 +33,13 @@ internal class PlayQueue<T : Any>(
                         null
                     }
                 }
-            if (opened != null) return opened
+            if (opened != null) {
+                // Only now, because Android can rebuild the screen while a title opens and then ask again.
+                rest = left
+                return opened
+            }
         }
+        rest = left
         return null
     }
 }

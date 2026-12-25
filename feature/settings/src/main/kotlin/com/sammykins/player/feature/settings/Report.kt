@@ -11,7 +11,6 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.provider.MediaStore
 import android.view.Display
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -20,14 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,12 +31,13 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.QrCode
+import com.sammykins.player.core.designsystem.RowGroup
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.remoteScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.diagnostics.DeviceDetails
 import com.sammykins.player.diagnostics.DeviceKind
 import com.sammykins.player.diagnostics.ReportSession.Note
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** What the Report a problem page shows. The text is exactly what leaves the device, and only when asked. */
@@ -82,21 +76,8 @@ internal fun ReportSection(
     DisposableEffect(Unit) { onDispose { hide() } }
     if (state !is ReportState.Ready) return
     val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
     // The report takes no focus, so the last row scrolls it with Down and gives focus back with Up.
-    val remoteScroll =
-        Modifier.onPreviewKeyEvent {
-            val direction =
-                when (it.key) {
-                    Key.DirectionDown -> if (scroll.canScrollForward) 1 else return@onPreviewKeyEvent false
-                    Key.DirectionUp -> if (scroll.canScrollBackward) -1 else return@onPreviewKeyEvent false
-                    else -> return@onPreviewKeyEvent false
-                }
-            if (it.type == KeyEventType.KeyDown) {
-                scope.launch { scroll.scrollBy(direction * scroll.viewportSize / 2f) }
-            }
-            true
-        }
+    val remoteScroll = Modifier.remoteScroll(scroll)
     val note = state.note
     val last =
         if (state.hasEvents) {
@@ -113,19 +94,28 @@ internal fun ReportSection(
         value: String,
         action: ReportAction,
     ) = PreferenceRow(label, value, { onAction(action) }, if (action == last) remoteScroll else Modifier)
-    if (touch()) {
-        Action("Share report", "Share", ReportAction.Share)
-        Action("Copy report", if (note == Note.Copied) note.label else "Copy", ReportAction.Copy)
-    } else {
-        Action(
-            "Send to phone",
-            if (note == Note.NoNetwork) note.label else "Show code",
-            ReportAction.ShowCode,
-        )
-        val saved = note == Note.Saved || note == Note.NotSaved
-        Action("Save report", if (saved) note.label else "Downloads", ReportAction.Save)
-    }
-    if (state.hasEvents) Action("Clear record", "Clear", ReportAction.Clear)
+    val isTouch = touch()
+    RowGroup(
+        buildList {
+            if (isTouch) {
+                add { Action("Share report", "Share", ReportAction.Share) }
+                add { Action("Copy report", if (note == Note.Copied) note.label else "Copy", ReportAction.Copy) }
+            } else {
+                add {
+                    Action(
+                        "Send to phone",
+                        if (note == Note.NoNetwork) note.label else "Show code",
+                        ReportAction.ShowCode,
+                    )
+                }
+                add {
+                    val saved = note == Note.Saved || note == Note.NotSaved
+                    Action("Save report", if (saved) note.label else "Downloads", ReportAction.Save)
+                }
+            }
+            if (state.hasEvents) add { Action("Clear record", "Clear", ReportAction.Clear) }
+        },
+    )
     Column(Modifier.panelScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PlayerText(state.text, style = PlayerTheme.type.label.copy(fontFamily = FontFamily.Monospace))
     }

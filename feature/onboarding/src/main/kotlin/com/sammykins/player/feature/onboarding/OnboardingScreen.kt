@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -34,7 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
-import com.sammykins.player.core.designsystem.ByInput
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.Connecting
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.Panel
@@ -125,16 +127,15 @@ internal fun OnboardingScreen(
     onRetry: () -> Unit,
     onSignInAgain: () -> Unit,
     onDownloads: () -> Unit,
-    modifier: Modifier = Modifier,
     onUser: (HomeUser) -> Unit = {},
     onUsers: () -> Unit = {},
     onKey: (Char) -> Unit = {},
 ) {
     if (state == OnboardingState.Starting || state is OnboardingState.Connecting) {
-        Connecting((state as? OnboardingState.Connecting)?.server, modifier)
+        Connecting((state as? OnboardingState.Connecting)?.server)
         return
     }
-    PlayerBackground(modifier) {
+    PlayerBackground {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Popover {
                 when (state) {
@@ -149,6 +150,7 @@ internal fun OnboardingScreen(
                     OnboardingState.NoAccess -> {
                         Problem(
                             "No access to this server",
+                            PlayerIcons.Account,
                             listOf(ButtonAction("Switch user", onUsers, primary = true)),
                         )
                     }
@@ -168,6 +170,7 @@ internal fun OnboardingScreen(
                     OnboardingState.NoServers -> {
                         Problem(
                             "This Plex account has no servers",
+                            PlayerIcons.Library,
                             listOf(
                                 ButtonAction("Try again", onRetry, primary = true),
                                 ButtonAction("Use another account", onSignInAgain),
@@ -178,6 +181,7 @@ internal fun OnboardingScreen(
                     is OnboardingState.Unreachable -> {
                         Problem(
                             state.server?.let { "Can't reach $it" } ?: "Can't reach Plex",
+                            PlayerIcons.Offline,
                             listOfNotNull(
                                 ButtonAction("Try again", onRetry, primary = true),
                                 state.server?.let { ButtonAction("Downloads", onDownloads, PlayerIcons.Download) },
@@ -188,6 +192,7 @@ internal fun OnboardingScreen(
                     is OnboardingState.SignInRequired -> {
                         Problem(
                             "Plex sign-in ended",
+                            PlayerIcons.Account,
                             listOfNotNull(
                                 ButtonAction("Link Plex again", onSignInAgain, primary = true),
                                 if (state.canOpenDownloads) {
@@ -223,18 +228,25 @@ private fun Users(
     ) {
         PlayerText(if (state.offline) "Offline downloads" else "Who’s watching?", style = PlayerTheme.type.headline)
         val width = 112.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            state.users.forEachIndexed { index, user ->
-                ViewerButton(
-                    user.title,
-                    user.requiresPin,
-                    index,
-                    { onUser(user) },
-                    (if (index == 0) Modifier.focusRequester(first) else Modifier).width(width),
-                )
+        BoxWithConstraints {
+            // Even rows, so nobody sits alone under the rest.
+            val count = state.users.size.coerceAtLeast(1)
+            val fit = ((maxWidth + 12.dp) / (width + 12.dp)).toInt().coerceAtLeast(1)
+            val lines = (count + fit - 1) / fit
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = (count + lines - 1) / lines,
+            ) {
+                state.users.forEachIndexed { index, user ->
+                    ViewerButton(
+                        user.title,
+                        user.requiresPin,
+                        index,
+                        { onUser(user) },
+                        (if (index == 0) Modifier.focusRequester(first) else Modifier).width(width),
+                    )
+                }
             }
         }
         if (state.offline) PlayerButton(ButtonAction("Reconnect", onRetry))
@@ -328,7 +340,7 @@ private fun PinPad(
 
 @Composable
 private fun Linking(state: OnboardingState.Linking) {
-    ByInput(remote = { LinkByCode(state) }, touch = { LinkInBrowser(state) })
+    if (touch()) LinkInBrowser(state) else LinkByCode(state)
 }
 
 /** On a phone the code's own link opens Plex in the browser with the code filled in; this screen keeps waiting. */
@@ -416,16 +428,6 @@ private fun Servers(
 @Composable
 private fun Problem(
     text: String,
+    icon: ImageVector,
     actions: List<ButtonAction>,
-) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Column(
-        Modifier.panelScroll(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(28.dp),
-    ) {
-        PlayerText(text, style = PlayerTheme.type.headline)
-        ButtonGroup(actions, Modifier.focusRequester(focus))
-    }
-}
+) = CatalogStatus(text, icon, actions = actions)

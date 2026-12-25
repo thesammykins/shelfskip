@@ -104,7 +104,7 @@ fun WatchlistRoute(
         },
         onResume = { _, _ -> },
         grid = true,
-        emptyMessage = "No Watchlist titles available on this server.",
+        emptyMessage = "No Watchlist titles available on this server",
     )
 }
 

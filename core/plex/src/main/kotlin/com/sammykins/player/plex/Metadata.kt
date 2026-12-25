@@ -199,9 +199,13 @@ private fun JsonObject.chapters(): List<Chapter> =
         }.sortedBy { it.startMs }
 
 private val creditsChapter =
-    Regex("""\b(end )?credits\b|\bend titles\b|^\s*(ending( theme| song)?|ed)\s*$""", RegexOption.IGNORE_CASE)
+    Regex("""\b(end )?credits\b|\bend titles\b|^\s*(ending( theme| song)?|outro|ed)\s*$""", RegexOption.IGNORE_CASE)
 
-private val introChapter = Regex("""intro|opening( credits| titles)?|op|title sequence""", RegexOption.IGNORE_CASE)
+/** A scene that follows the credits, such as "Post-credits scene". */
+private val afterCredits = Regex("""\b(mid|post|after)\b.*\bcredits\b""", RegexOption.IGNORE_CASE)
+
+private val introChapter =
+    Regex("""intro|opening( credits| titles| theme| song)?|op|title sequence""", RegexOption.IGNORE_CASE)
 
 private fun JsonObject.serverMarkers(): List<Marker> =
     rows("Marker").mapNotNull { marker ->
@@ -236,8 +240,9 @@ private fun JsonObject.markers(): List<Marker> {
     val credits =
         chapters
             .withIndex()
-            .lastOrNull { (_, chapter) -> chapter.text("tag")?.contains(creditsChapter) == true }
-            ?.let { (index, chapter) -> span(chapter)?.let { index to it } }
+            .lastOrNull { (_, chapter) ->
+                chapter.text("tag")?.let { it.contains(creditsChapter) && !it.contains(afterCredits) } == true
+            }?.let { (index, chapter) -> span(chapter)?.let { index to it } }
             ?.takeIf { (_, span) -> span.first > duration / 2 }
             ?.let { (index, span) -> Marker.Credits(span.first, span.second, final = index == chapters.lastIndex) }
             .takeIf { marked.none { it is Marker.Credits } }
@@ -328,7 +333,8 @@ internal fun JsonObject.sidecar(): Sidecar? {
         id,
         format,
         text("languageTag") ?: text("languageCode"),
-        text("title") ?: text("displayTitle"),
+        // Plex always sends a display title. Only the file's own name says more than its language.
+        text("title"),
         flag("forced"),
         flag("hearingImpaired"),
     )

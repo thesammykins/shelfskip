@@ -32,12 +32,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -56,7 +54,6 @@ fun LinkText(
     onLink: (Int) -> Unit,
     modifier: Modifier = Modifier,
     linkModifier: (Int) -> Modifier = { Modifier },
-    style: TextStyle = PlayerTheme.type.body,
 ) {
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var focused by remember { mutableIntStateOf(-1) }
@@ -99,7 +96,7 @@ fun LinkText(
                 }
             },
             color = LocalContentColor.current,
-            style = style,
+            style = PlayerTheme.type.body,
             onTextLayout = { textLayout = it },
         )
         links.forEachIndexed { index, range ->
@@ -160,17 +157,12 @@ private fun segments(
     }
 }
 
-private class LinkLook : PreviewParameterProvider<Pair<DisplayProfile, PanelTheme>> {
-    override val values =
-        DisplayProfile.entries.asSequence().flatMap { profile -> PanelTheme.entries.map { profile to it } }
-}
-
 @Preview(widthDp = 420, heightDp = 220)
 @Preview(widthDp = 320, heightDp = 300, fontScale = 1.6f)
 @Composable
 private fun LinkTextFocus(
-    @PreviewParameter(LinkLook::class) look: Pair<DisplayProfile, PanelTheme>,
-) = PlayerTheme(look.first, panelTheme = look.second) {
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) = PlayerTheme(look.profile, panelTheme = look.theme) {
     val focus = remember { FocusRequester() }
     PlayerBackground {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

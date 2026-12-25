@@ -51,6 +51,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal sealed interface AddState {
@@ -79,57 +81,69 @@ private class Adding(
     private val scope: CoroutineScope,
 ) {
     var state by mutableStateOf<AddState>(AddState.Loading)
-    private var busy = false
+    private val sending = Mutex()
 
-    private fun ask(
-        failed: AddState,
-        request: () -> AddState,
-    ) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                state = withContext(Dispatchers.IO) { request() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                state = failed
-            } finally {
-                busy = false
-            }
+    /** The lists, also while the viewer names a new one over them. */
+    private val lists get() =
+        when (val now = state) {
+            is AddState.Choosing -> now
+            is AddState.Naming -> now.from
+            else -> null
         }
+
+    /** One request at a time. A later tap waits, then looks at what the earlier one left. */
+    private fun ask(request: suspend () -> Unit) {
+        scope.launch { sending.withLock { request() } }
     }
+
+    private suspend fun <T : Any> attempt(request: () -> T): T? =
+        try {
+            withContext(Dispatchers.IO) { request() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     fun load() {
         state = AddState.Loading
-        ask(AddState.Failed) { AddState.Choosing(editor.choices(title)) }
+        ask { state = attempt { editor.choices(title) }?.let(AddState::Choosing) ?: AddState.Failed }
     }
 
-    fun add(
-        now: AddState.Choosing,
-        group: Title,
-    ) {
-        if (group.id in now.added) return
-        ask(now.copy(refused = true)) {
-            editor.add(title, group)
-            now.copy(added = now.added + group.id, refused = false)
+    fun add(group: Title) =
+        ask {
+            if (group.id in (lists ?: return@ask).added) return@ask
+            val sent = attempt { editor.add(title, group) } != null
+            val now = lists ?: return@ask
+            val next = if (sent) now.copy(added = now.added + group.id, refused = false) else now.copy(refused = true)
+            state = (state as? AddState.Naming)?.copy(from = next) ?: next
         }
-    }
 
-    fun create(
-        now: AddState.Naming,
-        name: String,
-    ) = ask(now.copy(refused = true)) {
-        val made = editor.create(name.trim(), title, now.playlist)
-        val (playlists, collections) = now.from.choices
-        val choices =
-            if (now.playlist) {
-                GroupChoices(listOf(made) + playlists, collections)
-            } else {
-                GroupChoices(playlists, listOf(made) + collections.orEmpty())
-            }
-        now.from.copy(choices = choices, added = now.from.added + made.id, refused = false)
-    }
+    fun create(name: String) =
+        ask {
+            val now = state as? AddState.Naming ?: return@ask
+            val made = attempt { editor.create(name.trim(), title, now.playlist) }
+            val (playlists, collections) = now.from.choices
+            state =
+                when {
+                    made == null -> {
+                        now.copy(refused = true)
+                    }
+
+                    now.playlist -> {
+                        now.from.with(made, GroupChoices(listOf(made) + playlists, collections))
+                    }
+
+                    else -> {
+                        now.from.with(made, GroupChoices(playlists, listOf(made) + collections.orEmpty()))
+                    }
+                }
+        }
+
+    private fun AddState.Choosing.with(
+        made: Title,
+        choices: GroupChoices,
+    ) = copy(choices = choices, added = added + made.id, refused = false)
 }
 
 /** Puts [title] in playlists and collections, or in a new one. It stays open, so one visit can fill several. */
@@ -147,9 +161,9 @@ internal fun AddToGroup(
             title,
             state,
             adding::load,
-            { adding.add(state as AddState.Choosing, it) },
+            adding::add,
             { adding.state = AddState.Naming(state as AddState.Choosing, it) },
-            { adding.create(state as AddState.Naming, it) },
+            adding::create,
             { adding.state = (state as AddState.Naming).from },
         )
     }

@@ -189,10 +189,11 @@ class TitleSaver(
             }
     }
 
-    /** The plan for where the viewer now wants it, at the quality they chose. */
+    /** The plan for where the viewer now wants it, at the quality they chose. A card that has since returned needs one. */
     private fun show() {
         val target = downloads.target.value
-        mutableState.value = plans.getValue(target.volume to quality).state.copy(storage = target.choice)
+        val plan = plans[target.volume to quality] ?: return retry()
+        mutableState.value = plan.state.copy(storage = target.choice)
     }
 
     override fun select(quality: DownloadQuality) {
@@ -207,6 +208,7 @@ class TitleSaver(
 
     override fun close() {
         checking?.cancel()
+        list = null
         plans = emptyMap()
         known = emptyMap()
         mutableState.value = null
@@ -214,7 +216,7 @@ class TitleSaver(
 
     /** Queues the titles that fit, in order, as one batch. Repeating it adds nothing already queued or saved. */
     override fun start() {
-        val plan = plans[downloads.target.value.volume to quality] ?: return
+        val plan = plans[downloads.target.value.volume to quality] ?: return retry()
         val titles = plan.missing.take(plan.state.fitting)
         if (starting || titles.isEmpty()) return
         val volume = downloads.target.value.volume
@@ -240,7 +242,7 @@ class TitleSaver(
         scope.launch {
             try {
                 queue()
-                source.seriesLinks?.let { downloads.refreshSeries(downloads.storageId, it) }
+                source.seriesLinks?.let { downloads.refreshSeries(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

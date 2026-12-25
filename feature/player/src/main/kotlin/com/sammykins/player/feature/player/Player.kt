@@ -1,6 +1,5 @@
 package com.sammykins.player.feature.player
 
-import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.util.Log
 import android.util.Size
@@ -85,7 +84,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -119,7 +117,9 @@ import com.sammykins.player.core.designsystem.PlayerTabs
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PlayerToolbar
+import com.sammykins.player.core.designsystem.PreviewScene
 import com.sammykins.player.core.designsystem.SCRUB_ACROSS_MS
+import com.sammykins.player.core.designsystem.SceneProvider
 import com.sammykins.player.core.designsystem.ScrubPreview
 import com.sammykins.player.core.designsystem.SkipSignal
 import com.sammykins.player.core.designsystem.SkipTimeline
@@ -208,6 +208,9 @@ class PlaybackRemote {
         val sampleLight: ((Int, Int) -> Unit) -> Unit,
         val durationMs: Long,
         val seek: (Long) -> Unit,
+        /** The viewer's skip lengths, which every skip control shares. */
+        val skipBackMs: Long,
+        val skipForwardMs: Long,
         val subtitles: () -> Unit,
         val audio: () -> Unit,
         val chapters: () -> Unit,
@@ -279,8 +282,6 @@ fun PlayerRoute(
     findSubtitles: Boolean = false,
 ) {
     val context = LocalContext.current
-    val canFloat =
-        remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
     val model =
         viewModel(
             key = "$serverId:${title.id}:$partId",
@@ -332,6 +333,9 @@ fun PlayerRoute(
             if (original is Original.Download) savedChapters.map { Chapter(it.startMs, it.name, null) } else chapters
         }
     val engine = model.engine
+
+    // A server gives no length for a file it hasn't analysed, so ask the file once it has loaded.
+    fun lengthMs() = title.durationMs.takeIf { it > 0 } ?: engine.durationMs
     val state by model.state.collectAsState()
     val sender = model.cast
     val casting = sender?.state
@@ -395,7 +399,7 @@ fun PlayerRoute(
     if (remote != null) {
         val size = engine.pictureSize
         val stereo = engine.stereoLayout
-        DisposableEffect(remote, engine, state, title, replacement, leaving, size, stereo) {
+        DisposableEffect(remote, engine, state, title, replacement, leaving, size, stereo, cues) {
             if (state == PlaybackState.Playing) remote.inProgress = true
             if (state == PlaybackState.Ended || state is PlaybackState.Failed) remote.inProgress = false
             if (!leaving && (state == PlaybackState.Playing || state == PlaybackState.Paused)) {
@@ -410,12 +414,14 @@ fun PlayerRoute(
                         thumbnail =
                             savedChapters.firstNotNullOfOrNull { it.thumbnail?.absolutePath }
                                 ?: art?.let { server?.artworkUrl(it, 224, 126)?.toString() },
-                        remainingMs = { title.durationMs - engine.positionMs },
+                        remainingMs = { (lengthMs() ?: 0) - engine.positionMs },
                         audioSessionId = { engine.audioSessionId },
                         audioChannels = { engine.audioChannels },
                         sampleLight = engine::sampleLight,
-                        durationMs = title.durationMs,
-                        seek = { engine.seekTo(it.coerceIn(0, title.durationMs.coerceAtLeast(0))) },
+                        durationMs = lengthMs() ?: 0,
+                        seek = { model.seekFromOutside(it.coerceIn(0, lengthMs() ?: Long.MAX_VALUE)) },
+                        skipBackMs = cues.skipMs(forward = false),
+                        skipForwardMs = cues.skipMs(forward = true),
                         subtitles = { controls = Controls.Subtitles },
                         audio = { controls = Controls.Audio },
                         chapters = { controls = Controls.Shelf },
@@ -448,13 +454,12 @@ fun PlayerRoute(
                         }
 
                         PlayerPictureInPicture.Action.Back -> {
-                            engine.seekTo(engine.positionMs - cues.skipMs(forward = false))
+                            model.seekFromOutside((engine.positionMs - cues.skipMs(forward = false)).coerceAtLeast(0))
                         }
 
                         PlayerPictureInPicture.Action.Forward -> {
-                            engine.seekTo(
-                                (engine.positionMs + cues.skipMs(forward = true)).coerceAtMost(title.durationMs),
-                            )
+                            val to = engine.positionMs + cues.skipMs(forward = true)
+                            model.seekFromOutside(to.coerceAtMost(lengthMs() ?: Long.MAX_VALUE))
                         }
                     }
                 }
@@ -508,7 +513,7 @@ fun PlayerRoute(
                 if (active) {
                     // Asked once for each command, such as Pause from a headset or an assistant.
                     val accepts = { enabled().also { if (it) LastInput.note() } }
-                    SystemPlayback(activity, engine, title, cues, accepts, model::seek, dismiss).use {
+                    SystemPlayback(activity, engine, title, cues, accepts, model::seekFromOutside, dismiss).use {
                         awaitCancellation()
                     }
                 }
@@ -560,10 +565,14 @@ fun PlayerRoute(
     }
     // Reads the position twice a second while playing; state changes only when a cue changes.
     val offerNext = next != null && !model.nextCancelled
-    LaunchedEffect(engine, playing, markers, cues, offerNext) {
-        if (markers.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(engine, playing, markers, cues, offerNext, seconds) {
         while (playing) {
             val ms = engine.positionMs
+            if (ms < model.countdownFromMs - 1_000) {
+                model.countdownRemainingMs = null
+                countdown = seconds?.let { Countdown(it, it) }
+            }
+            if (markers.isEmpty()) return@LaunchedEffect
             val automatic =
                 markers.firstOrNull {
                     it.isActive(ms, title.durationMs) &&
@@ -583,6 +592,12 @@ fun PlayerRoute(
             delay(500)
         }
     }
+    // Nothing above rereads the position while paused.
+    LaunchedEffect(model.outsideSeeks) {
+        if (model.outsideSeeks == 0) return@LaunchedEffect
+        position = engine.positionMs
+        cue = cueAt(position, markers, title.durationMs, cues, offerNext)
+    }
     val shownCue =
         when {
             !visible || videoOnly || controls != Controls.Hidden || leaving -> null
@@ -594,6 +609,7 @@ fun PlayerRoute(
     LaunchedEffect(engine, tickingSeconds, next) {
         if (tickingSeconds == null) return@LaunchedEffect
         val episode = next ?: return@LaunchedEffect
+        if (model.countdownRemainingMs == null) model.countdownFromMs = engine.positionMs
         val remaining = model.countdownRemainingMs ?: (tickingSeconds * 1_000L)
         val started = TimeSource.Monotonic.markNow()
         try {
@@ -650,7 +666,8 @@ fun PlayerRoute(
     }
     LaunchedEffect(state) {
         // A trailer that won't play never keeps the film waiting.
-        if (state is PlaybackState.Failed && markers.any { it is Marker.Trailer }) leave { rest?.play(null) }
+        val unplayable = state is PlaybackState.Failed || state.incompatibleOriginal != null
+        if (unplayable && markers.any { it is Marker.Trailer }) leave { rest?.play(null) }
         // An Up Next card can outlive the file, so record the finish without waiting for Back.
         if ((state == PlaybackState.Paused || state == PlaybackState.Ended) &&
             !leaving
@@ -750,7 +767,7 @@ fun PlayerRoute(
                     )
                 }
             },
-            title = title,
+            title = if (title.durationMs > 0) title else title.copy(durationMs = lengthMs() ?: 0),
             position = position,
             rate = engine.speed.rate,
             tracks = tracks,
@@ -789,9 +806,8 @@ fun PlayerRoute(
             onSwipeDown = pip?.let { it::enter },
             onPictureInPicture =
                 pip
-                    ?.takeIf {
-                        canFloat && (state == PlaybackState.Playing || state == PlaybackState.Paused)
-                    }?.let { it::enter },
+                    ?.takeIf { state == PlaybackState.Playing || state == PlaybackState.Paused }
+                    ?.let { it::enter },
             onPinch = { apart -> engine.pictureFit = if (apart) PictureFit.Fill else PictureFit.Fit },
             onLevel = levels?.let { it::change },
             mobileBack = mobileBack,
@@ -965,6 +981,8 @@ private fun PlayerScreen(
     val terminal = state is PlaybackState.Failed || state == PlaybackState.CannotShowHdrCorrectly
     val playing = state == PlaybackState.Playing
     val duration = title.durationMs.coerceAtLeast(1)
+    // While the length is unknown, a skip still moves from where the film is.
+    val end = title.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
     var preview by remember { mutableStateOf(initialPreview) }
     var scrubFrom by remember { mutableStateOf<Long?>(null) }
     var gestureKey by remember { mutableIntStateOf(0) }
@@ -996,7 +1014,7 @@ private fun PlayerScreen(
     val skipBy = { forward: Boolean ->
         if (!terminal) {
             val length = cues.skipMs(forward)
-            seek((now() + if (forward) length else -length).coerceIn(0, title.durationMs))
+            seek((now() + if (forward) length else -length).coerceIn(0, end))
             skips.show(forward, length)
             // Keep the dock up while the viewer is still using it.
             touched++
@@ -1064,7 +1082,7 @@ private fun PlayerScreen(
                     if (down) {
                         val forward = key == Key.DirectionRight
                         val repeats = it.nativeKeyEvent.repeatCount
-                        val (from, to) = arrows.press(forward, repeats, 0..title.durationMs, cues.skipMs(forward))
+                        val (from, to) = arrows.press(forward, repeats, 0..end, cues.skipMs(forward))
                         aimed = to
                         skips.show(forward, abs(to - from))
                     } else {
@@ -1233,7 +1251,7 @@ private fun PlayerScreen(
                     onScrub = { fraction ->
                         if (!terminal) {
                             val from = scrubFrom ?: now().also { scrubFrom = it }
-                            preview = (from + (fraction * SCRUB_ACROSS_MS).toLong()).coerceIn(0, title.durationMs)
+                            preview = (from + (fraction * SCRUB_ACROSS_MS).toLong()).coerceIn(0, end)
                             if (controls == Controls.Hidden) show(Controls.Dock)
                         }
                     },
@@ -1294,17 +1312,17 @@ private fun PlayerScreen(
                             PlayerTheme.effects(),
                             label = "header",
                         )
-                        Row(Modifier.alpha(header), verticalAlignment = Alignment.Bottom) {
+                        FlowRow(Modifier.alpha(header), itemVerticalAlignment = Alignment.Bottom) {
                             PlayerText(
                                 title.name,
-                                Modifier.weight(1f, fill = false),
+                                Modifier.padding(end = 12.dp),
                                 style = PlayerTheme.type.headline,
                                 maxLines = 1,
                             )
                             chapters.name(chapter)?.let {
                                 PlayerText(
                                     it,
-                                    Modifier.padding(start = 12.dp, bottom = 2.dp),
+                                    Modifier.padding(bottom = 2.dp),
                                     color = PlayerTheme.colors.onSurfaceVariant,
                                     maxLines = 1,
                                 )
@@ -1348,12 +1366,14 @@ private fun PlayerScreen(
                                         if (it.type == KeyEventType.KeyDown) {
                                             val first = cues.skipMs(direction > 0)
                                             val step = direction * scrubStep(it.nativeKeyEvent.repeatCount, first)
-                                            preview = ((preview ?: position) + step).coerceIn(0, title.durationMs)
+                                            preview = ((preview ?: position) + step).coerceIn(0, end)
                                         }
                                         true
                                     },
-                            onPick = { fraction, done ->
+                            onPick = pick@{ fraction, done ->
                                 touched++
+                                // Until the length is known, no place on the bar is a time.
+                                if (title.durationMs <= 0) return@pick
                                 val to = (fraction * title.durationMs).toLong()
                                 if (done) {
                                     seek(to)
@@ -1455,21 +1475,20 @@ private fun PlayerScreen(
     }
 }
 
-private fun Title.about(): String {
-    val episode =
-        (kind as? TitleKind.Episode)?.let { kind ->
-            listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" }).joinToString(" ")
-        }
-    return listOfNotNull(episode, time(durationMs).takeIf { durationMs > 0 }).joinToString(" · ")
-}
+private val Title.number get() =
+    (kind as? TitleKind.Episode)?.let { kind ->
+        listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
+    }
+
+private fun Title.about() = listOfNotNull(number, time(durationMs).takeIf { durationMs > 0 }).joinToString(" · ")
 
 @Composable
-private fun QueueCard(
-    title: Title,
+private fun ShelfCard(
+    name: String,
     caption: String,
-    still: (@Composable (Artwork) -> Unit)?,
-    focus: FocusRequester? = null,
+    focus: FocusRequester?,
     open: () -> Unit,
+    picture: @Composable () -> Unit,
 ) {
     Column(Modifier.width(224.dp)) {
         MediaCard(
@@ -1479,16 +1498,14 @@ private fun QueueCard(
                 .semantics {
                     contentDescription =
                         listOf(
-                            title.name,
+                            name,
                             caption,
                         ).filter { it.isNotEmpty() }.joinToString()
                 },
             aspectRatio = 16f / 9f,
-        ) {
-            (title.still ?: title.backdrop ?: title.poster)?.let { still?.invoke(it) }
-        }
+        ) { picture() }
         PlayerText(
-            title.name,
+            name,
             Modifier.padding(top = 8.dp).clearAndSetSemantics {},
             style = PlayerTheme.type.label,
             maxLines = 1,
@@ -1550,11 +1567,7 @@ private fun UpNextCard(
     onUp: () -> Unit,
     onDown: () -> Unit,
 ) {
-    val number =
-        (episode.kind as? TitleKind.Episode)?.let { kind ->
-            listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
-        }
-    val title = listOfNotNull(number, episode.name).joinToString(" · ")
+    val title = listOfNotNull(episode.number, episode.name).joinToString(" · ")
     // Keep the live region stable while the visible clock and progress wave change every second.
     val announcement =
         remember(title, countdown?.total, asking) {
@@ -1565,8 +1578,13 @@ private fun UpNextCard(
     val large = density.fontScale > 1.3f
     val actions =
         listOf(
-            ButtonAction("Play now", play, PlayerIcons.Play, primary = true),
-            ButtonAction("Cancel", cancel),
+            if (asking) {
+                // At large text on a phone, the label needs the icon's room.
+                ButtonAction("Keep watching", play, PlayerIcons.Play.takeUnless { large }, primary = true)
+            } else {
+                ButtonAction("Play now", play, PlayerIcons.Play, primary = true)
+            },
+            ButtonAction(if (asking) "Not now" else "Cancel", cancel),
         )
     val measurer = rememberTextMeasurer()
     val label = PlayerTheme.type.label
@@ -1576,9 +1594,26 @@ private fun UpNextCard(
     val focus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
     val skipFocus = remember { FocusRequester() }
-    Panel(Modifier.width(if (large) 520.dp else 470.dp), over = PanelOver.Video, shape = PanelShape.Floating) {
+    val inline = skipCredits != null && !large
+    Panel(
+        Modifier.width(
+            if (large) {
+                520.dp
+            } else if (inline) {
+                610.dp
+            } else if (asking) {
+                530.dp
+            } else {
+                470.dp
+            },
+        ),
+        over = PanelOver.Video,
+        shape = PanelShape.Floating,
+    ) {
         BoxWithConstraints(Modifier.panelScroll().padding(16.dp)) {
             val stacked = maxWidth < rowWidth
+            // Room for all three side by side keeps the card one row shorter over the film.
+            val together = inline && maxWidth >= rowWidth + 170.dp + 160.dp
             val frame = episode.still?.takeIf { !large && maxWidth >= rowWidth + 160.dp }
             val aboveSkip = if (stacked) cancelFocus else focus
 
@@ -1595,14 +1630,14 @@ private fun UpNextCard(
                         if (event.type == KeyEventType.KeyUp) {
                             if (up) {
                                 when {
-                                    button == skipFocus -> aboveSkip.requestFocus()
+                                    button == skipFocus && !together -> aboveSkip.requestFocus()
                                     stacked && button == cancelFocus -> focus.requestFocus()
                                     else -> onUp()
                                 }
                             } else {
                                 when {
                                     stacked && button == focus -> cancelFocus.requestFocus()
-                                    skipCredits != null -> skipFocus.requestFocus()
+                                    skipCredits != null && !together -> skipFocus.requestFocus()
                                     else -> onDown()
                                 }
                             }
@@ -1646,9 +1681,19 @@ private fun UpNextCard(
                         PlayerButton(actions.first(), target(focus).fillMaxWidth())
                         PlayerButton(actions.last(), target(cancelFocus).fillMaxWidth())
                     } else {
-                        ButtonGroup(actions) { target(if (it == 0) focus else cancelFocus) }
+                        val skip =
+                            skipCredits?.takeIf { together }?.let {
+                                ButtonAction(
+                                    "Skip credits",
+                                    it,
+                                    PlayerIcons.SkipNext,
+                                )
+                            }
+                        ButtonGroup(actions + listOfNotNull(skip)) {
+                            target(listOf(focus, cancelFocus, skipFocus)[it])
+                        }
                     }
-                    if (skipCredits != null) {
+                    if (skipCredits != null && !together) {
                         PlayerButton(
                             ButtonAction("Skip credits", skipCredits, PlayerIcons.SkipNext),
                             target(skipFocus).then(if (stacked) Modifier.fillMaxWidth() else Modifier),
@@ -1784,10 +1829,11 @@ private fun DockToolbar(
                 PlayerToolbar(keys) { actions() }
             }
         } else {
-            PlayerToolbar(keys, onRemoteClose = exit) {
+            PlayerToolbar(keys) {
                 transport()
                 Spacer(Modifier.width(8.dp))
                 actions()
+                if (!touch()) ToolbarButton(PlayerIcons.ClosePlayer, null, exit)
             }
         }
     }
@@ -2035,23 +2081,9 @@ private fun Shelf(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     itemsIndexed(chapters) { i, chapter ->
-                        Column(Modifier.width(224.dp)) {
-                            MediaCard(
-                                { jump(chapter.startMs) },
-                                if (i == current.coerceAtLeast(0)) Modifier.focusRequester(first) else Modifier,
-                                aspectRatio = 16f / 9f,
-                            ) { chapterImage(i, chapter) }
-                            PlayerText(
-                                chapters.name(i).orEmpty(),
-                                Modifier.padding(top = 8.dp),
-                                style = PlayerTheme.type.label,
-                                maxLines = 1,
-                            )
-                            PlayerText(
-                                time(chapter.startMs),
-                                style = PlayerTheme.type.caption,
-                                color = PlayerTheme.colors.onSurfaceVariant,
-                            )
+                        val focus = first.takeIf { i == current.coerceAtLeast(0) }
+                        ShelfCard(chapters.name(i).orEmpty(), time(chapter.startMs), focus, { jump(chapter.startMs) }) {
+                            chapterImage(i, chapter)
                         }
                     }
                 }
@@ -2063,8 +2095,13 @@ private fun Shelf(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    item { QueueCard(title, "Playing now", still, first, close) }
-                    itemsIndexed(queue) { _, next -> QueueCard(next, next.about(), still) { pick(next) } }
+                    val picture: @Composable (Title) -> Unit = {
+                        (it.still ?: it.backdrop ?: it.poster)?.let { art -> still?.invoke(art) }
+                    }
+                    item { ShelfCard(title.name, "Playing now", first, close) { picture(title) } }
+                    itemsIndexed(queue) { _, next ->
+                        ShelfCard(next.name, next.about(), null, { pick(next) }) { picture(next) }
+                    }
                 }
             } else {
                 Column(
@@ -2082,8 +2119,6 @@ private fun Shelf(
     }
     LaunchedEffect(Unit) { first.requestFocus() }
 }
-
-private val PlaybackTrack.audio get() = mime?.startsWith("audio/") == true
 
 private fun exampleQualities(): List<StreamQuality> {
     val video = Track.Video(1, null, null, "h264", VideoFormat(1920, 1080, 8, DynamicRange.Sdr))
@@ -2112,7 +2147,7 @@ private fun QualityFailure() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun ConversionPrompt(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = PlayerTheme(scene.profile, scene.layout) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Example(PlaybackState.Playing, Controls.Hidden, scene.profile, scene.layout)
@@ -2134,7 +2169,7 @@ private fun AutoQualityPrompt() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun ConversionNotice(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Playing,
     Controls.Hidden,
@@ -2146,7 +2181,7 @@ private fun ConversionNotice(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun DirectStreamNotice(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Playing,
     Controls.Hidden,
@@ -2309,20 +2344,10 @@ private fun Example(
     )
 }
 
-private data class PlayerScene(
-    val profile: DisplayProfile,
-    val layout: Layout,
-)
-
-private class PlayerSceneProvider : PreviewParameterProvider<PlayerScene> {
-    override val values =
-        DisplayProfile.entries.asSequence().flatMap { profile -> Layout.entries.map { PlayerScene(profile, it) } }
-}
-
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Dock(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, profile = scene.profile, layout = scene.layout)
 
 private val exampleStats =
@@ -2346,7 +2371,7 @@ private val exampleStats =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Stats(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Hidden, scene.profile, scene.layout, stats = exampleStats)
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
@@ -2460,7 +2485,7 @@ private fun PassthroughOptions() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun PlaybackOptions(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Options, scene.profile, scene.layout)
 
 @Preview(widthDp = 256, heightDp = 144)
@@ -2471,13 +2496,13 @@ private fun PhonePictureInPicture() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Scrubbing(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, profile = scene.profile, layout = scene.layout, preview = 2_590_000)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun SeriesPromptPreview(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = PlayerTheme(scene.profile, scene.layout) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Example(PlaybackState.Playing, Controls.Audio, scene.profile, scene.layout)
@@ -2500,25 +2525,25 @@ private fun ScreenOffPrompt() = DialogPreview(input = Input.Touch) { ScreenOffQu
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Tracks(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Subtitles, scene.profile, scene.layout)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun AudioTracks(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Audio, scene.profile, scene.layout)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Chapters(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Shelf, scene.profile, scene.layout)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun SkipIntro(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Playing,
     Controls.Hidden,
@@ -2530,7 +2555,7 @@ private fun SkipIntro(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun SkipAdverts(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Playing,
     Controls.Hidden,
@@ -2542,7 +2567,7 @@ private fun SkipAdverts(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun UpNext(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Playing,
     Controls.Hidden,
@@ -2554,7 +2579,7 @@ private fun UpNext(
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun ManualNext(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Ended, Controls.Hidden, scene.profile, scene.layout, cue = Cue.UpNext(), countdown = null)
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
@@ -2585,7 +2610,7 @@ private fun StillWatchingCard() =
 @Preview(widthDp = 960, heightDp = 540, fontScale = 1.6f)
 @Composable
 private fun QueueShelf(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(PlaybackState.Playing, Controls.Shelf, scene.profile, scene.layout, tab = 1, queue = exampleQueue)
 
 private val exampleQueue =
@@ -2627,7 +2652,7 @@ private fun Starting() = Example(PlaybackState.Loading, Controls.Hidden)
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun MissingOriginal(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Failed("Original unavailable", Recovery.MissingOriginal),
     profile = scene.profile,
@@ -2642,7 +2667,7 @@ private fun PhoneMissingOriginal() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Failed(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Failed("Decoder unavailable", Recovery.ChooseVersion, Incompatibility.Video),
     conversionFailure = "Converting would remove your selected subtitles.",
@@ -2661,7 +2686,7 @@ private fun UnsupportedContainer() =
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Interrupted(
-    @PreviewParameter(PlayerSceneProvider::class) scene: PlayerScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = Example(
     PlaybackState.Failed("Connection lost", Recovery.RetryOriginal),
     profile = scene.profile,

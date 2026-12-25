@@ -16,7 +16,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.downloads.Download
-import com.sammykins.player.core.downloads.DownloadFailure
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.DownloadVolume
 import com.sammykins.player.core.downloads.Downloads
@@ -113,7 +112,6 @@ class DownloadsViewModel(
         viewModelScope.launch { downloads.retry(id) }
     }
 
-    /** Pauses [ids], or resumes them. */
     fun pause(
         ids: Set<Int>,
         paused: Boolean,
@@ -227,19 +225,7 @@ private fun DownloadState.toStatus(size: Long): RowStatus =
         is DownloadState.Paused -> RowStatus.Paused((bytes.toFloat() / size).coerceIn(0f, 1f))
         is DownloadState.Ready -> RowStatus.Ready
         DownloadState.Unavailable -> RowStatus.CardRemoved
-        is DownloadState.Failed -> RowStatus.Failed(reason.toReason())
-    }
-
-private fun DownloadFailure.toReason() =
-    when (this) {
-        DownloadFailure.Interrupted -> FailureReason.Interrupted
-        DownloadFailure.Network -> FailureReason.Network
-        DownloadFailure.ConversionRefused -> FailureReason.ConversionRefused
-        DownloadFailure.ServerRejected, DownloadFailure.SignInRequired -> FailureReason.ServerRejected
-        DownloadFailure.InvalidResponse -> FailureReason.InvalidResponse
-        DownloadFailure.NotEnoughSpace -> FailureReason.NotEnoughSpace
-        DownloadFailure.OverLimit -> FailureReason.OverLimit
-        DownloadFailure.Storage -> FailureReason.Storage
+        is DownloadState.Failed -> RowStatus.Failed(reason)
     }
 
 /** A LAN may reach the server without internet, and a working internet connection may not reach home. */

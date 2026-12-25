@@ -25,6 +25,6 @@ fun PlaybackQuality.start(
     val cut = if (exact || !resume) listed else details.resumed ?: listed
     val part = preferred(cut.versions) ?: return null
     val found = cut.title
-    val partway = resume && !found.watched && found.offsetMs in 1 until found.durationMs
+    val partway = resume && found.offsetMs in 1 until found.durationMs
     return QueueStart(part.titleId ?: found.id, part.id, if (partway) found.offsetMs else 0L, details)
 }

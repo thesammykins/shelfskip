@@ -285,8 +285,6 @@ private fun ArrangeRow(
                     clickColors(
                         Color.Transparent,
                         colors.onSurface,
-                        colors.inverseSurface,
-                        colors.inverseOnSurface,
                     ),
                 scale = clickScale(FocusScale.ROW),
                 glow = clickGlow(focusGlow()),

@@ -2,6 +2,7 @@ package com.sammykins.player.feature.player
 
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -65,11 +66,7 @@ internal sealed interface SleepTimer {
 
     data class Minutes(
         val count: Int,
-    ) : SleepTimer {
-        init {
-            require(count > 0)
-        }
-    }
+    ) : SleepTimer
 }
 
 /** One title per player entry. Drain the last bookmark after navigation removes its view. */
@@ -137,12 +134,10 @@ internal class PlayerModel(
         if (quality?.profile != null) {
             convertedAudio
         } else {
-            engine.tracks.singleOrNull {
-                it.selected && it.mime?.startsWith("audio/") == true
-            }
+            engine.tracks.singleOrNull { it.selected && it.audio }
         }
 
-    private fun selectedSubtitle() = engine.tracks.singleOrNull { it.selected && it.mime?.startsWith("audio/") != true }
+    private fun selectedSubtitle() = engine.tracks.singleOrNull { it.selected && !it.audio }
 
     private fun announce(notice: QualityNotice) {
         qualityNotice = notice
@@ -161,7 +156,8 @@ internal class PlayerModel(
                 "Conversion isn’t available for 3D video."
             }
 
-            subtitle != null && subtitle.onlineId == null && subtitle.sidecarId == null -> {
+            subtitle != null && subtitle.onlineId == null &&
+                (subtitle.sidecarId == null || part.rest.isNotEmpty()) -> {
                 "Converting would remove your selected subtitles."
             }
 
@@ -614,6 +610,9 @@ internal class PlayerModel(
     var finalCreditsSkipped by mutableStateOf(false)
     var countdownRemainingMs: Long? = null
 
+    /** Where the film was when the countdown began. Going back before it starts a new one. */
+    var countdownFromMs = 0L
+
     // The player entry survives rotation and PiP. Leaving the title cancels its alarm.
     fun setSleepTimer(value: SleepTimer) {
         alarm?.cancel()
@@ -729,6 +728,16 @@ internal class PlayerModel(
         val paused = state.value == PlaybackState.Paused
         engine.seekTo(position)
         if (jellyfin != null) record(position, send = paused)
+    }
+
+    /** Counts the seeks the player's own controls didn't make. */
+    var outsideSeeks by mutableIntStateOf(0)
+        private set
+
+    /** For a notification, picture-in-picture and the Quest remote. The screen follows these through [outsideSeeks]. */
+    fun seekFromOutside(position: Long) {
+        seek(position)
+        outsideSeeks++
     }
 
     /** A dismissed PiP task is stopped, so navigation may not clear this model until it resumes. */

@@ -61,7 +61,7 @@ internal fun Jellyfin.titles(view: LibraryView): ReadShelf =
         }
     }
 
-private fun Exception.outage(): Boolean {
+internal fun Exception.outage(): Boolean {
     val status =
         when (this) {
             is PlexHttpException -> status

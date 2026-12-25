@@ -73,6 +73,7 @@ import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
@@ -183,9 +184,11 @@ internal fun TvGuide(
                     if (evening > minute.halfHour()) add(Triple(1, "Tonight", evening))
                     add(Triple(2, "Tomorrow", morning))
                 }
+            // Up from the guide needs a chip even when none is lit, such as this evening once Tonight has gone.
+            val entry = if (times.any { it.first == shown }) shown else 0
             // A phone has room for the buttons only below the title, so Recordings goes beside it.
             val recordings: @Composable () -> Unit = {
-                if (timers != null) PlayerButton(ButtonAction("Recordings", saved))
+                if (timers != null) ToolbarButton(PlayerIcons.Library, "Recordings", saved)
             }
             if (!remote) recordings()
             FlowRow(
@@ -197,7 +200,7 @@ internal fun TvGuide(
                         label,
                         shown == index,
                         { place.jump(time, minute) },
-                        if (index == (shown ?: 0)) Modifier.focusRequester(chip) else Modifier,
+                        if (index == entry) Modifier.focusRequester(chip) else Modifier,
                         horizontalPadding = if (remote) 16.dp else 12.dp,
                     )
                 }

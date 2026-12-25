@@ -47,30 +47,6 @@ class PlaybackProgress(
     private val jellyfin = serverId.startsWith("jellyfin_")
     private val syncLock = syncLocks.computeIfAbsent(prefix) { Any() }
 
-    init {
-        // The first journal kept ":pending" and ":known" offsets without a time, so any viewing on Plex wins.
-        synchronized(LOCK) {
-            val old =
-                store.all.keys.filter {
-                    it.startsWith(prefix) &&
-                        (it.endsWith(":pending") || it.endsWith(":known"))
-                }
-            if (old.isNotEmpty()) {
-                val edit = store.edit()
-                for (key in old) {
-                    val title = key.substringBeforeLast(':')
-                    if (key.endsWith(":pending")) {
-                        edit.putLong("$title$POSITION", store.getLong(key, 0)).putLong("$title$AT", 0)
-                    } else if (!store.contains("$title:pending")) {
-                        edit.putLong("$title$POSITION", store.getLong(key, 0))
-                    }
-                    edit.remove(key)
-                }
-                if (!edit.commit()) Log.w("Bookmarks", "Could not persist migrated progress")
-            }
-        }
-    }
-
     /** Where this box last left [titleId], or [fallback] when it never played it. */
     fun resumePosition(
         titleId: String,
@@ -139,12 +115,21 @@ class PlaybackProgress(
     fun pendingPosition(
         titleId: String,
         remote: RemoteProgress,
-    ): Long? =
+    ): Long? = pendingProgress(titleId, remote)?.let { (it as? Unsent.Position)?.ms ?: 0 }
+
+    fun pendingProgress(
+        titleId: String,
+        remote: RemoteProgress,
+    ): Unsent? =
         synchronized(LOCK) {
             val key = "$prefix$titleId"
             val local = pending(key) ?: return null
             if (local.guid != remote.guid || newer(key, remote, local.at)) return null
-            local.position.coerceAtLeast(0)
+            if (local.position == WATCHED) {
+                Unsent.Watched(local.at, finishes(key))
+            } else {
+                Unsent.Position(local.position.coerceAtLeast(0), local.at)
+            }
         }
 
     private fun newer(

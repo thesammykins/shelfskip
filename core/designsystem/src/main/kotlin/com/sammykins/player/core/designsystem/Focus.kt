@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -279,13 +280,11 @@ private fun PlayerButton(
         cue = action.cue,
         interactionSource = interactions,
         modifier = size,
-        shape = clickShape(shape = shape, focusedShape = Pill, pressedShape = pressedShape()),
+        shape = clickShape(shape = shape, focusedShape = Pill, pressedShape = MaterialTheme.shapes.medium),
         colors =
             clickColors(
                 containerColor = if (action.primary) colors.primary else colors.secondaryContainer,
                 contentColor = if (action.primary) colors.onPrimary else colors.onSecondaryContainer,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
             ),
         scale = clickScale(focusedScale = focusedScale),
         glow = clickGlow(focusedGlow = focusGlow()),
@@ -345,6 +344,9 @@ fun FilterChip(
     horizontalPadding: Dp = 16.dp,
     cue: Cue = Cue.Tap,
     spokenLabel: String = label,
+    icon: ImageVector? = null,
+    /** Marks a chip that opens a list instead of switching something on. */
+    opens: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val square = RoundedCornerShape(12.dp)
@@ -356,22 +358,13 @@ fun FilterChip(
         shape =
             selectShape(
                 shape = square,
-                focusedShape = Pill,
-                selectedShape = Pill,
-                focusedSelectedShape = Pill,
-                pressedSelectedShape = Pill,
-                pressedShape = Pill,
+                activeShape = Pill,
             ),
         colors =
             selectColors(
                 containerColor = colors.surfaceContainerHigh,
                 contentColor = colors.onSurfaceVariant,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                selectedContainerColor = colors.secondaryContainer,
                 selectedContentColor = colors.onSecondaryContainer,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface,
             ),
         scale = selectScale(focusedScale = FocusScale.BUTTON),
         border =
@@ -389,7 +382,8 @@ fun FilterChip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (selected) Icon(PlayerIcons.Check, contentDescription = null, Modifier.size(18.dp))
+                val lead = icon ?: PlayerIcons.Check.takeIf { selected && !opens }
+                if (lead != null) Icon(lead, contentDescription = null, Modifier.size(18.dp))
                 PlayerText(
                     label,
                     if (spokenLabel ==
@@ -402,6 +396,7 @@ fun FilterChip(
                     style = PlayerTheme.type.label,
                     maxLines = 1,
                 )
+                if (opens) Icon(PlayerIcons.Chevron, contentDescription = null, Modifier.size(18.dp).rotate(90f))
             }
         }
     }
@@ -433,12 +428,7 @@ fun <T> ChoiceGroup(
                     selectColors(
                         containerColor = Color.Transparent,
                         contentColor = colors.onSurfaceVariant,
-                        focusedContainerColor = colors.inverseSurface,
-                        focusedContentColor = colors.inverseOnSurface,
-                        selectedContainerColor = colors.secondaryContainer,
                         selectedContentColor = colors.onSecondaryContainer,
-                        focusedSelectedContainerColor = colors.inverseSurface,
-                        focusedSelectedContentColor = colors.inverseOnSurface,
                     ),
                 scale = selectScale(FocusScale.BUTTON),
                 glow = selectGlow(focusGlow()),
@@ -469,7 +459,7 @@ fun PlayToggle(
                 shape = if (playing) MaterialTheme.shapes.large else Pill,
                 pressedShape = Pill,
             ),
-        colors = clickColors(colors.primary, colors.onPrimary, colors.inverseSurface, colors.inverseOnSurface),
+        colors = clickColors(colors.primary, colors.onPrimary),
         scale = clickScale(focusedScale = FocusScale.BUTTON),
         glow = clickGlow(focusedGlow = focusGlow()),
     ) {
@@ -516,6 +506,23 @@ fun MediaCard(
     ) { image() }
 }
 
+/** Material's segmented list: related rows share one outline, 2 dp apart. The focused row rounds off on its own. */
+@Composable
+fun RowGroup(
+    rows: List<@Composable () -> Unit>,
+    modifier: Modifier = Modifier,
+) {
+    val outer = 20.dp
+    val inner = 4.dp
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEachIndexed { index, row ->
+            val top = if (index == 0) outer else inner
+            val bottom = if (index == rows.lastIndex) outer else inner
+            CompositionLocalProvider(LocalRowShape provides RoundedCornerShape(top, top, bottom, bottom), content = row)
+        }
+    }
+}
+
 /**
  * A wide row, such as an episode or a setting. It fills near-white and lifts by 1.025 on focus.
  * Holding it runs [onLongClick] instead of [onClick].
@@ -528,6 +535,7 @@ fun WideRow(
     verticalPadding: Dp = 14.dp,
     horizontalPadding: Dp = 20.dp,
     cue: Cue = Cue.Tap,
+    shape: Shape = LocalRowShape.current ?: MaterialTheme.shapes.large,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -536,13 +544,12 @@ fun WideRow(
         onLongClick = onLongClick,
         cue = cue,
         modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.large),
+        shape =
+            clickShape(shape, focusedShape = if (LocalRowShape.current == null) shape else MaterialTheme.shapes.large),
         colors =
             clickColors(
                 containerColor = colors.surfaceContainer,
                 contentColor = colors.onSurface,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
             ),
         scale = clickScale(focusedScale = FocusScale.ROW),
         glow = clickGlow(focusedGlow = focusGlow()),
@@ -563,7 +570,7 @@ fun ViewerButton(
         cue = Cue.Open,
         modifier = modifier,
         shape = clickShape(MaterialTheme.shapes.extraLarge),
-        colors = clickColors(Color.Transparent, colors.onSurface, colors.inverseSurface, colors.inverseOnSurface),
+        colors = clickColors(Color.Transparent, colors.onSurface),
         scale = clickScale(FocusScale.BUTTON),
         glow = clickGlow(focusGlow()),
     ) {
@@ -631,8 +638,6 @@ fun CheckRow(
             clickColors(
                 containerColor = if (checked) colors.secondaryContainer else Color.Transparent,
                 contentColor = if (checked) colors.onSecondaryContainer else colors.onSurface,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
             ),
         scale = clickScale(focusedScale = FocusScale.ROW),
         glow = clickGlow(focusedGlow = focusGlow()),
@@ -765,12 +770,7 @@ fun NavItem(
             selectColors(
                 containerColor = colors.surfaceContainer.copy(alpha = 0f),
                 contentColor = colors.onSurfaceVariant,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                selectedContainerColor = colors.secondaryContainer,
                 selectedContentColor = colors.onSecondaryContainer,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface,
             ),
         scale = selectScale(focusedScale = FocusScale.BUTTON),
         glow = selectGlow(focusedGlow = focusGlow()),

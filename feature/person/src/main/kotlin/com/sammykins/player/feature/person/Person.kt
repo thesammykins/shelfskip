@@ -35,8 +35,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.Avatar
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogPoster
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.Cue
@@ -49,7 +51,9 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
+import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.model.Artwork
@@ -127,7 +131,7 @@ fun SearchGroupRoute(
     val model = viewModel { PersonModel(lookup) }
     val person = group.kind == SearchGroup.Kind.Person
     val holder = Holder(group.name, group.photo, group.key.hashCode().takeIf { person }, provider)
-    PersonScreen(holder, "Search", onBack, model.state, model.returnTo, model::load, { artwork(it, 288, 432) }) {
+    PersonScreen(holder, null, onBack, model.state, model.returnTo, model::load, { artwork(it, 288, 432) }) {
         model.returnTo = it.id
         onOpenTitle(it)
     }
@@ -144,7 +148,7 @@ private class Holder(
 @Composable
 private fun PersonScreen(
     holder: Holder,
-    from: String,
+    credit: String?,
     onBack: () -> Unit,
     state: PersonState,
     restore: String?,
@@ -157,38 +161,45 @@ private fun PersonScreen(
         PlayerBackground {
             Column(Modifier.fillMaxSize().catalogInsets()) {
                 Row(
-                    Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    PlayerButton(ButtonAction("Back", onBack, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
                     if (holder.variant != null && LocalDensity.current.fontScale < 1.6f) {
                         Box(Modifier.size(80.dp)) {
                             Avatar(holder.name.take(1), size = 80.dp, variant = holder.variant)
                             CatalogThumbnail(holder.photo?.let(poster), {}, Modifier.clip(CircleShape))
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         PlayerText(holder.name, style = PlayerTheme.type.hero, maxLines = 2)
-                        PlayerButton(
-                            ButtonAction(from, onBack, PlayerIcons.Back, cue = Cue.Back),
-                        )
+                        if (credit != null) {
+                            PlayerText(
+                                credit,
+                                style = PlayerTheme.type.bodyLarge,
+                                color = PlayerTheme.colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     when (state) {
                         PersonState.Loading -> {
-                            Loading()
+                            CatalogLoading()
                         }
 
                         PersonState.Failed -> {
-                            val focus = remember { FocusRequester() }
-                            CatalogMessage("Can’t reach ${holder.provider}.", Modifier.focusRequester(focus), retry)
-                            LaunchedEffect(Unit) { focus.requestFocus() }
+                            CatalogStatus(
+                                "Can’t reach ${holder.provider}",
+                                PlayerIcons.Offline,
+                                actions = listOf(ButtonAction("Try again", retry, primary = true)),
+                            )
                         }
 
                         is PersonState.Ready -> {
                             if (state.titles.isEmpty()) {
-                                CatalogMessage("No titles in this library.")
+                                CatalogStatus("No titles in this library", PlayerIcons.Library)
                             } else {
                                 Filmography(state.titles, restore, poster, open) { image = it }
                             }
@@ -245,13 +256,13 @@ private fun Filmography(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(posterWidth),
         state = grid,
-        modifier = Modifier.fillMaxSize().frostedEdges(grid, vertical = true),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 16.dp),
+        modifier = Modifier.bleed(focusRoom).fillMaxSize().frostedEdges(grid, vertical = true),
+        contentPadding = PaddingValues(horizontal = focusRoom, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         groups.forEach { (label, group) ->
-            item(span = { GridItemSpan(maxLineSpan) }) { PlayerText(label, style = PlayerTheme.type.title) }
+            item(span = { GridItemSpan(maxLineSpan) }) { PlayerText(label, style = PlayerTheme.type.shelf) }
             items(group, key = { it.id }) { title ->
                 var image by remember(title.poster) { mutableStateOf<ImageBitmap?>(null) }
                 val start = if (title.id == target) Modifier.focusRequester(focus) else Modifier
@@ -268,13 +279,9 @@ private fun Filmography(
                             }
 
                             is TitleKind.Episode -> {
-                                listOfNotNull(
-                                    kind.show,
-                                    kind.season?.let {
-                                        "S$it"
-                                    },
-                                    kind.episode?.let { "E$it" },
-                                ).joinToString(" ")
+                                val number =
+                                    listOfNotNull(kind.season?.let { "S$it" }, kind.episode?.let { "E$it" })
+                                listOfNotNull(kind.show, number.joinToString(" ").ifEmpty { null }).joinToString(" · ")
                             }
 
                             else -> {

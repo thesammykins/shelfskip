@@ -39,10 +39,6 @@ class PlayOriginalActivity : ComponentActivity() {
                 lateinit var titleId: String
                 val original =
                     withContext(Dispatchers.IO) {
-                        if (intent.getBooleanExtra("fixture", false)) {
-                            require(!intent.getBooleanExtra("checkpoint", false)) { "A fixture has no Plex progress" }
-                            return@withContext Original.Download(File(filesDir, "fixture.mp4"))
-                        }
                         val downloads = (application as ProbeApplication).downloadEngine
                         if (intent.hasExtra("downloadId")) {
                             val row = requireNotNull(downloads.get(intent.getIntExtra("downloadId", 0)))
@@ -146,14 +142,7 @@ class PlayOriginalActivity : ComponentActivity() {
                             while (true) {
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        val server =
-                                            probeDevice()
-                                                .refresh()
-                                                .servers()
-                                                .single {
-                                                    it.identifier ==
-                                                        serverId
-                                                }.connect()
+                                        val server = probeServer { it.identifier == serverId }
                                         val title = server.details(titleId).title
                                         val sent =
                                             journal.sync(

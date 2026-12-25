@@ -94,7 +94,7 @@ class ShowTrackPreferences(
     ): SeriesAudio.Language? {
         val key = promptKey ?: return null
         if (track.selected || track.commentary || track.label.isCommentary() ||
-            track.mime?.startsWith("audio/") != true
+            !track.audio
         ) {
             return null
         }

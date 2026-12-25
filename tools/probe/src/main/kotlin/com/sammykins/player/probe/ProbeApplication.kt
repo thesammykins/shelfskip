@@ -6,19 +6,13 @@ import com.sammykins.player.core.downloads.DownloadEngine
 import com.sammykins.player.core.downloads.DownloadJobOwner
 import com.sammykins.player.core.downloads.OriginalResponse
 import com.sammykins.player.core.downloads.openDownloads
-import okhttp3.Request
 
 class ProbeApplication :
     Application(),
     DownloadJobOwner {
     override val downloadEngine: DownloadEngine by lazy {
         openDownloads(this) { original, offset, _ ->
-            val server =
-                probeDevice()
-                    .refresh()
-                    .servers()
-                    .single { it.identifier == original.serverId }
-                    .connect()
+            val server = probeServer { it.identifier == original.serverId }
             val (title, partId) = original.partId.split(':', limit = 2)
             val part =
                 server
@@ -26,14 +20,7 @@ class ProbeApplication :
                     .versions
                     .flatMap { it.parts }
                     .single { it.id == partId }
-            val request =
-                Request
-                    .Builder()
-                    .url(
-                        server.partUrl(part, download = true),
-                    ).header("Accept-Encoding", "identity")
-            if (offset > 0) request.header("Range", "bytes=$offset-")
-            val response = server.calls.newCall(request.build()).execute()
+            val response = server.download(part, offset)
             Log.i("Probe", "Transfer offset=$offset status=${response.code}")
             OriginalResponse(
                 response.code,

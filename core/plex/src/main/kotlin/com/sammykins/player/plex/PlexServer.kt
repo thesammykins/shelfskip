@@ -297,7 +297,10 @@ class PlexAccount internal constructor(
 }
 
 /** All secure addresses timed out or were unreachable, without a conflicting identity or access denial. */
-class ServerUnreachable internal constructor() : IOException("No secure connection reached the selected Plex server")
+class ServerUnreachable internal constructor(
+    /** At least one address never answered, rather than refusing. */
+    internal val silent: Boolean = false,
+) : IOException("No secure connection reached the selected Plex server")
 
 internal class ServerAccess(
     val token: String,
@@ -329,6 +332,7 @@ class ServerChoice internal constructor(
     private class ProbeResult(
         val address: HttpUrl?,
         val rejected: Boolean,
+        val silent: Boolean = false,
     )
 
     // Give local, then direct remote, a head start. Keep slow candidates in the race
@@ -344,6 +348,7 @@ class ServerChoice internal constructor(
         val results = LinkedBlockingQueue<ProbeResult>()
         var remaining = 0
         var rejected = false
+        var silent = false
         try {
             for (group in groups) {
                 for (connection in group) {
@@ -358,12 +363,13 @@ class ServerChoice internal constructor(
                     remaining--
                     result.address?.let { return it }
                     rejected = rejected || result.rejected
+                    silent = silent || result.silent
                 }
             }
         } finally {
             pending.forEach(Call::cancel)
         }
-        if (pending.isNotEmpty() && !rejected) throw ServerUnreachable()
+        if (pending.isNotEmpty() && !rejected) throw ServerUnreachable(silent || remaining > 0)
         throw IOException("No secure connection reached the selected Plex server")
     }
 
@@ -384,7 +390,7 @@ class ServerChoice internal constructor(
                     call: Call,
                     e: IOException,
                 ) {
-                    results.add(ProbeResult(null, e is javax.net.ssl.SSLException))
+                    results.add(ProbeResult(null, e is javax.net.ssl.SSLException, e.silent))
                 }
 
                 override fun onResponse(
@@ -597,6 +603,7 @@ class PlexServer internal constructor(
         query: LibraryQuery = LibraryQuery(),
         /** One large page of titles picked at random. Plex reorders every request, so there is no next page. */
         shuffle: Boolean = false,
+        limit: Int = LIBRARY_PAGE,
     ): LibraryPage {
         val offset = if (previous == null) 0 else requireNotNull(previous.nextOffset)
         // Collections and playlists come in one response, so they are one page.
@@ -605,7 +612,7 @@ class PlexServer internal constructor(
             SectionKind.Playlists -> return LibraryPage(playlists(), null)
             else -> Unit
         }
-        val pageSize = if (shuffle) QUEUE_LIMIT else 60
+        val pageSize = if (shuffle) QUEUE_LIMIT else limit
         val shows = section.kind == SectionKind.Shows
         val merged = section.id == "merged:${section.kind}"
         val matches =
@@ -680,18 +687,7 @@ class PlexServer internal constructor(
         job: Credit.Job,
         id: Long?,
         name: String,
-    ): List<Title> =
-        coroutineScope {
-            listOf("1", "2", "4")
-                .map { type ->
-                    async(Dispatchers.IO) {
-                        libraryRecords(type, ::LibraryRecord) {
-                            addQueryParameter(job.name.lowercase(), id?.toString() ?: name)
-                        }.mergedTitles(emptyMap())
-                    }
-                }.awaitAll()
-                .flatten()
-        }
+    ): List<Title> = titles(SearchGroup(name, SearchGroup.Kind.Person, listOf("${job.name.lowercase()}=${id ?: name}")))
 
     /** Every movie, show and episode of a person or genre from [search]. */
     suspend fun titles(group: SearchGroup): List<Title> =
@@ -1000,6 +996,15 @@ class PlexServer internal constructor(
         return if (download) url.newBuilder().addQueryParameter("download", "1").build() else url
     }
 
+    fun download(
+        part: MediaPart,
+        offset: Long,
+    ): Response {
+        val request = Request.Builder().url(partUrl(part, download = true)).header("Accept-Encoding", "identity")
+        if (offset > 0) request.header("Range", "bytes=$offset-")
+        return calls.newCall(request.build()).execute()
+    }
+
     internal fun container(
         url: HttpUrl,
         method: String = "GET",
@@ -1013,11 +1018,6 @@ class PlexServer internal constructor(
                     .method(method, body)
                     .build(),
             ).container()
-    }
-
-    private fun Call.container(): JsonObject {
-        val response = read() as? JsonObject
-        return response?.get("MediaContainer") as? JsonObject ?: throw IOException("Missing Plex media container")
     }
 
     private fun continueWatchingCards(): List<JsonObject> {
@@ -1486,29 +1486,6 @@ class PlexServer internal constructor(
         height: Int,
     ): HttpUrl = base.artworkUrl(artwork, width, height, artworkScope)
 
-    fun movieSections(): List<String> =
-        sectionRows()
-            .filter { it.text("type") == "movie" }
-            .map { requireNotNull(it.text("key")) }
-
-    fun movies(
-        section: String,
-        offset: Int,
-        count: Int,
-    ): List<Title> {
-        require(offset >= 0 && count in 1..100)
-        val url =
-            base
-                .newBuilder()
-                .addPathSegments("library/sections")
-                .addPathSegment(section)
-                .addPathSegment("all")
-                .addQueryParameter("X-Plex-Container-Start", offset.toString())
-                .addQueryParameter("X-Plex-Container-Size", count.toString())
-                .build()
-        return container(url).rows("Metadata").map { it.title() }
-    }
-
     internal fun metadata(
         id: String,
         children: Boolean = false,
@@ -1571,10 +1548,10 @@ class PlexServer internal constructor(
         type: String,
         decode: (JsonObject) -> T,
         includeMedia: Boolean = false,
+        pageSize: Int = 500,
         configure: HttpUrl.Builder.(Int) -> Unit,
     ): List<T> {
         val records = mutableListOf<T>()
-        val pageSize = 500
         while (true) {
             val page =
                 container(
@@ -1609,8 +1586,10 @@ class PlexServer internal constructor(
         kind: String,
         firstPageOnly: Boolean = false,
     ): CopyIndex? {
+        // Opening Details early gives up on a second page, so it asks for a small first one.
+        val pageSize = if (firstPageOnly) 500 else 2000
         val records =
-            libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey) { offset ->
+            libraryRecords(if (kind == "movie") "1" else "2", ::CopyKey, pageSize = pageSize) { offset ->
                 // Never publish a partial graph: a later record can join two earlier groups.
                 if (firstPageOnly && offset != 0) return null
                 addQueryParameter(
@@ -1846,10 +1825,8 @@ class PlexServer internal constructor(
                 .newBuilder()
                 .addPathSegment("playQueues")
                 .addQueryParameter("type", "video")
-                .addQueryParameter(
-                    "uri",
-                    "server://$identifier/com.plexapp.plugins.library/library/metadata/$id",
-                ).addQueryParameter("extrasPrefixCount", count.toString())
+                .addQueryParameter("uri", libraryPrefix(this) + id)
+                .addQueryParameter("extrasPrefixCount", count.toString())
                 .build()
         return container(url, "POST").rows("Metadata").filter { it.text("type") == "clip" }.take(count).map {
             it.title()
@@ -2123,17 +2100,7 @@ class PlexServer internal constructor(
                     .addQueryParameter("identifier", "com.plexapp.plugins.library")
                     .addQueryParameter("key", key)
                     .build()
-            http
-                .newCall(
-                    Request
-                        .Builder()
-                        .url(url)
-                        .put(ByteArray(0).toRequestBody())
-                        .build(),
-                ).execute()
-                .use {
-                    if (!it.isSuccessful) throw IOException("Scrobble returned HTTP ${it.code}")
-                }
+            send("PUT", url)
         }
         timelineChanges.tryEmit(Unit)
         return affected
@@ -2155,15 +2122,7 @@ class PlexServer internal constructor(
                     .addQueryParameter("key", copy.text("ratingKey"))
                     .addQueryParameter("rating", (stars?.times(10 / STARS) ?: -1).toString())
                     .build()
-            http
-                .newCall(
-                    Request
-                        .Builder()
-                        .url(url)
-                        .put(ByteArray(0).toRequestBody())
-                        .build(),
-                ).execute()
-                .use { if (!it.isSuccessful) throw PlexHttpException(it.code) }
+            send("PUT", url)
         }
     }
 
@@ -2175,15 +2134,7 @@ class PlexServer internal constructor(
                     .newBuilder()
                     .addQueryParameter("ratingKey", copy.text("ratingKey"))
                     .build()
-            http
-                .newCall(
-                    Request
-                        .Builder()
-                        .url(url)
-                        .put(ByteArray(0).toRequestBody())
-                        .build(),
-                ).execute()
-                .use { if (!it.isSuccessful) throw PlexHttpException(it.code) }
+            send("PUT", url)
         }
         timelineChanges.tryEmit(Unit)
     }

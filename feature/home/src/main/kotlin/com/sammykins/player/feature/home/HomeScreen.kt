@@ -70,13 +70,13 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImageModelEqualityDelegate
 import coil3.compose.LocalAsyncImageModelEqualityDelegate
 import com.sammykins.player.core.designsystem.ButtonAction
-import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.CatalogMessage
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.FirstFrame
 import com.sammykins.player.core.designsystem.HomeArrival
-import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.NavDestination
@@ -104,6 +104,7 @@ import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
+import com.sammykins.player.model.duration
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexShelf
@@ -116,7 +117,6 @@ import java.io.IOException
 fun HomeRoute(
     server: PlexServer?,
     destinations: List<NavDestination>,
-    selected: Int,
     onSelect: (Int) -> Unit,
     onOpen: (Destination) -> Unit,
     onResume: (Title) -> Unit,
@@ -227,9 +227,9 @@ fun HomeRoute(
         HomeScreen(
             state = display,
             layout = layout,
-            emptyMessage = "Choose Home shelves in More → Settings → Appearance.".takeIf { all is HomeState.Hubs },
+            emptyMessage = "Choose Home shelves in More → Settings → Appearance".takeIf { all is HomeState.Hubs },
             destinations = destinations,
-            selected = selected,
+            selected = 0,
             onSelect = onSelect,
             onRetry = { retry++ },
             onSwitchServer = onSwitchServer,
@@ -378,26 +378,27 @@ internal fun HomeScreen(
         CatalogFrame(destinations, selected, onSelect, poster, modifier, servers) {
             when (state) {
                 HomeState.Loading -> {
-                    Loading()
+                    CatalogLoading()
                 }
 
                 HomeState.Error -> {
-                    CatalogMessage("Can’t reach $provider.", retry = onRetry)
+                    CatalogStatus(
+                        "Can’t reach $provider",
+                        PlayerIcons.Offline,
+                        actions = listOf(ButtonAction("Try again", onRetry, primary = true)),
+                    )
                 }
 
                 HomeState.Empty -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayerText(
-                            emptyMessage ?: "Nothing to watch on this server yet.",
-                            style = PlayerTheme.type.bodyLarge,
-                        )
-                        ButtonGroup(
+                    CatalogStatus(
+                        emptyMessage ?: "Nothing to watch on this server yet",
+                        PlayerIcons.Library,
+                        actions =
                             listOfNotNull(
-                                ButtonAction("Refresh", onRetry),
+                                ButtonAction("Refresh", onRetry, primary = true),
                                 onSwitchServer?.let { ButtonAction("Switch server", it) },
                             ),
-                        )
-                    }
+                    )
                 }
 
                 is HomeState.Hubs -> {
@@ -457,13 +458,6 @@ internal fun Title.heading() =
         else -> null
     } ?: name
 
-private fun minutes(ms: Long): String {
-    val total = (ms / 60_000).coerceAtLeast(1)
-    return if (total >= 60) "${total / 60} h ${total % 60} min" else "$total min"
-}
-
-private fun TitleKind.Episode.number() = if (season == null || episode == null) null else "S$season E$episode"
-
 /** Year, episode number and running time, whichever the title has. */
 internal fun Title.meta(): String {
     fun count(size: Int) = if (size == 1) "1 title" else "$size titles"
@@ -472,7 +466,7 @@ internal fun Title.meta(): String {
         when (val kind = kind) {
             is TitleKind.Movie -> kind.year?.toString()
             is TitleKind.Show -> kind.year?.toString()
-            is TitleKind.Episode -> kind.number()?.let { "$it · $name" } ?: name
+            is TitleKind.Episode -> kind.number?.let { "$it · $name" } ?: name
             is TitleKind.Season -> name
             is TitleKind.Collection -> count(kind.size)
             is TitleKind.Playlist -> count(kind.size)
@@ -480,13 +474,13 @@ internal fun Title.meta(): String {
         }
     if (!available) return caption(listOfNotNull(info, "Unavailable").joinToString(" · "))
     if (durationMs <= 0) return caption(info)
-    return caption(if (info == null) minutes(durationMs) else "$info · ${minutes(durationMs)}")
+    return caption(listOfNotNull(info, duration(durationMs.coerceAtLeast(60_000))).joinToString(" · "))
 }
 
 private fun Title.remaining(): String? {
     if (offsetMs !in 1 until durationMs) return null
     val left = "${time(durationMs - offsetMs + 999)} left"
-    val number = (kind as? TitleKind.Episode)?.number() ?: return caption(left)
+    val number = (kind as? TitleKind.Episode)?.number ?: return caption(left)
     return caption("$number · $left")
 }
 
@@ -660,9 +654,9 @@ private fun Rows(
                         }
                     }
                 }
-                val bleed = rowBleed
-                // Leave room for the wide card's 10% focus lift and border at both ends.
-                val endPadding = if (wide && focusRoom > 0.dp) 15.dp else focusRoom
+                // Leave room for the wide card's 10% focus lift and border at both ends. The row widens by as much, so
+                // its first card still starts under the heading.
+                val bleed = rowBleed + if (wide && focusRoom > 0.dp) 15.dp else focusRoom
                 LazyRow(
                     state = row,
                     modifier =
@@ -675,8 +669,8 @@ private fun Rows(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding =
                         PaddingValues(
-                            start = endPadding + bleed,
-                            end = endPadding + bleed,
+                            start = bleed,
+                            end = bleed,
                             bottom = if (wide) 7.dp else rowPadding,
                         ),
                 ) {
@@ -872,95 +866,106 @@ private fun TitleCard(
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
+    val details = resumable && touch()
     var focused by remember { mutableStateOf(false) }
     // The focus target is just the image.
     CardColumn(focused, wide, width, modifier) {
-        MediaCard(
-            onClick = onResume ?: onOpen,
-            onLongClick = if (onResume != null) onOpen else null,
-            modifier =
-                focusModifier
-                    .fillMaxWidth()
-                    .semantics {
-                        val action = if (onResume == null) "" else "Play, hold for Details, "
-                        contentDescription = "$action$heading, $caption"
-                    }.onFocusChanged {
-                        focused = it.isFocused
-                        if (focused) onFocus(image)
-                    },
-            aspectRatio = if (wide) 16f / 9f else 2f / 3f,
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                // Opaque art covers the entire fallback. Skip its fill and lettering without relaying out the row.
-                val fallback =
-                    Modifier.matchParentSize().drawWithContent {
-                        val opaque = image?.hasAlpha == false
-                        if (!opaque) drawContent()
+        Box {
+            MediaCard(
+                onClick = onResume ?: onOpen,
+                onLongClick = if (onResume != null) onOpen else null,
+                modifier =
+                    focusModifier
+                        .fillMaxWidth()
+                        .semantics {
+                            val action = if (onResume == null) "" else "Play, hold for Details, "
+                            contentDescription = "$action$heading, $caption"
+                        }.onFocusChanged {
+                            focused = it.isFocused
+                            if (focused) onFocus(image)
+                        },
+                aspectRatio = if (wide) 16f / 9f else 2f / 3f,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    // Opaque art covers the entire fallback. Skip its fill and lettering without relaying out the row.
+                    val fallback =
+                        Modifier.matchParentSize().drawWithContent {
+                            val opaque = image?.hasAlpha == false
+                            if (!opaque) drawContent()
+                        }
+                    Box(fallback.background(PlayerTheme.colors.primaryContainer)) {
+                        PlayerText(
+                            heading,
+                            Modifier.padding(10.dp).clearAndSetSemantics {},
+                            // A single word wider than the card breaks at a syllable instead of its last letter.
+                            style = PlayerTheme.type.label.copy(hyphens = Hyphens.Auto),
+                            color = PlayerTheme.colors.onPrimaryContainer,
+                            maxLines = 3,
+                        )
                     }
-                Box(fallback.background(PlayerTheme.colors.primaryContainer)) {
-                    PlayerText(
-                        heading,
-                        Modifier.padding(10.dp).clearAndSetSemantics {},
-                        // A single word wider than the card breaks at a syllable instead of its last letter.
-                        style = PlayerTheme.type.label.copy(hyphens = Hyphens.Auto),
-                        color = PlayerTheme.colors.onPrimaryContainer,
-                        maxLines = 3,
+                    CatalogThumbnail(
+                        url,
+                        {
+                            image = it
+                            onImage(it)
+                        },
+                        Modifier.openingArtwork(firstFrame, title.cardId) { image },
+                        cacheOnly = cacheOnly,
                     )
-                }
-                CatalogThumbnail(
-                    url,
-                    {
-                        image = it
-                        onImage(it)
-                    },
-                    Modifier.openingArtwork(firstFrame, title.cardId) { image },
-                    cacheOnly = cacheOnly,
-                )
-                if (onResume != null) {
-                    Image(
-                        PlayerIcons.Play,
-                        contentDescription = null,
-                        modifier =
-                            Modifier
-                                .align(
-                                    Alignment.Center,
-                                ).size(40.dp)
-                                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
-                                .padding(6.dp),
-                        colorFilter = ColorFilter.tint(Color.White),
-                    )
-                }
-                if (onResume != null && title.durationMs > 0 && title.offsetMs > 0) {
-                    MediaProgress(
-                        title.offsetMs.toFloat() / title.durationMs,
-                        Modifier.align(Alignment.BottomCenter).padding(10.dp),
-                    )
+                    if (onResume != null) {
+                        Image(
+                            PlayerIcons.Play,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .align(
+                                        Alignment.Center,
+                                    ).size(40.dp)
+                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                    .padding(6.dp),
+                            colorFilter = ColorFilter.tint(Color.White),
+                        )
+                    }
+                    if (onResume != null && title.durationMs > 0 && title.offsetMs > 0) {
+                        MediaProgress(
+                            title.offsetMs.toFloat() / title.durationMs,
+                            Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                        )
+                    }
                 }
             }
+            if (details && !wide) {
+                ToolbarButton(
+                    PlayerIcons.Info,
+                    label = null,
+                    onClick = onOpen,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            .semantics { contentDescription = "Details for $heading, $caption" },
+                )
+            }
         }
-        val details = resumable && touch()
-        val lines = if (touch() || (resumable && !wide)) 2 else 1
-        // LazyRow measures only visible posters. Keep the shelf below in place as captions wrap.
-        val reserved = if (details) lines else 1
+        val lines = if ((touch() && !details) || (resumable && !wide && !touch())) 2 else 1
         Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier
                     .padding(
                         top = if (wide) 6.5.dp else 8.dp,
                         end = if (details && wide) 48.dp else 0.dp,
-                        bottom = if (details && !wide) 48.dp else 0.dp,
                     ).clearAndSetSemantics {},
             ) {
-                PlayerText(heading, style = PlayerTheme.type.label, maxLines = lines, minLines = reserved)
+                PlayerText(heading, style = PlayerTheme.type.label, maxLines = lines)
                 PlayerText(
                     caption,
                     style = PlayerTheme.type.caption,
                     color = PlayerTheme.colors.onSurfaceVariant,
                     maxLines = lines,
-                    minLines = reserved,
                 )
             }
-            if (details) {
+            if (details && wide) {
                 ToolbarButton(
                     PlayerIcons.Info,
                     label = null,

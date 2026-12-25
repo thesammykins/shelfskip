@@ -36,7 +36,7 @@ class TogetherRoom internal constructor(
     }
 }
 
-private fun libraryPrefix(server: PlexServer) =
+internal fun libraryPrefix(server: PlexServer) =
     "server://${server.identifier}/com.plexapp.plugins.library/library/metadata/"
 
 private fun JsonObject.field(key: String) =

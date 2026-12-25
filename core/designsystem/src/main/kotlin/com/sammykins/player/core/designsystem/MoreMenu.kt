@@ -60,16 +60,17 @@ internal fun MoreMenu(
             }
         } else {
             val feedback = PlayerTheme.feedback
+            val dismiss = {
+                feedback.play(Cue.Back)
+                onDismiss()
+            }
             Dialog(
-                onDismissRequest = {
-                    feedback.play(Cue.Back)
-                    onDismiss()
-                },
+                onDismissRequest = dismiss,
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             ) {
                 FeedbackWindow {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+                        Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { dismiss() } })
                         val visible = remember { MutableTransitionState(false).apply { targetState = true } }
                         AnimatedVisibility(
                             visibleState = visible,

@@ -101,7 +101,9 @@ internal fun LibraryControls(
     val order = if (query.descending) "↓" else "↑"
     val count = query.filterCount
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip("${query.sort.label} $order", false, { sorting = true }, horizontalPadding = 10.dp, cue = Cue.Open)
+        FilterChip("${query.sort.label} $order", false, {
+            sorting = true
+        }, horizontalPadding = 12.dp, cue = Cue.Open, opens = true)
         FilterChip(
             if (count >
                 0
@@ -112,8 +114,9 @@ internal fun LibraryControls(
             },
             count > 0,
             { filtering = true },
-            horizontalPadding = 10.dp,
+            horizontalPadding = 12.dp,
             cue = Cue.Open,
+            opens = true,
         )
         if (sorting) {
             PlayerDialog({ sorting = false }) {

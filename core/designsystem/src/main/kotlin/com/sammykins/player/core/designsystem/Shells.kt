@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -80,6 +82,11 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -98,6 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // Home, Library and Search always lead the catalogue, and pinned destinations follow them. Keep the provider's
@@ -112,6 +120,8 @@ fun ScreenShell(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     selectedFocus: FocusRequester = remember { FocusRequester() },
+    /** Sits beside the name in the Backdrop layout's bar. */
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -134,7 +144,7 @@ fun ScreenShell(
             leaving = false
             expanded = true
         }
-    }, selectedFocus, modifier, content)
+    }, selectedFocus, modifier, leading, content)
     if (expanded && destinations.size > MORE_INDEX) {
         MoreMenu(
             destinations.drop(MORE_INDEX),
@@ -158,6 +168,7 @@ private fun NavigationShell(
     onSelect: (Int) -> Unit,
     selectedFocus: FocusRequester,
     modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     if (touch()) {
@@ -240,7 +251,7 @@ private fun NavigationShell(
         PlayerBackground(modifier) {
             when (LocalLayout.current) {
                 Layout.Backdrop -> {
-                    BackdropShell(page, destinations.size) { labelled ->
+                    BackdropShell(page, destinations.size, leading) { labelled ->
                         Row(
                             navModifier.actionScroll().padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -394,11 +405,7 @@ private fun DockScrim(
         Modifier
             .fillMaxWidth()
             .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.4f to Scrim.copy(alpha = 0.55f),
-                    1f to Scrim,
-                ),
+                ScrimGradient,
             ).padding(
                 start = profile.safeHorizontal,
                 end = profile.safeHorizontal,
@@ -414,7 +421,13 @@ private fun DockScrim(
 }
 
 private val FloatingDockWidth = 720.dp
-internal val Scrim = Color.Black.copy(alpha = 0.8f)
+private val Scrim = Color.Black.copy(alpha = 0.8f)
+internal val ScrimGradient =
+    Brush.verticalGradient(
+        0f to Color.Transparent,
+        0.4f to Scrim.copy(alpha = 0.55f),
+        1f to Scrim,
+    )
 
 /** Room added to the page's own margins at the sides and top of the hero, where its edge colours show. */
 private val heroBorder
@@ -430,17 +443,17 @@ private val heroBorder
             else -> 20.dp
         }
 
+/** Where a title's rows start on a TV: under the hero's words, the only edge there is to line up with. */
+val detailInset: Dp
+    @Composable get() = if (touch()) 12.dp else heroBorder + 22.dp
+
 /**
  * Tall enough to show the picture above the words, but the next row still peeks in below. The border comes out of
  * the picture, so that row stays put.
  */
 private val heroHeight
     @Composable get(): Dp {
-        val window =
-            with(LocalDensity.current) {
-                LocalWindowInfo.current.containerSize.height
-                    .toDp()
-            }
+        val window = LocalWindowInfo.current.containerDpSize.height
         val room =
             when {
                 LocalDisplayProfile.current == DisplayProfile.Glasses -> 350.dp
@@ -559,6 +572,7 @@ fun ShelfskipMark(modifier: Modifier = Modifier) {
 private fun BackdropShell(
     page: @Composable () -> Unit,
     count: Int,
+    leading: (@Composable () -> Unit)?,
     tabs: @Composable (Boolean) -> Unit,
 ) {
     val profile = LocalDisplayProfile.current
@@ -568,7 +582,15 @@ private fun BackdropShell(
             val labelled = maxWidth >= (66.dp + 60.dp * scale) * count
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BoxWithConstraints(Modifier.weight(1f)) {
-                    if (labelled && maxWidth >= 54.dp + 82.dp * scale) ShelfskipMark()
+                    val room = maxWidth
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        val mark = 54.dp + 82.dp * scale + if (leading == null) 0.dp else 140.dp * scale
+                        if (labelled && room >= mark) ShelfskipMark()
+                        leading?.invoke()
+                    }
                 }
                 Panel(level = PanelLevel.High, shape = PanelShape.Pill) { tabs(labelled) }
                 if (!labelled) Spacer(Modifier.weight(1f))
@@ -682,6 +704,22 @@ fun Modifier.bleed(horizontal: Dp): Modifier =
 @Composable
 fun Modifier.panelScroll(state: ScrollState = rememberScrollState()): Modifier =
     frostedEdges(state, vertical = true).verticalScroll(state)
+
+/** Up and Down on this control move [page] by half its height, for a page that can't take focus. */
+@Composable
+fun Modifier.remoteScroll(page: ScrollState): Modifier {
+    val scope = rememberCoroutineScope()
+    return onPreviewKeyEvent {
+        val direction =
+            when (it.key) {
+                Key.DirectionDown -> if (page.canScrollForward) 1 else return@onPreviewKeyEvent false
+                Key.DirectionUp -> if (page.canScrollBackward) -1 else return@onPreviewKeyEvent false
+                else -> return@onPreviewKeyEvent false
+            }
+        if (it.type == KeyEventType.KeyDown) scope.launch { page.scrollBy(direction * page.viewportSize / 2f) }
+        true
+    }
+}
 
 @Composable
 internal fun Modifier.actionScroll(): Modifier {

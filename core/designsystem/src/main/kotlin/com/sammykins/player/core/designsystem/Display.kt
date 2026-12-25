@@ -88,7 +88,6 @@ enum class LayoutSetting {
 data class DisplayIdentity(
     val name: String?,
     val manufacturerPnpId: String?,
-    val productId: String?,
 )
 
 private class KnownGlasses(
@@ -137,8 +136,19 @@ fun rememberAttachedDisplay(): DisplayIdentity? {
     return identity
 }
 
+/** Keeps the screen on while this is shown. */
+@Composable
+fun KeepScreenOn() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
+}
+
 private fun Display?.identity(): DisplayIdentity? {
     if (this == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     val info = deviceProductInfo ?: return null
-    return DisplayIdentity(name = info.name, manufacturerPnpId = info.manufacturerPnpId, productId = info.productId)
+    return DisplayIdentity(name = info.name, manufacturerPnpId = info.manufacturerPnpId)
 }

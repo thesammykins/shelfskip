@@ -4,7 +4,6 @@ import com.sammykins.player.model.GuideDay
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.Request
@@ -163,9 +162,7 @@ class PlexLiveTv internal constructor(
         }
     }
 
-    private fun request(builder: Request.Builder): JsonObject =
-        http.newCall(builder.build()).read().jsonObject["MediaContainer"] as? JsonObject
-            ?: throw IOException("Missing Plex media container")
+    private fun request(builder: Request.Builder): JsonObject = http.newCall(builder.build()).container()
 }
 
 private val MAX_EPOCH = Instant.MAX.epochSecond

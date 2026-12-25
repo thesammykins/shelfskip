@@ -78,3 +78,9 @@ data class StorageChoice(
 
 /** Bytes as gigabytes with one decimal, as storage is sold. */
 fun gigabytes(bytes: Long): String = "%.1f GB".format(bytes / 1e9)
+
+/** A running time as "2 h 5 min", or "45 min" under an hour. */
+fun duration(ms: Long): String {
+    val minutes = ms / 60_000
+    return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
+}

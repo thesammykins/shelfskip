@@ -15,23 +15,21 @@ import kotlin.concurrent.thread
 /**
  * Shows one report to a phone on the same network, for a TV with nothing to share to. It exists
  * only while the person has the code on screen: it answers one unguessable address, and closes
- * itself after [lifetimeMillis]. Nothing is sent anywhere; a phone has to ask.
+ * itself after [LIFETIME_MILLIS]. Nothing is sent anywhere; a phone has to ask.
  */
 class ReportPage(
     report: String,
     address: InetAddress,
-    private val clock: () -> Long = System::currentTimeMillis,
-    lifetimeMillis: Long = LIFETIME_MILLIS,
 ) : Closeable {
     private val token = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
     private val page = html(report).toByteArray()
-    private val deadline = clock() + lifetimeMillis
+    private val deadline = System.currentTimeMillis() + LIFETIME_MILLIS
     private val busy = AtomicInteger()
     private val listener = ServerSocket(0, 4, address)
 
     val url = "http://${address.hostAddress}:${listener.localPort}/$token"
 
-    val open get() = !listener.isClosed && clock() < deadline
+    val open get() = !listener.isClosed && System.currentTimeMillis() < deadline
 
     init {
         listener.soTimeout = POLL_MILLIS
@@ -65,16 +63,7 @@ class ReportPage(
     }
 
     private fun answer(client: Socket) {
-        client.soTimeout = CLIENT_MILLIS
-        val request = StringBuilder()
-        val input = client.getInputStream()
-        // Only the request line matters, and a client that sends more than one is not a browser.
-        while (request.length < MAX_REQUEST) {
-            val byte = input.read()
-            if (byte < 0 || byte == '\n'.code) break
-            request.append(byte.toChar())
-        }
-        val parts = request.trim().split(' ')
+        val parts = request(client).substringBefore('\n').trim().split(' ')
         val found = parts.size == 3 && parts[0] == "GET" && parts[1] == "/$token" && open
         val body = if (found) page else ByteArray(0)
         val head =
@@ -94,6 +83,26 @@ class ReportPage(
         }
     }
 
+    /**
+     * Everything up to the blank line. Only the first line matters, but closing with the rest unread resets the
+     * connection and cuts the page off.
+     */
+    private fun request(client: Socket): String {
+        val until = System.nanoTime() + CLIENT_MILLIS * 1_000_000L
+        val input = client.getInputStream()
+        val head = ByteArray(MAX_REQUEST)
+        var length = 0
+        while (true) {
+            val left = (until - System.nanoTime()) / 1_000_000
+            if (left <= 0 || length == head.size) throw IOException("Not a browser's request")
+            client.soTimeout = left.toInt()
+            val count = input.read(head, length, head.size - length)
+            if (count > 0) length += count
+            val text = String(head, 0, length, Charsets.ISO_8859_1)
+            if (count < 0 || "\r\n\r\n" in text) return text
+        }
+    }
+
     override fun close() {
         try {
             listener.close()
@@ -107,7 +116,7 @@ class ReportPage(
         private const val POLL_MILLIS = 250
         private const val CLIENT_MILLIS = 5_000
         private const val MAX_CLIENTS = 4
-        private const val MAX_REQUEST = 512
+        private const val MAX_REQUEST = 16 * 1024
 
         /** This device's address on a home network, or null when it has none a phone could reach. */
         fun localAddress(): InetAddress? =

@@ -30,12 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.os.BundleCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.HomeArrival
@@ -225,6 +224,8 @@ private class Advance(
     val next = NextInQueue(titleId)
 }
 
+private const val WATCH_INTENT = "watchIntent"
+
 class MainActivity : ComponentActivity() {
     private var watchIntent by mutableStateOf<Intent?>(null)
 
@@ -253,7 +254,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
         }
-        watchIntent = intent
+        // After Android ends the process, Recents hands back the link that started it, already used or not.
+        watchIntent =
+            if (savedInstanceState == null) {
+                intent
+            } else {
+                BundleCompat.getParcelable(savedInstanceState, WATCH_INTENT, Intent::class.java)
+            }
         val app = application as PlayerApplication
         // A rebuilt screen keeps its connection, and with it the artwork.
         if (savedInstanceState == null) app.artworkServer = null
@@ -553,13 +560,14 @@ class MainActivity : ComponentActivity() {
                     NavDisplay(
                         backStack = back,
                         onBack = {
-                            if (back.size > 1) back.removeAt(back.lastIndex) else finish()
+                            if (back.size > 1) {
+                                feedback.play(Cue.Back)
+                                back.removeAt(back.lastIndex)
+                            } else {
+                                finish()
+                            }
                         },
-                        entryDecorators =
-                            listOf(
-                                rememberSaveableStateHolderNavEntryDecorator(),
-                                rememberViewModelStoreNavEntryDecorator(),
-                            ),
+                        entryDecorators = entryDecorators(),
                         entryProvider =
                             entryProvider {
                                 entry<HomeSession> {
@@ -708,10 +716,7 @@ class MainActivity : ComponentActivity() {
                                         select,
                                         jellyfin::checkViewer,
                                         onConnect = {
-                                            downloads.refreshSeries(
-                                                jellyfin.storageId,
-                                                jellyfin::seriesLinks,
-                                            )
+                                            downloads.refreshSeries(jellyfin::seriesLinks)
                                         },
                                     ) {
                                         playVideo(LocalPlayer(it))
@@ -786,7 +791,7 @@ class MainActivity : ComponentActivity() {
                             listing.names.mapKeys { it.key.storageId },
                             selected?.storageId,
                             ::selectServer,
-                            shelf.failures,
+                            listing.statuses,
                             { probes++ },
                             shelf.sources.isNotEmpty(),
                             shelf.connecting,
@@ -1053,11 +1058,7 @@ class MainActivity : ComponentActivity() {
                             finish()
                         }
                     },
-                    entryDecorators =
-                        listOf(
-                            rememberSaveableStateHolderNavEntryDecorator(),
-                            rememberViewModelStoreNavEntryDecorator(),
-                        ),
+                    entryDecorators = entryDecorators(),
                     entryProvider =
                         entryProvider {
                             entry<HomeSession> {
@@ -1098,7 +1099,6 @@ class MainActivity : ComponentActivity() {
                                     HomeRoute(
                                         connected,
                                         catalogDestinations,
-                                        0,
                                         selectCatalogTab,
                                         arrival = arrival,
                                         preferences = homePreferences,
@@ -1373,14 +1373,19 @@ class MainActivity : ComponentActivity() {
                                 handoff,
                                 app.settings,
                                 replace = { back[back.lastIndex] = it },
-                                exit = { back.removeAt(back.lastIndex) },
-                                otherVersion = {
-                                    back.removeAt(back.lastIndex)
-                                    chooseVersion(it.titleId, it.start == null)
+                                // The player still takes a second press while it fades out.
+                                exit = { route -> if (back.last() === route) back.removeAt(back.lastIndex) },
+                                otherVersion = { route ->
+                                    if (back.last() === route) {
+                                        back.removeAt(back.lastIndex)
+                                        chooseVersion(route.titleId, route.start == null)
+                                    }
                                 },
-                                advance = { next ->
-                                    back.removeAt(back.lastIndex)
-                                    advance = Advance(back.last(), next)
+                                advance = { route, next ->
+                                    if (back.last() === route) {
+                                        back.removeAt(back.lastIndex)
+                                        advance = Advance(back.last(), next)
+                                    }
                                 },
                             )
                             entry<PartyPage> {
@@ -1397,7 +1402,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             entry<SettingsPage> {
-                                val app = application as PlayerApplication
                                 SettingsRoute(
                                     app.settings,
                                     catalogDestinations,
@@ -1419,10 +1423,6 @@ class MainActivity : ComponentActivity() {
                                         storageId = ""
                                         userName = ""
                                         watchIntent = null
-                                        pickVersion = null
-                                        advance = null
-                                        cached = null
-                                        actions.finish()
                                         viewerSession++
                                         back.clear()
                                         back.add(HomeSession(viewerSession))
@@ -1451,7 +1451,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun reconnected(active: PlexServer) {
         PlaybackProgress.reconnect(active.storageId)
         syncBookmarks(applicationContext, active)
-        (application as PlayerApplication).downloads(active.storageId).refreshFiles(active.storageId, active::savedFile)
+        (application as PlayerApplication).downloads(active.storageId).refreshFiles(active::savedFile)
     }
 
     private suspend fun setWatched(
@@ -1467,6 +1467,11 @@ class MainActivity : ComponentActivity() {
                 active.storageId,
             ).changeWatched(watched) { active.setWatched(title, watched) }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putParcelable(WATCH_INTENT, watchIntent)
     }
 
     override fun onNewIntent(intent: Intent) {

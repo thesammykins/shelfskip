@@ -77,7 +77,6 @@ fun TitleRating.reviewUrl(): String? {
     val page = reviews ?: return null
     if (page is ReviewPage.Direct) return page.url
     require(page is ReviewPage.RottenTomatoes)
-    if (!imdbId.matches(page.imdbId)) return null
     val query = "SELECT ?id WHERE { ?item wdt:P345 \"${page.imdbId}\" ; wdt:P1258 ?id . } LIMIT 2"
     val slug =
         try {

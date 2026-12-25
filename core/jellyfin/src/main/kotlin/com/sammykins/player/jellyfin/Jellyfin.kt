@@ -399,10 +399,7 @@ class Jellyfin private constructor(
         id: String,
         watched: Boolean,
     ) {
-        val target = url("UserPlayedItems", "userId" to user).newBuilder().addPathSegment(id).build()
-        val request = Request.Builder().url(target)
-        if (watched) request.post(ByteArray(0).toRequestBody()) else request.delete()
-        val result = connection.request(request.build())
+        val result = send(if (watched) "POST" else "DELETE", "UserPlayedItems/$id", "userId" to user)
         check(result.text("Played") == watched.toString())
     }
 
@@ -414,7 +411,9 @@ class Jellyfin private constructor(
     fun artworkTitles(): List<Title> =
         libraries().flatMap { library ->
             val listing = LibraryListing(this, library)
-            generateSequence(listing.page()) { page -> page.nextIndex?.let(listing::page) }.flatMap { it.titles }
+            generateSequence(listing.page(limit = LARGE_PAGE)) { page ->
+                page.nextIndex?.let { listing.page(it, limit = LARGE_PAGE) }
+            }.flatMap { it.titles }
         }
 
     suspend fun search(
@@ -592,10 +591,10 @@ class Jellyfin private constructor(
             .filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Show }
 
     /**
-     * The next episode of each show this viewer has started. Leaves out shows in [resuming]. With two
-     * copies of a show, the one watched further counts.
+     * The next episode of each show this viewer has started. Leaves out shows in [resuming], which can still be
+     * loading when this starts. With two copies of a show, the one watched further counts.
      */
-    fun nextUp(resuming: List<Title>): List<Title> {
+    suspend fun nextUp(resuming: suspend () -> List<Title>): List<Title> {
         val rows =
             get(
                 "Shows/NextUp",
@@ -607,7 +606,7 @@ class Jellyfin private constructor(
         val index = copyIndex("Series")
 
         fun show(title: Title) = (title.kind as? TitleKind.Episode)?.showTitleId?.let { index[it]?.first() ?: it }
-        val paused = resuming.mapNotNull(::show).toSet()
+        val paused = resuming().mapNotNull(::show).toSet()
         return groupedTitles(rows)
             .groupBy { show(it) ?: it.id }
             .filterKeys { it !in paused }
@@ -661,12 +660,15 @@ class Jellyfin private constructor(
 
     private val indexes = mutableMapOf<String, CopyIndex>()
 
+    private val linkFields = setOf("Id", "ProviderIds")
+
     // Per login, cache only the links. Never cache progress, permissions or media sources.
     @Synchronized
     internal fun copyIndex(type: String): Map<String, List<String>> {
         indexes[type]?.takeIf { it.isFresh }?.let { return it.links }
         val rows = mutableListOf<JsonObject>()
         optionalCopy {
+            var read = 0
             do {
                 val page =
                     get(
@@ -676,15 +678,20 @@ class Jellyfin private constructor(
                         "fields" to "ProviderIds",
                         "enableImages" to "false",
                         "enableUserData" to "false",
-                        "startIndex" to rows.size.toString(),
-                        "limit" to "500",
+                        "startIndex" to read.toString(),
+                        // Most of the time goes on each request, not on its rows: 10,500 films take 2.0 s this way and 4.9 s by 500.
+                        "limit" to "2000",
                     )
                 val batch = page.rows("Items")
                 if (batch.isEmpty()) break
-                rows.addAll(batch)
-            } while (rows.size < page.required("TotalRecordCount").toInt())
+                read += batch.size
+                // Keep only what links copies, not every title's whole response.
+                for (row in batch) {
+                    if (row.text("Type") == type) rows += JsonObject(row.filterKeys(linkFields::contains))
+                }
+            } while (read < page.required("TotalRecordCount").toInt())
         } ?: return emptyMap()
-        val links = rows.filter { it.text("Type") == type }.copyLinks()
+        val links = rows.copyLinks()
         indexes[type] = CopyIndex(links)
         return links
     }
@@ -692,8 +699,7 @@ class Jellyfin private constructor(
     internal inline fun <T> optionalCopy(read: () -> T): T? =
         try {
             read()
-        } catch (error: IOException) {
-            if (error is JellyfinError && error.authentication) throw error
+        } catch (_: IOException) {
             null
         }
 
@@ -869,18 +875,6 @@ class Jellyfin private constructor(
             items.mapNotNull { item ->
                 parts.singleOrNull { it.titleId == item && it.id == item && (it.size ?: 0) > 0 }
             }
-    }
-
-    fun poster(title: Title): ByteArray? {
-        val art = title.poster ?: return null
-        val request = Request.Builder().url(artworkUrl(art, 360, 540)).build()
-        return calls.newCall(request).execute().use {
-            if (!it.isSuccessful || it.body.contentType()?.type != "image") {
-                null
-            } else {
-                it.peekBody(1_048_577).bytes().takeIf { bytes -> bytes.size in 1..1_048_576 }
-            }
-        }
     }
 
     fun download(

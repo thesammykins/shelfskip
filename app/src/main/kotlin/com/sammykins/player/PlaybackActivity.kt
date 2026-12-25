@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.retain.retain
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.EntryProviderScope
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
@@ -208,22 +209,22 @@ internal fun EntryProviderScope<Any>.players(
     handoff: PlayerHandoff,
     store: PlayerSettings,
     replace: (Video) -> Unit,
-    exit: () -> Unit,
+    exit: (Video) -> Unit,
     otherVersion: (Player) -> Unit,
-    advance: (titleId: String?) -> Unit,
+    advance: (Player, titleId: String?) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
     val settings = currentSettings.value
     val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
-    downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload) { exit() }
+    downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload, exit)
     entry<ExtraPlayer> {
         NotePlayerOpened(it, Provider.Plex)
         OpenExtra(
             checkNotNull(server),
             it.extraId,
-            exit,
+            { exit(it) },
             output = settings.playback,
             pip = pip,
             screenOff = screenOff,
@@ -238,7 +239,7 @@ internal fun EntryProviderScope<Any>.players(
             route.titleId,
             route.start,
             downloads,
-            exit,
+            { exit(route) },
             home = route.home,
             cast = cast,
             onNextDownload = nextDownload,
@@ -258,7 +259,7 @@ internal fun EntryProviderScope<Any>.players(
                         replace(handoff.prepare(checkNotNull(server), Player(id, PlayerStart(part, ms)), details))
                     }
                 },
-            queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(it?.cardId) } },
+            queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(route, it?.cardId) } },
             // Only before a film picked on its own, not between the films of a playlist.
             onTrailers =
                 if (route.trailers && route.queue == null) {
@@ -273,7 +274,7 @@ internal fun EntryProviderScope<Any>.players(
         OpenExtra(
             checkNotNull(server),
             route.next.first().id,
-            exit,
+            { exit(route) },
             output = settings.playback,
             pip = pip,
             screenOff = screenOff,
@@ -302,6 +303,11 @@ class PlaybackActivity : ComponentActivity() {
     private val pip = PlayerPictureInPicture(this)
     private val app get() = application as PlayerApplication
     private val requestId get() = intent.getLongExtra("playback", -1)
+
+    private fun finishWith(extras: Intent.() -> Intent) {
+        setResult(RESULT_OK, Intent().putExtra("playback", requestId).extras())
+        finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -344,11 +350,7 @@ class PlaybackActivity : ComponentActivity() {
                 NavDisplay(
                     backStack = back,
                     onBack = { finish() },
-                    entryDecorators =
-                        listOf(
-                            rememberSaveableStateHolderNavEntryDecorator(),
-                            rememberViewModelStoreNavEntryDecorator(),
-                        ),
+                    entryDecorators = entryDecorators(),
                     entryProvider =
                         entryProvider {
                             if (request.jellyfin != null) {
@@ -360,20 +362,8 @@ class PlaybackActivity : ComponentActivity() {
                                     app.settings,
                                     replace = { back[0] = it },
                                     exit = { finish() },
-                                    advance = { _, next ->
-                                        setResult(
-                                            RESULT_OK,
-                                            Intent().putExtra("playback", request.id).putExtra("next", next),
-                                        )
-                                        finish()
-                                    },
-                                    otherVersion = {
-                                        setResult(
-                                            RESULT_OK,
-                                            Intent().putExtra("title", it.id).putExtra("playback", request.id),
-                                        )
-                                        finish()
-                                    },
+                                    advance = { _, next -> finishWith { putExtra("next", next) } },
+                                    otherVersion = { title -> finishWith { putExtra("title", title.id) } },
                                     pip = pip,
                                     cast = cast,
                                 )
@@ -387,24 +377,11 @@ class PlaybackActivity : ComponentActivity() {
                                 request.handoff,
                                 app.settings,
                                 replace = { back[0] = it },
-                                exit = ::finish,
+                                exit = { finish() },
                                 otherVersion = {
-                                    setResult(
-                                        RESULT_OK,
-                                        Intent()
-                                            .putExtra("title", it.titleId)
-                                            .putExtra("resume", it.start == null)
-                                            .putExtra("playback", request.id),
-                                    )
-                                    finish()
+                                    finishWith { putExtra("title", it.titleId).putExtra("resume", it.start == null) }
                                 },
-                                advance = { next ->
-                                    setResult(
-                                        RESULT_OK,
-                                        Intent().putExtra("playback", request.id).putExtra("next", next),
-                                    )
-                                    finish()
-                                },
+                                advance = { _, next -> finishWith { putExtra("next", next) } },
                                 pip = pip,
                                 cast = cast,
                             )
@@ -442,3 +419,10 @@ class PlaybackActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip) pip.onEntering()
     }
 }
+
+@Composable
+internal fun <T : Any> entryDecorators(): List<NavEntryDecorator<T>> =
+    listOf(
+        rememberSaveableStateHolderNavEntryDecorator(),
+        rememberViewModelStoreNavEntryDecorator(),
+    )

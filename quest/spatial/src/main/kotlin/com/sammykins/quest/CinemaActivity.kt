@@ -247,9 +247,17 @@ class CinemaActivity : AppSystemActivity() {
         if (pressed == 0) return
         val control = app.video?.remote?.current ?: return
         when {
-            pressed and (ButtonBits.ButtonA or ButtonBits.ButtonX) != 0 -> control.toggle()
-            pressed and (ButtonBits.ButtonThumbLL or ButtonBits.ButtonThumbRL) != 0 -> control.skip(-10_000)
-            pressed and (ButtonBits.ButtonThumbLR or ButtonBits.ButtonThumbRR) != 0 -> control.skip(10_000)
+            pressed and (ButtonBits.ButtonA or ButtonBits.ButtonX) != 0 -> {
+                control.toggle()
+            }
+
+            pressed and (ButtonBits.ButtonThumbLL or ButtonBits.ButtonThumbRL) != 0 -> {
+                control.skip(-control.skipBackMs)
+            }
+
+            pressed and (ButtonBits.ButtonThumbLR or ButtonBits.ButtonThumbRR) != 0 -> {
+                control.skip(control.skipForwardMs)
+            }
         }
     }
 

@@ -23,8 +23,6 @@ internal class OfflineHome(
 ) {
     private val store = context.getSharedPreferences("plex-home", Context.MODE_PRIVATE)
 
-    val hasLinkedViewer: Boolean get() = store.contains("owner")
-
     var askAtLaunch: Boolean
         get() = store.getBoolean("ask", false)
         set(value) = store.edit { putBoolean("ask", value) }

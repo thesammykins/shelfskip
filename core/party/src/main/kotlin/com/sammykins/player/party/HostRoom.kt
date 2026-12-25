@@ -132,7 +132,6 @@ internal class HostRoom(
         sequence: Int,
         item: PartyItem,
         autoplay: Boolean,
-        playAnyway: Boolean,
     ) {
         if (sequence != state.sequence) return
         pausedFor = null
@@ -144,7 +143,7 @@ internal class HostRoom(
                 position = 0,
                 start = null,
                 requested = autoplay,
-                playAnyway = playAnyway,
+                playAnyway = false,
             )
         unready()
         settle()

@@ -1,7 +1,5 @@
 package com.sammykins.player.feature.details
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,7 +23,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DialogPreview
@@ -38,6 +35,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.RatingButton
+import com.sammykins.player.core.designsystem.openInBrowser
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.model.ReviewPage
 import com.sammykins.player.model.TitleRating
@@ -124,19 +122,8 @@ private fun Ratings(ratings: List<TitleRating>) {
             selected = null
             if (url == null) {
                 Toast.makeText(context, "No review link available for this title", Toast.LENGTH_SHORT).show()
-            } else {
-                try {
-                    val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                    // Android TV's placeholder accepts HTTPS but only shows a missing-app toast.
-                    when (intent.resolveActivity(context.packageManager)?.packageName) {
-                        null, "com.android.tv.frameworkpackagestubs" -> scan = url
-                        else -> context.startActivity(intent)
-                    }
-                } catch (_: ActivityNotFoundException) {
-                    scan = url
-                } catch (_: SecurityException) {
-                    scan = url
-                }
+            } else if (!openInBrowser(context, url)) {
+                scan = url
             }
         }
     }

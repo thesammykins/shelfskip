@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -77,10 +78,13 @@ import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.CatalogStill
 import com.sammykins.player.core.designsystem.CatalogThumbnail
+import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.FirstFrame
 import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.MediaProgress
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
@@ -123,31 +127,34 @@ internal fun TimeHeading(
                 .distinct()
                 .sorted()
         }
-    val feedback = PlayerTheme.feedback
-    val label = if (minutes == null) "Any length" else "$minutes min"
-    Row(
+    val label = if (minutes == null) "Any length" else "Up to $minutes min"
+    // Large text moves the button to its own line before a word in the name can break.
+    FlowRow(
         modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerText(hub.name, Modifier.weight(1f), style = PlayerTheme.type.shelf, maxLines = 2)
+        PlayerText(hub.name, Modifier.padding(end = 12.dp), style = PlayerTheme.type.shelf, maxLines = 2)
         if (steps.isNotEmpty() || minutes != null) {
-            val next = { change(steps.firstOrNull { it > (minutes ?: 0) }) }
-            RatingButton(
-                ButtonAction(label, next, PlayerIcons.Clock, onLongClick = { change(null) }),
-                Modifier.onPreviewKeyEvent {
-                    if (it.key != Key.DirectionRight &&
-                        (it.key != Key.DirectionLeft || minutes == null)
-                    ) {
-                        return@onPreviewKeyEvent false
-                    }
-                    if (it.type == KeyEventType.KeyDown) {
-                        feedback.move(it)
-                        if (it.key == Key.DirectionRight) next() else change(steps.lastOrNull { it < (minutes ?: 0) })
-                    }
-                    true
-                },
+            var choosing by remember { mutableStateOf(false) }
+            FilterChip(
+                label,
+                minutes != null,
+                { choosing = true },
+                icon = PlayerIcons.Clock,
+                cue = Cue.Open,
+                opens = true,
             )
+            if (choosing) {
+                PlayerDialog({ choosing = false }) {
+                    ChoiceMenu("Time to watch", listOf(null) + steps, minutes, {
+                        if (it == null) "Any length" else "Up to $it min"
+                    }) {
+                        choosing = false
+                        change(it)
+                    }
+                }
+            }
         }
     }
 }

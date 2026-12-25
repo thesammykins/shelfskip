@@ -17,11 +17,15 @@ import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PreviewDestinations
+import com.sammykins.player.core.designsystem.PreviewScene
+import com.sammykins.player.core.designsystem.SceneProvider
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.model.CatalogSource
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
+import com.sammykins.player.model.ServerStatus
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.plex.PlexChannelId
@@ -70,27 +74,8 @@ private val playlistHubs =
             ),
         )
 
-internal class LayoutProvider : PreviewParameterProvider<Layout> {
+private class LayoutProvider : PreviewParameterProvider<Layout> {
     override val values = Layout.entries.asSequence()
-}
-
-private val sampleDestinations =
-    listOf(
-        NavDestination("Home", PlayerIcons.Home),
-        NavDestination("Library", PlayerIcons.Library),
-        NavDestination("Search", PlayerIcons.Search),
-        NavDestination("Downloads", PlayerIcons.Download),
-        NavDestination("Profiles", PlayerIcons.Account),
-        NavDestination("Settings", PlayerIcons.Settings),
-    )
-
-internal data class HomeScene(
-    val profile: DisplayProfile,
-    val layout: Layout,
-)
-
-internal class HomeSceneProvider : PreviewParameterProvider<HomeScene> {
-    override val values = DisplayProfile.entries.asSequence().flatMap { p -> Layout.entries.map { HomeScene(p, it) } }
 }
 
 @Composable
@@ -103,7 +88,7 @@ private fun HomePreview(
     servers: ServerFilter? = null,
     grid: Boolean = false,
     live: LiveShelf? = null,
-    destinations: List<NavDestination> = sampleDestinations,
+    destinations: List<NavDestination> = PreviewDestinations,
 ) {
     PlayerTheme(profile = profile, layout = layout, input = input) {
         HomeScreen(
@@ -138,12 +123,12 @@ private val sharedHome =
             )
         },
     )
-private val allServers = ServerFilter(machines, null, {}, emptyList(), {}, true, false)
+private val allServers = ServerFilter(machines, null, {}, emptyMap(), {}, true, false)
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun SharedHomePreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(sharedHome, scene.profile, scene.layout, servers = allServers)
 
 @Preview(device = "id:pixel_9")
@@ -156,13 +141,13 @@ private fun OfflineSelectionPreview() =
     HomePreview(
         HomeState.Empty,
         input = Input.Touch,
-        servers = ServerFilter(machines, "a", {}, listOf("Studio is offline"), {}, false, false),
+        servers = ServerFilter(machines, "a", {}, mapOf("a" to ServerStatus.NotResponding), {}, false, false),
     )
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun HomeHubsPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(HomeState.Hubs(sampleHubs), scene.profile, scene.layout)
 
 private val airingAt = Instant.ofEpochSecond(1_767_640_320)
@@ -180,14 +165,14 @@ private fun sampleChannels(listed: Boolean = true): LiveShelf {
 }
 
 private val pinnedDestinations =
-    sampleDestinations.toMutableList().apply {
+    PreviewDestinations.toMutableList().apply {
         add(3, NavDestination("Live TV", PlayerIcons.LiveTv, pinned = true, onPin = {}))
     }
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun HomeLivePreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(
     HomeState.Hubs(sampleHubs),
     scene.profile,
@@ -215,7 +200,7 @@ private fun HomeLiveUnlistedPreview() = HomePreview(HomeState.Empty, live = samp
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun HomeWatchlistPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(
     HomeState.Hubs(listOf(sampleHubs.first(), Hub("account.watchlist", "Watchlist", sampleHubs.last().titles))),
     scene.profile,
@@ -226,7 +211,7 @@ private fun HomeWatchlistPreview(
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun HomeContinueWatchingPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(HomeState.Hubs(sampleHubs.take(1)), scene.profile, scene.layout)
 
 @Preview(device = "id:tv_1080p")
@@ -263,7 +248,7 @@ private val seeAll = ShelfPosition(jellyfinHubs.last().id, SEE_ALL, 0)
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun HomeSeeAllPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = HomePreview(HomeState.Hubs(jellyfinHubs), scene.profile, scene.layout, restore = seeAll)
 
 @Preview(device = "id:pixel_9")
@@ -309,7 +294,7 @@ private fun JellyfinSettingsPreview() = ShelfEditor(DisplayProfile.Tv, Input.Tou
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun JellyfinSettingsTvPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) {
     if (scene.layout == Layout.Backdrop) ShelfEditor(scene.profile, Input.Remote, "films")
 }
@@ -342,22 +327,22 @@ private fun ShelfEditor(
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun CustomHomePreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = CustomHome(scene, Input.Remote)
 
 @Preview(device = "id:pixel_9")
 @Composable
-private fun CustomPhonePreview() = CustomHome(HomeScene(DisplayProfile.Tv, Layout.Backdrop), Input.Touch)
+private fun CustomPhonePreview() = CustomHome(PreviewScene(DisplayProfile.Tv, Layout.Backdrop), Input.Touch)
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun WatchlistDestinationPreview(
-    @PreviewParameter(HomeSceneProvider::class) scene: HomeScene,
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
 ) = CustomHome(scene, Input.Remote, watchlist = true)
 
 @Composable
 private fun CustomHome(
-    scene: HomeScene,
+    scene: PreviewScene,
     input: Input,
     watchlist: Boolean = false,
 ) {
@@ -385,7 +370,7 @@ private fun CustomHome(
             state = HomeState.Hubs(hubs),
             layout = layout,
             destinations =
-                sampleDestinations.toMutableList().apply {
+                PreviewDestinations.toMutableList().apply {
                     add(
                         4,
                         NavDestination("Watchlist", PlayerIcons.Bookmark),

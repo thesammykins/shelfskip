@@ -16,6 +16,8 @@ import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.plex.PlexHttpException
 import com.sammykins.player.plex.PlexServer
+import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.Request
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -48,7 +50,7 @@ class PlexSaves(
         val found = details ?: optional { server.details(id) }
         val version = found?.versions?.firstOrNull { version -> version.parts.any { it.id == part.id } }
         val following = next ?: if (title.kind is TitleKind.Episode) optional { server.nextEpisode(id, part) } else null
-        val poster = posters.of(title) { server.poster(it) }
+        val poster = posters.of(title) { server.calls.poster(server.artworkUrl(it, 200, 300)) }
         return offline(title, part, found, version?.markers.orEmpty(), following, poster)
     }
 }
@@ -75,7 +77,7 @@ class JellyfinSaves(
         val chapters = found?.versions?.firstOrNull { part in it.parts }?.chapters
         val markers = chapters?.let { optional { server.skipMarkers(part, it, owner.durationMs) } }
         val following = next ?: optional { server.nextEpisode(owner) }
-        val poster = posters.of(title) { server.poster(title) }
+        val poster = posters.of(title) { server.calls.poster(server.artworkUrl(it, 360, 540)) }
         return offline(title, part, found, markers.orEmpty(), following, poster)
     }
 }
@@ -96,14 +98,14 @@ private fun offline(
     return OfflineSnapshot(title.name, offlineMetadata(saved, id, markers, next, part, details?.wholeFiles), poster)
 }
 
-private fun PlexServer.poster(artwork: Artwork): ByteArray? {
-    val request = Request.Builder().url(artworkUrl(artwork, 200, 300)).build()
-    return calls.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) return@use null
-        val source = response.body.source()
-        if (source.request(1_048_577)) null else source.readByteArray().takeIf { it.isNotEmpty() }
+private fun Call.Factory.poster(url: HttpUrl): ByteArray? =
+    newCall(Request.Builder().url(url).build()).execute().use {
+        if (!it.isSuccessful || it.body.contentType()?.type != "image") {
+            null
+        } else {
+            it.peekBody(1_048_577).bytes().takeIf { bytes -> bytes.size in 1..1_048_576 }
+        }
     }
-}
 
 /** A season's episodes share one poster, so read it once. One that couldn't be read is tried again. */
 private class Posters {

@@ -201,7 +201,11 @@ internal suspend fun downloadRelease(
     progress: (percent: Int) -> Unit = {},
 ): Intent =
     withContext(Dispatchers.IO) {
-        val apk = context.cacheDir.updateApk().apply { parentFile!!.mkdirs() }
+        // A download that was left behind can still be waiting on its connection, so it never shares this one's file.
+        val folder = context.cacheDir.updateApk().parentFile!!
+        folder.deleteRecursively()
+        folder.mkdirs()
+        val apk = File.createTempFile("download", ".apk", folder)
         val digest = MessageDigest.getInstance("SHA-256")
         val publishing = UpdateProblem.Publishing(release.build)
 
@@ -238,7 +242,9 @@ internal suspend fun downloadRelease(
             if (archive == null || !archive.isPublicAndroid()) mismatch()
             if (archive.longVersionCode != release.build.toLong()) mismatch()
             if (archive.longVersionCode <= installed.longVersionCode) mismatch()
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+            val verified = context.cacheDir.updateApk()
+            if (!apk.renameTo(verified)) throw IOException("Couldn't keep the update")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", verified)
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

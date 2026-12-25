@@ -84,7 +84,6 @@ sealed interface PartySession : AutoCloseable {
         sequence: Int,
         item: PartyItem,
         autoplay: Boolean,
-        playAnyway: Boolean = false,
     )
 
     fun status(
@@ -347,8 +346,7 @@ class PartyRoom(
         sequence: Int,
         item: PartyItem,
         autoplay: Boolean,
-        playAnyway: Boolean,
-    ) = command(sequence) { load(sequence, item, autoplay, playAnyway) }
+    ) = command(sequence) { load(sequence, item, autoplay) }
 
     override fun status(
         sequence: Int,

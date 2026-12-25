@@ -32,6 +32,12 @@ fun Jellyfin.browseSections(): List<LibrarySection> =
             LibrarySection(it.required("Id"), it.required("Name"), kind)
         }.sortedBy { it.kind == SectionKind.Collections || it.kind == SectionKind.Playlists }
 
+/** What a library shows at a time. */
+const val LIBRARY_PAGE = 60
+
+/** The most to read at once when catching up with titles already loaded. */
+const val LARGE_PAGE = 480
+
 private val SectionKind.types: String
     get() =
         when (this) {
@@ -151,10 +157,14 @@ class LibraryListing(
         return titles.distinctBy { it.id }.take(QUEUE_LIMIT)
     }
 
-    /** Jellyfin reorders every shuffled request, so later pages can repeat a title. */
+    /**
+     * Jellyfin reorders every shuffled request, so later pages can repeat a title. A [limit] above one screen's
+     * page is for titles nobody is waiting to see appear.
+     */
     fun page(
         start: Int = 0,
         shuffle: Boolean = false,
+        limit: Int = LIBRARY_PAGE,
     ): TitlePage {
         require(start >= 0)
         val kind = section.kind
@@ -185,7 +195,7 @@ class LibraryListing(
                     "genreIds" to query.filters[LibraryFilter.Genre]?.key,
                     "years" to query.filters[LibraryFilter.Year]?.key,
                     "startIndex" to offset.toString(),
-                    "limit" to if (shuffle) "$QUEUE_LIMIT" else "60",
+                    "limit" to (if (shuffle) QUEUE_LIMIT else limit).toString(),
                 )
             val rows = result.rows("Items")
             val listed = server.groupedTitles(rows.filter(::matches), paged = true)

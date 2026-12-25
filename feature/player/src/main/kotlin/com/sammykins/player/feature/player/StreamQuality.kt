@@ -4,13 +4,13 @@ import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.jellyfin.convert
 import com.sammykins.player.jellyfin.open
 import com.sammykins.player.model.DirectStream
-import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.StreamProfile
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.audioLanguage
+import com.sammykins.player.model.label
 import com.sammykins.player.playback.Incompatibility
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackTrack
@@ -49,13 +49,7 @@ internal data class StreamQuality(
             null -> {
                 listOfNotNull(
                     part.fileVideo?.resolution.label,
-                    when (part.fileVideo?.range) {
-                        DynamicRange.Hdr10 -> "HDR10"
-                        DynamicRange.Hlg -> "HLG"
-                        is DynamicRange.DolbyVision -> "Dolby Vision"
-                        DynamicRange.Sdr -> "SDR"
-                        else -> null
-                    },
+                    part.fileVideo?.range?.label,
                     part.averageKbps?.let { "${it.mbps()} Mbps" },
                 ).joinToString(" · ").ifEmpty { null }
             }
@@ -157,16 +151,12 @@ internal class StreamSources(
                 .mapNotNull { it.parts.singleOrNull() }
                 .filter { other ->
                     other.id != part.id && other.titleId != null && other.fileVideo?.resolution.label != null &&
-                        other.edition
-                            .orEmpty()
-                            .trim()
-                            .equals(part.edition.orEmpty().trim(), true) &&
+                        other.sameEdition(part) &&
                         other.is3D == part.is3D && other.fileVideo?.stereo == part.fileVideo?.stereo && duration > 0 &&
                         other.durationMs?.let { abs(it - duration) <= 2000 } == true &&
                         (audio == null || other.audioId(audio) != null) &&
                         (subtitle == null || subtitle.onlineId != null || other.hasSubtitle(subtitle))
                 }.map { StreamQuality(it) }
-                .distinctBy { it.label to it.detail }
         val options =
             buildList {
                 if (current.profile != null) add(StreamQuality(part))

@@ -42,6 +42,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.avatarShape
+import com.sammykins.player.core.designsystem.detailInset
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
@@ -77,11 +78,11 @@ internal fun CastAndCrew(
     PrefetchArtwork(row) { people.getOrNull(it)?.photo?.let(portrait) }
     val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxWidth()) {
-        PlayerText("Cast & Crew", Modifier.padding(start = 12.dp), style = PlayerTheme.type.title)
+        PlayerText("Cast & Crew", Modifier.padding(start = detailInset), style = PlayerTheme.type.shelf)
         LazyRow(
             modifier = Modifier.frostedEdges(row),
             state = row,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = detailInset, end = 12.dp, top = 14.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             itemsIndexed(people) { index, credit ->

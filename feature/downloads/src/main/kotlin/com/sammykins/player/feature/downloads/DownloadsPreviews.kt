@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.sammykins.player.core.designsystem.DialogPreview
@@ -20,13 +19,11 @@ import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ProfileProvider
+import com.sammykins.player.core.downloads.DownloadFailure
 import com.sammykins.player.model.DownloadQuality
 
 private const val TV = "id:tv_1080p"
-
-private class ProfileProvider : PreviewParameterProvider<DisplayProfile> {
-    override val values = DisplayProfile.entries.asSequence()
-}
 
 /** A stand-in poster: a diagonal gradient, so the scheme and the blurred art follow it. */
 private fun poster(
@@ -76,7 +73,7 @@ private val Rows =
             5,
             "Fieldwork",
             9_800_000_000,
-            RowStatus.Failed(FailureReason.NotEnoughSpace),
+            RowStatus.Failed(DownloadFailure.NotEnoughSpace),
             poster(Color(0xFF3E8E4F), Color(0xFF102014)),
         ),
     )
@@ -171,7 +168,7 @@ private fun ShowsPreview(
 private fun RefusedPreview(
     @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
-    val refused = Rows[1].copy(status = RowStatus.Failed(FailureReason.ConversionRefused))
+    val refused = Rows[1].copy(status = RowStatus.Failed(DownloadFailure.ConversionRefused))
     Preview(profile, DownloadsState.Ready(listOf(refused), listOf(InternalStorage), offline = false))
 }
 

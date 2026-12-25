@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
@@ -61,11 +62,7 @@ import androidx.compose.ui.unit.dp
 private const val MEDIUM_WIDTH_DP = 600
 
 @Composable
-internal fun compactWidth(): Boolean =
-    with(LocalDensity.current) {
-        LocalWindowInfo.current.containerSize.width
-            .toDp()
-    } < MEDIUM_WIDTH_DP.dp
+internal fun compactWidth(): Boolean = LocalWindowInfo.current.containerDpSize.width < MEDIUM_WIDTH_DP.dp
 
 private val RailItemSpace = 96.dp
 
@@ -195,7 +192,6 @@ typealias TouchDetailContent = @Composable (
  * content, which scrolls. [actions] float in a toolbar at the bottom end, where a right thumb rests,
  * with the primary action last and labelled and the rest as icons before it.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TouchDetailShell(
     actions: List<ButtonAction>,
@@ -247,7 +243,7 @@ private fun DetailActions(
             // More icons than a phone's width scroll under the primary action, which stays at the thumb.
             Row(
                 Modifier.weight(1f, fill = false).actionScroll(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 rest.forEach { action ->
@@ -265,6 +261,7 @@ private fun DetailActions(
                                 cue = action.cue,
                             )
                         },
+                        if (action.icon == null) Modifier else Modifier.width(48.dp),
                     )
                 }
             }

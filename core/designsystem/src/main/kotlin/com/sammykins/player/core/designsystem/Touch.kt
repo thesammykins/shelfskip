@@ -96,11 +96,6 @@ fun showsFocus(): Boolean =
 @ReadOnlyComposable
 fun touch(): Boolean = LocalInput.current == Input.Touch
 
-/** Expressive buttons square off a little while pressed. */
-@Composable
-@ReadOnlyComposable
-internal fun pressedShape(): Shape = MaterialTheme.shapes.medium
-
 @Composable
 internal fun ClickSurface(
     onClick: () -> Unit,
@@ -227,8 +222,8 @@ internal fun clickShape(
 internal fun clickColors(
     containerColor: Color,
     contentColor: Color,
-    focusedContainerColor: Color,
-    focusedContentColor: Color,
+    focusedContainerColor: Color = MaterialTheme.colorScheme.inverseSurface,
+    focusedContentColor: Color = MaterialTheme.colorScheme.inverseOnSurface,
 ): ClickableSurfaceColors {
     val focus = showsFocus()
     val touch = touch()
@@ -260,21 +255,17 @@ internal fun clickBorder(focusedBorder: Border): ClickableSurfaceBorder =
 @Composable
 internal fun selectShape(
     shape: Shape,
-    focusedShape: Shape = shape,
-    selectedShape: Shape = shape,
-    focusedSelectedShape: Shape = shape,
-    pressedSelectedShape: Shape = shape,
-    pressedShape: Shape = shape,
+    activeShape: Shape = shape,
 ): SelectableSurfaceShape {
     val focus = showsFocus()
     val touch = touch()
     return SelectableSurfaceDefaults.shape(
         shape = shape,
-        focusedShape = if (focus) focusedShape else shape,
-        pressedShape = if (touch) pressedShape else shape,
-        selectedShape = selectedShape,
-        focusedSelectedShape = if (focus) focusedSelectedShape else selectedShape,
-        pressedSelectedShape = if (touch) pressedShape else pressedSelectedShape,
+        focusedShape = if (focus) activeShape else shape,
+        pressedShape = if (touch) activeShape else shape,
+        selectedShape = activeShape,
+        focusedSelectedShape = activeShape,
+        pressedSelectedShape = activeShape,
     )
 }
 
@@ -282,28 +273,24 @@ internal fun selectShape(
 internal fun selectColors(
     containerColor: Color,
     contentColor: Color,
-    focusedContainerColor: Color,
-    focusedContentColor: Color,
-    selectedContainerColor: Color,
     selectedContentColor: Color,
-    focusedSelectedContainerColor: Color,
-    focusedSelectedContentColor: Color,
 ): SelectableSurfaceColors {
+    val scheme = MaterialTheme.colorScheme
     val focus = showsFocus()
     val touch = touch()
     return SelectableSurfaceDefaults.colors(
         containerColor = containerColor,
         contentColor = contentColor,
-        focusedContainerColor = if (focus) focusedContainerColor else containerColor,
-        focusedContentColor = if (focus) focusedContentColor else contentColor,
-        pressedContainerColor = if (touch) containerColor else focusedContainerColor,
-        pressedContentColor = if (touch) contentColor else focusedContentColor,
-        selectedContainerColor = selectedContainerColor,
+        focusedContainerColor = if (focus) scheme.inverseSurface else containerColor,
+        focusedContentColor = if (focus) scheme.inverseOnSurface else contentColor,
+        pressedContainerColor = if (touch) containerColor else scheme.inverseSurface,
+        pressedContentColor = if (touch) contentColor else scheme.inverseOnSurface,
+        selectedContainerColor = scheme.secondaryContainer,
         selectedContentColor = selectedContentColor,
-        focusedSelectedContainerColor = if (focus) focusedSelectedContainerColor else selectedContainerColor,
-        focusedSelectedContentColor = if (focus) focusedSelectedContentColor else selectedContentColor,
-        pressedSelectedContainerColor = if (touch) selectedContainerColor else focusedSelectedContainerColor,
-        pressedSelectedContentColor = if (touch) selectedContentColor else focusedSelectedContentColor,
+        focusedSelectedContainerColor = if (focus) scheme.inverseSurface else scheme.secondaryContainer,
+        focusedSelectedContentColor = if (focus) scheme.inverseOnSurface else selectedContentColor,
+        pressedSelectedContainerColor = if (touch) scheme.secondaryContainer else scheme.inverseSurface,
+        pressedSelectedContentColor = if (touch) selectedContentColor else scheme.inverseOnSurface,
     )
 }
 
@@ -314,15 +301,6 @@ internal fun selectScale(focusedScale: Float): SelectableSurfaceScale =
 @Composable
 internal fun selectGlow(focusedGlow: Glow): SelectableSurfaceGlow =
     SelectableSurfaceDefaults.glow(focusedGlow = if (showsFocus()) focusedGlow else Glow.None)
-
-/** Shows [remote] under a D-pad and [touch] on a touch screen, for a piece that works differently by hand. */
-@Composable
-fun ByInput(
-    remote: @Composable () -> Unit,
-    touch: @Composable () -> Unit,
-) {
-    if (LocalInput.current == Input.Touch) touch() else remote()
-}
 
 /**
  * Room a scrolling row leaves at its ends for a focused card's lift and glow, so they aren't

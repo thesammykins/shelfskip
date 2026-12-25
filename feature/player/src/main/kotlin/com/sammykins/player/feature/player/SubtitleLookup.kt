@@ -1,7 +1,5 @@
 package com.sammykins.player.feature.player
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.net.ConnectivityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -24,14 +22,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.ChoiceRow
+import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DialogPanel
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerButton
@@ -39,6 +39,7 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
+import com.sammykins.player.core.designsystem.openInBrowser
 import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.SubtitleProvider
 import com.sammykins.player.model.SubtitleSource
@@ -279,17 +280,7 @@ private fun BrowserSearch(
     }
     var scan by remember { mutableStateOf(false) }
     ChoiceRow("Search ${provider.label}", "Browser only", false, {
-        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-        try {
-            when (intent.resolveActivity(context.packageManager)?.packageName) {
-                null, "com.android.tv.frameworkpackagestubs" -> scan = true
-                else -> context.startActivity(intent)
-            }
-        } catch (_: ActivityNotFoundException) {
-            scan = true
-        } catch (_: SecurityException) {
-            scan = true
-        }
+        scan = !openInBrowser(context, url)
     })
     if (scan) {
         val done = { scan = false }
@@ -304,8 +295,8 @@ private fun BrowserCode(
 ) {
     val focus = remember { FocusRequester() }
     DialogPanel("Scan to search on your phone") {
-        QrCode(url, Modifier.size(200.dp))
-        PlayerButton(ButtonAction("Done", done), Modifier.focusRequester(focus))
+        QrCode(url, Modifier.size(200.dp).semantics { contentDescription = url })
+        PlayerButton(ButtonAction("Done", done, cue = Cue.Back), Modifier.focusRequester(focus))
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

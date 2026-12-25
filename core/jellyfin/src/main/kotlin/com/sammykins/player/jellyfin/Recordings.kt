@@ -2,7 +2,6 @@ package com.sammykins.player.jellyfin
 
 import com.sammykins.player.model.Programme
 import kotlinx.serialization.json.JsonObject
-import okhttp3.Request
 
 enum class RecordingRule(
     internal val path: String,
@@ -118,7 +117,7 @@ fun Jellyfin.cancel(timer: JellyfinTimer) {
     ) {
         throw SourceRefused("This recording schedule has changed")
     }
-    deleteLiveItem("${timer.rule.path}/${timer.id}")
+    send("DELETE", "${timer.rule.path}/${timer.id}")
     if (timers(timer.rule).any { it.id == timer.id }) throw SourceRefused("Cancellation not confirmed")
 }
 
@@ -140,7 +139,7 @@ fun Jellyfin.deleteRecording(recording: JellyfinRecording) {
     }
     if (!canDeleteRecording(recording)) throw SourceRefused("This viewer cannot delete the recording")
     // DELETE LiveTv/Recordings removes only the catalogue entry. Items also checks the viewer's file permission.
-    deleteLiveItem("Items/${recording.id}")
+    send("DELETE", "Items/${recording.id}")
     if (recordings().any { it.id == recording.id }) throw SourceRefused("Deletion not confirmed")
 }
 
@@ -154,16 +153,4 @@ fun Jellyfin.canDeleteRecording(recording: JellyfinRecording): Boolean {
         return false
     }
     return true
-}
-
-private fun Jellyfin.deleteLiveItem(path: String) {
-    val request =
-        Request
-            .Builder()
-            .url(url(path))
-            .delete()
-            .build()
-    calls.newCall(request).execute().use {
-        if (!it.isSuccessful) throw JellyfinError(it.code, authentication = false)
-    }
 }

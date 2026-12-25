@@ -83,13 +83,13 @@ sealed interface Match {
 /** One instance per guest per room. Library keys stay scoped to the connected viewer. */
 class PartyLibrary(
     private val server: PlexServer,
-    private val quality: PlaybackQuality,
 ) {
     private val shows = mutableMapOf<String, String>()
 
     fun match(
         room: PartySession,
         item: PartyItem,
+        quality: PlaybackQuality,
         selected: Title? = null,
     ): Match {
         val candidates =

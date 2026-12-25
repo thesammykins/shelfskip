@@ -32,30 +32,38 @@ internal fun Path.saveChapters(chapters: Sequence<DownloadChapter>) {
     if (!deleteChapters()) throw IOException("Couldn't clear saved chapters")
     val directory = chapterDirectory()
     val manifest = JSONArray()
-    chapters.forEachIndexed { index, chapter ->
-        Files.createDirectories(directory)
-        chapter.thumbnail?.let { Files.write(directory.resolve("$index.image"), it) }
-        manifest.put(
-            JSONObject().put("startMs", chapter.startMs).put("name", chapter.name).put(
-                "hasThumbnail",
-                chapter.thumbnail != null,
-            ),
-        )
+    try {
+        chapters.forEachIndexed { index, chapter ->
+            Files.createDirectories(directory)
+            chapter.thumbnail?.let { Files.write(directory.resolve("$index.image"), it) }
+            manifest.put(
+                JSONObject().put("startMs", chapter.startMs).put("name", chapter.name).put(
+                    "hasThumbnail",
+                    chapter.thumbnail != null,
+                ),
+            )
+        }
+        if (manifest.length() > 0) directory.resolve("chapters.json").toFile().writeText(manifest.toString())
+    } catch (_: IOException) {
+        // A full card should not cost the viewer the already verified video.
+        deleteChapters()
     }
-    if (manifest.length() > 0) directory.resolve("chapters.json").toFile().writeText(manifest.toString())
 }
+
+/** The rows saved beside a download. None when the file is missing or broken. */
+internal fun Path.manifest(): JSONArray =
+    try {
+        JSONArray(toFile().readText())
+    } catch (_: IOException) {
+        JSONArray()
+    } catch (_: JSONException) {
+        JSONArray()
+    }
 
 /** Read off the main thread. Older downloads and media without chapters have no manifest. */
 fun DownloadState.Ready.chapters(): List<SavedChapter> {
     val directory = file.chapterDirectory()
-    val manifest =
-        try {
-            JSONArray(directory.resolve("chapters.json").toFile().readText())
-        } catch (_: IOException) {
-            return emptyList()
-        } catch (_: JSONException) {
-            return emptyList()
-        }
+    val manifest = directory.resolve("chapters.json").manifest()
     return (0 until manifest.length())
         .mapNotNull { index ->
             val row = manifest.optJSONObject(index) ?: return@mapNotNull null

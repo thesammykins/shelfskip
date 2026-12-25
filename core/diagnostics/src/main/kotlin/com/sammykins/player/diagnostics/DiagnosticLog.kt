@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit
  */
 class DiagnosticLog(
     private val file: File,
-    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
     private var size: Pair<Int, Long>? = null
@@ -59,7 +58,7 @@ class DiagnosticLog(
         values: Values.() -> Unit,
     ): Event? {
         if (!Event.names.matches(name)) return null
-        return Event(clock(), area, name, Values().apply(values).pairs)
+        return Event(System.currentTimeMillis(), area, name, Values().apply(values).pairs)
     }
 
     /** Oldest first. Reads storage, so call it off the main thread. */

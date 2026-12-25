@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,13 +34,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.sammykins.player.core.designsystem.ArrowSkip
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.KeepScreenOn
 import com.sammykins.player.core.designsystem.PlayToggle
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerShell
@@ -60,6 +59,7 @@ import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackSpeed
 import com.sammykins.player.playback.PlaybackState
 import com.sammykins.player.plex.PlayState
+import com.sammykins.player.plex.PlexHttpException
 import com.sammykins.player.plex.PlexLiveStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -167,7 +167,12 @@ internal class Broadcast private constructor(
             if (session is PlexLiveStream && (last != state || System.nanoTime() - sent >= 10_000_000_000L)) {
                 val position = player.positionMs
                 sent = System.nanoTime()
-                withContext(Dispatchers.IO) { session.report(state, position) }
+                try {
+                    withContext(Dispatchers.IO) { session.report(state, position) }
+                } catch (e: IOException) {
+                    // Plex keeps the session for minutes without a report, so it can miss one. A refusal is final.
+                    if (e is PlexHttpException && e.status in setOf(401, 403, 404, 498)) throw e
+                }
                 last = state
             }
             delay(250)
@@ -189,12 +194,7 @@ internal fun LivePlayer(
     back: () -> Unit,
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val previous = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = previous }
-    }
+    KeepScreenOn()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var engine by remember { mutableStateOf<OriginalPlayback?>(null) }
     var attempt by remember { mutableIntStateOf(0) }

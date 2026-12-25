@@ -187,6 +187,8 @@ internal fun GestureLayer(
                 )
             }.windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal))
             .pointerInput(gestures.gestureKey) {
+                // Back cancels a swipe without ending it.
+                changing = false
                 var horizontal: Boolean? = null
                 var dragged = 0f
                 var side: Level? = null
@@ -455,11 +457,7 @@ internal fun TouchPlayerShell(
                         Modifier
                             .fillMaxWidth()
                             .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.4f to Scrim.copy(alpha = 0.55f),
-                                    1f to Scrim,
-                                ),
+                                ScrimGradient,
                             ).windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                             ).padding(start = 24.dp, end = 24.dp, bottom = 24.dp, top = 64.dp),

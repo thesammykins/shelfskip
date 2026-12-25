@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -35,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -63,11 +65,14 @@ import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerDialog
+import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.PopoverActions
+import com.sammykins.player.core.designsystem.ProfileProvider
+import com.sammykins.player.core.designsystem.RowGroup
 import com.sammykins.player.core.designsystem.ShelfskipMark
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.panelScroll
@@ -326,7 +331,14 @@ class Profiles internal constructor(
                             var linked: Jellyfin? = null
                             while (linked == null) {
                                 delay(2000)
-                                linked = withContext(Dispatchers.IO) { request.poll() }
+                                linked =
+                                    try {
+                                        withContext(Dispatchers.IO) { request.poll() }
+                                    } catch (e: IOException) {
+                                        // The code outlives a dropped connection. An answer can mean it has expired.
+                                        if (e is JellyfinError) throw e
+                                        null
+                                    }
                             }
                             linked
                         }
@@ -364,45 +376,54 @@ class Profiles internal constructor(
     private fun accountRows(
         current: Page,
         plexUser: String,
-    ): List<ButtonAction> =
-        buildList {
-            if (current != Page.Accounts && current != Page.Choose) return@buildList
-            val linked = hasPlex || plexUser.isNotBlank()
-            val label =
-                when {
-                    current == Page.Choose -> "Plex"
-                    plexUser.isNotBlank() -> "✓  $plexUser · Plex"
-                    linked -> listOfNotNull(plexViewer, "Plex").joinToString(" · ")
-                    else -> "Sign in with Plex"
-                }
-            add(ButtonAction(label, { if (active == null && !choosing && linked) show(null) else select(null) }))
-            if (current == Page.Accounts) {
-                if (linked) {
-                    add(
-                        ButtonAction("Switch Plex user", {
-                            plex.switchUser()
-                            plexViewer = null
-                            select(null)
-                        }),
-                    )
-                }
-                accounts.forEach { account ->
-                    val tick = if (account === active) "✓  " else ""
-                    val name = "$tick${account.userName} · Jellyfin · ${account.serverName}"
-                    add(ButtonAction(name, { if (account === active) show(null) else select(account) }))
+    ): List<List<ProfileEntry>> {
+        if (current != Page.Accounts && current != Page.Choose) return emptyList()
+        val linked = hasPlex || plexUser.isNotBlank()
+        val label =
+            when {
+                current == Page.Choose -> "Plex"
+                plexUser.isNotBlank() -> "$plexUser · Plex"
+                linked -> listOfNotNull(plexViewer, "Plex").joinToString(" · ")
+                else -> "Sign in with Plex"
+            }
+        val plexRow =
+            ProfileEntry(label, PlayerIcons.Account, inUse = plexUser.isNotBlank()) {
+                if (active == null && !choosing && linked) show(null) else select(null)
+            }
+        val addJellyfin = {
+            nearby = null
+            address = ""
+            user = ""
+            signIn = null
+            show(Page.Nearby)
+        }
+        if (current == Page.Choose) {
+            return listOf(listOf(plexRow, ProfileEntry("Jellyfin", PlayerIcons.Account, onClick = addJellyfin)))
+        }
+        val jellyfin =
+            accounts.map { account ->
+                val name = "${account.userName} · Jellyfin · ${account.serverName}"
+                ProfileEntry(name, PlayerIcons.Account, inUse = account === active) {
+                    if (account === active) show(null) else select(account)
                 }
             }
-            val addLabel = if (current == Page.Choose) "Jellyfin" else "Add Jellyfin account"
-            add(
-                ButtonAction(addLabel, {
-                    nearby = null
-                    address = ""
-                    user = ""
-                    signIn = null
-                    show(Page.Nearby)
-                }),
-            )
-        }
+        val switch =
+            ProfileEntry("Switch Plex user", PlayerIcons.Party) {
+                plex.switchUser()
+                plexViewer = null
+                select(null)
+            }
+        // Plex is the account in use when no Jellyfin one is.
+        val used = if (active != null) "Jellyfin" else "Plex".takeIf { hasPlex }
+        return listOfNotNull(
+            listOf(plexRow) + jellyfin,
+            listOfNotNull(
+                switch.takeIf { linked },
+                ProfileEntry("Add Jellyfin account", PlayerIcons.Add, onClick = addJellyfin),
+            ),
+            used?.let { listOf(ProfileEntry("Sign out of $it", PlayerIcons.SignOut) { show(Page.Remove) }) },
+        )
+    }
 
     @Composable
     fun Overlay(
@@ -428,7 +449,7 @@ class Profiles internal constructor(
             }
         }
         LaunchedEffect(current) { if (current == Page.Nearby && nearby == null && !busy) search() }
-        val canClose = !choosing || (current != Page.Accounts && (current != Page.Choose || accounts.isNotEmpty()))
+        val canClose = !choosing || (current != Page.Accounts && current != Page.Choose)
 
         fun back() =
             show(
@@ -436,9 +457,8 @@ class Profiles internal constructor(
                     Page.Password, is Page.Code, is Page.Warning -> entry
                     Page.Ip, Page.Address -> Page.Nearby
                     Page.Remove -> Page.Accounts
-                    Page.Nearby -> if (choosing && accounts.isEmpty()) Page.Choose else Page.Accounts
-                    Page.Choose -> if (accounts.isEmpty()) null else Page.Accounts
-                    Page.Accounts -> null
+                    Page.Nearby -> if (choosing && accounts.isEmpty() && !hasPlex) Page.Choose else Page.Accounts
+                    Page.Choose, Page.Accounts -> null
                 },
             )
         val body: @Composable () -> Unit = {
@@ -463,16 +483,9 @@ class Profiles internal constructor(
                     ::connect,
                     { login(target = it) },
                     accountRows(current, plexUser),
-                ) {
-                    // Plex is the account in use when no Jellyfin one is.
-                    if (active == null && !hasPlex) return@ProfileScreen
-                    if (current == Page.Remove) {
-                        PlayerButton(ButtonAction("Sign out of ${active?.serverName ?: "Plex"}", ::signOut))
-                    } else {
-                        val name = if (active == null) "Plex" else "Jellyfin"
-                        PlayerButton(ButtonAction("Sign out of $name", { show(Page.Remove) }))
-                    }
-                }
+                    active?.serverName ?: "Plex",
+                    ::signOut,
+                )
             }
         }
         if (choosing) {
@@ -494,13 +507,28 @@ fun rememberProfiles(plex: PlexSession): Profiles {
     return viewModel { Profiles(app, plex) }
 }
 
+private class ProfileEntry(
+    val label: String,
+    val icon: ImageVector,
+    val inUse: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun ProfileRow(
-    label: String,
-    onClick: () -> Unit,
-) {
-    WideRow(onClick, Modifier.fillMaxWidth(), verticalPadding = if (touch()) 14.dp else 20.dp) {
-        PlayerText(label, style = if (touch()) PlayerTheme.type.bodyLarge else PlayerTheme.type.title)
+private fun ProfileRows(entries: List<ProfileEntry>) = RowGroup(entries.map { { ProfileRow(it) } })
+
+@Composable
+private fun ProfileRow(entry: ProfileEntry) {
+    WideRow(entry.onClick, Modifier.fillMaxWidth(), verticalPadding = if (touch()) 14.dp else 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            PlayerIcon(entry.icon, null)
+            PlayerText(
+                entry.label,
+                Modifier.weight(1f),
+                style = if (touch()) PlayerTheme.type.bodyLarge else PlayerTheme.type.title,
+            )
+            if (entry.inUse) PlayerIcon(PlayerIcons.Check, "In use")
+        }
     }
 }
 
@@ -520,8 +548,9 @@ private fun ProfileScreen(
     search: () -> Unit = {},
     connect: (String) -> Unit = {},
     approve: (ServerAddress) -> Unit = {},
-    rows: List<ButtonAction> = emptyList(),
-    signOut: @Composable () -> Unit,
+    groups: List<List<ProfileEntry>> = emptyList(),
+    account: String = "Plex",
+    signOut: () -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
     var password by remember(page) { mutableStateOf("") }
@@ -540,7 +569,7 @@ private fun ProfileScreen(
     val width =
         when (page) {
             Page.Accounts, Page.Choose -> {
-                Modifier.popoverListWidth(listOf(title) + rows.map { it.label })
+                Modifier.popoverListWidth(listOf(title) + groups.flatten().map { it.label })
             }
 
             Page.Nearby -> {
@@ -578,11 +607,21 @@ private fun ProfileScreen(
                     PlayerText("Looking for servers…")
                 }
                 if (nearby != null && nearby.isEmpty() && error == null) PlayerText("No nearby servers found.")
-                nearby?.forEach { server ->
-                    ProfileRow(server.label) {
-                        connect(server.address.display)
-                    }
+                if (!nearby.isNullOrEmpty()) {
+                    ProfileRows(
+                        nearby.map { server ->
+                            ProfileEntry(server.label, PlayerIcons.Library) { connect(server.address.display) }
+                        },
+                    )
                 }
+                val again = ProfileEntry("Search again", PlayerIcons.Refresh, onClick = search)
+                ProfileRows(
+                    listOfNotNull(
+                        ProfileEntry("Enter IP address", PlayerIcons.Edit) { show(Page.Ip) },
+                        ProfileEntry("Custom address", PlayerIcons.Edit) { show(Page.Address) },
+                        again.takeIf { nearby != null && !busy },
+                    ),
+                )
             }
 
             Page.Ip, Page.Address -> {
@@ -613,16 +652,12 @@ private fun ProfileScreen(
             }
 
             Page.Accounts, Page.Choose, Page.Remove -> {
-                rows.forEach { ProfileRow(it.label, it.onClick) }
+                groups.forEach { ProfileRows(it) }
             }
         }
         PopoverActions {
             when (page) {
-                Page.Nearby -> {
-                    PlayerButton(ButtonAction("Enter IP address", { show(Page.Ip) }, primary = nearby.isNullOrEmpty()))
-                    PlayerButton(ButtonAction("Custom address", { show(Page.Address) }))
-                    if (nearby != null && !busy) PlayerButton(ButtonAction("Search again", search))
-                }
+                Page.Nearby -> {}
 
                 Page.Ip, Page.Address -> {
                     val label = if (busy) "Connecting…" else "Connect"
@@ -645,8 +680,10 @@ private fun ProfileScreen(
                     PlayerButton(ButtonAction("Use password", { show(Page.Password) }))
                 }
 
-                Page.Accounts, Page.Choose, Page.Remove -> {
-                    signOut()
+                Page.Accounts, Page.Choose -> {}
+
+                Page.Remove -> {
+                    PlayerButton(ButtonAction("Sign out of $account", signOut, primary = true))
                 }
             }
             if (back != null && page !is Page.Warning) PlayerButton(ButtonAction("Back", back, PlayerIcons.Back))
@@ -757,7 +794,8 @@ private fun JellyfinPreview(
                             {},
                             {},
                             listOf(NearbyServer(name, ServerAddress("http://192.168.1.20:8096"))),
-                        ) { PlayerButton(ButtonAction("Sign out of $name", {})) }
+                            account = name,
+                        )
                     }
                 }
             }
@@ -765,26 +803,27 @@ private fun JellyfinPreview(
     }
 }
 
-private class ProfileDisplays : PreviewParameterProvider<DisplayProfile> {
-    override val values = DisplayProfile.entries.asSequence()
-}
-
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun ProfilesTV(
-    @PreviewParameter(ProfileDisplays::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) {
     PlayerTheme(profile = profile) {
         PlayerBackground {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Popover {
                     Panel {
-                        val names =
+                        val groups =
                             listOf(
-                                "Alex · Plex",
-                                "Switch Plex user",
-                                "✓  Sam · Jellyfin · Lounge",
-                                "Add Jellyfin account",
+                                listOf(
+                                    ProfileEntry("Alex · Plex", PlayerIcons.Account) {},
+                                    ProfileEntry("Sam · Jellyfin · Lounge", PlayerIcons.Account, inUse = true) {},
+                                ),
+                                listOf(
+                                    ProfileEntry("Switch Plex user", PlayerIcons.Party) {},
+                                    ProfileEntry("Add Jellyfin account", PlayerIcons.Add) {},
+                                ),
+                                listOf(ProfileEntry("Sign out of Jellyfin", PlayerIcons.SignOut) {}),
                             )
                         ProfileScreen(
                             Page.Accounts,
@@ -797,10 +836,8 @@ private fun ProfilesTV(
                             {},
                             {},
                             {},
-                            rows = names.map { ButtonAction(it, {}) },
-                        ) {
-                            PlayerButton(ButtonAction("Sign out of Jellyfin", {}))
-                        }
+                            groups = groups,
+                        )
                     }
                 }
             }

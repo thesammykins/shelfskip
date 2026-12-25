@@ -20,6 +20,8 @@ import com.sammykins.player.feature.library.LibraryState.More
 import com.sammykins.player.feature.library.LibraryState.Page
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.LARGE_PAGE
+import com.sammykins.player.jellyfin.LIBRARY_PAGE
 import com.sammykins.player.jellyfin.LibraryListing
 import com.sammykins.player.jellyfin.browseSections
 import com.sammykins.player.jellyfin.groupSize
@@ -56,6 +58,7 @@ internal class JellyfinLibraryModel(
     private var fetchAhead = FetchAhead()
     private lateinit var listing: LibraryListing
     private var lastPage = 0
+    private var viewport: Pair<Int, Int>? = null
 
     fun refresh(): Job {
         val previous = state as? Browse
@@ -63,12 +66,17 @@ internal class JellyfinLibraryModel(
         if (previous == null) state = LibraryState.Loading
         return viewModelScope
             .launch {
-                val sections = withContext(Dispatchers.IO) { runCatching { server.browseSections() }.getOrNull() }
-                when {
-                    sections == null -> {
-                        state = LibraryState.Error
+                val sections =
+                    try {
+                        withContext(Dispatchers.IO) { server.browseSections() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val kept = previous?.takeUnless { e.refused }
+                        state = kept?.copy(page = kept.page.settled) ?: LibraryState.Error
+                        return@launch
                     }
-
+                when {
                     sections.isEmpty() -> {
                         state = LibraryState.NoLibraries
                     }
@@ -114,6 +122,7 @@ internal class JellyfinLibraryModel(
     private fun open(browse: Browse) {
         request?.cancel()
         restore = null
+        viewport = null
         request = viewModelScope.launch { load(browse.copy(page = Page.Loading)) }
     }
 
@@ -126,7 +135,10 @@ internal class JellyfinLibraryModel(
         last: Int,
         columns: Int,
     ) {
+        viewport = last to columns
         val page = (state as? Browse)?.page as? Page.Titles ?: return
+        // A refresh can't load more yet. It asks again once it has finished.
+        if (request?.isActive == true) return
         if (page.more is More.Available && fetchAhead.approaching(last, columns, page.items.lastIndex)) more()
     }
 
@@ -157,9 +169,10 @@ internal class JellyfinLibraryModel(
             sizes.clear()
             fetchAhead = FetchAhead()
             listing = LibraryListing(server, browse.section, browse.query)
-            lastPage = 0
+            lastPage = through
         }
-        state = browse.copy(page = previous?.copy(more = More.Loading(start)) ?: browse.page)
+        val shown = previous?.copy(more = More.Loading(start)) ?: browse.page
+        state = browse.copy(page = shown)
         val current = listing
         val started = TimeSource.Monotonic.markNow()
         var offset = start
@@ -168,12 +181,14 @@ internal class JellyfinLibraryModel(
                 withContext(Dispatchers.IO) {
                     // A watched change can reorder or remove a title on any page, not just the one we left.
                     val titles = previous?.items.orEmpty().toMutableList()
-                    var result = current.page(offset)
+                    // [through] starts the last page loaded before, so read that page too.
+                    val size = { from: Int -> (through + LIBRARY_PAGE - from).coerceIn(LIBRARY_PAGE, LARGE_PAGE) }
+                    var result = current.page(offset, limit = size(offset))
                     titles.addAll(result.titles)
                     while ((result.nextIndex ?: Int.MAX_VALUE) <= through) {
                         ensureActive()
                         offset = requireNotNull(result.nextIndex)
-                        result = current.page(offset)
+                        result = current.page(offset, limit = size(offset))
                         titles.addAll(result.titles)
                     }
                     if (titles.isEmpty()) {
@@ -188,19 +203,29 @@ internal class JellyfinLibraryModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is JellyfinError && e.status in 400..499) {
-                    Page.Error
-                } else {
-                    previous?.copy(more = More.Error(start)) ?: Page.Error
-                }
+                if (e.refused) Page.Error else shown.settled
             }
         if (page is Page.Titles && page.more !is More.Error) {
             fetchAhead.loaded(started.elapsedNow())
-            lastPage = offset
+            lastPage = maxOf(offset, through)
         }
         state = browse.copy(page = page)
+        if (start == 0) {
+            request = null
+            viewport?.let { (last, columns) -> onViewport(last, columns) }
+        }
     }
 }
+
+private val Exception.refused get() = this is JellyfinError && status in 400..499
+
+/** What stays on screen once a read has failed or stopped. */
+private val Page.settled: Page get() =
+    when {
+        this == Page.Loading -> Page.Error
+        this is Page.Titles && more is More.Loading -> copy(more = More.Error(more.offset))
+        else -> this
+    }
 
 @Composable
 fun JellyfinLibrary(

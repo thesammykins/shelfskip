@@ -25,8 +25,7 @@ internal class PlexGroups(
         .apply { for ((name, value) in query) addQueryParameter(name, value) }
         .build()
 
-    private fun uri(id: String) =
-        "server://${server.identifier}/com.plexapp.plugins.library/library/metadata/${id.toLong()}"
+    private fun uri(id: String) = libraryPrefix(server) + id.toLong()
 
     /** This title and its copies, by the library each is in. A collection only holds titles from its own library. */
     private fun sections(title: Title): Map<String, JsonObject> =

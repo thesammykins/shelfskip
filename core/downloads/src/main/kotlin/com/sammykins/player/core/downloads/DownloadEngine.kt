@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 class DownloadEngine internal constructor(
@@ -36,6 +37,9 @@ class DownloadEngine internal constructor(
 
     @Volatile
     private var active: Pair<Int, DownloadState>? = null
+
+    /** Viewers the running batch passes over. */
+    private val signedOut = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun enqueue(
         part: OriginalPart,
@@ -82,6 +86,12 @@ class DownloadEngine internal constructor(
         paused: Boolean,
     ) = store.pause(id, paused)
 
+    /** Lets a batch already running try [row]'s viewer again, now that they have signed in. */
+    internal suspend fun retryInBatch(row: Download) {
+        recordFailure(row.id, null)
+        signedOut -= row.part.serverId
+    }
+
     /** What the limit leaves for new downloads, or null without one. */
     internal suspend fun allowance(): Long? = limit()?.let { it - used() }
 
@@ -101,14 +111,17 @@ class DownloadEngine internal constructor(
      * not prevent other viewers or volumes from making progress.
      */
     internal suspend fun drainBatch(source: OriginalSource?): DownloadState? {
-        val signedOut = mutableSetOf<String>()
+        signedOut.clear()
         val missing = mutableSetOf<DownloadVolume>()
         var blocked: DownloadState? = null
         while (true) {
             val next =
                 withContext(Dispatchers.IO) {
                     val members = store.queue(batchOnly = true)
-                    members.firstOrNull { !it.paused && it.part.serverId !in signedOut && it.volume !in missing }
+                    members.firstOrNull {
+                        !it.paused && it.part.serverId !in signedOut &&
+                            (it.volume !in missing || directory(it.volume) != null)
+                    }
                 } ?: return blocked
             when (val state = transfer(next.id, source)) {
                 DownloadState.Failed(DownloadFailure.Network) -> {
@@ -228,7 +241,7 @@ class DownloadEngine internal constructor(
                     if (directory(row.volume) != root) {
                         DownloadState.Unavailable
                     } else {
-                        val reason = (error as? TransferError)?.reason ?: DownloadFailure.Storage
+                        val reason = (error as? DownloadSourceFailure)?.reason ?: DownloadFailure.Storage
                         recordFailure(id, reason)
                         Diagnostics.record(Area.Downloads, "failed") { name(Field.Reason, reason) }
                         DownloadState.Failed(reason)
@@ -251,9 +264,13 @@ class DownloadEngine internal constructor(
         var size = row.part.size
         var offset = partial.sizeIfPresent() ?: 0
         // A fresh encode may differ byte for byte. Never splice it onto an older one.
-        if (offset >= size || (converting && offset > 0)) {
+        if (offset > size || (converting && offset > 0)) {
             Files.delete(partial)
             offset = 0
+        } else if (offset == size && offset > 0) {
+            // It stopped while saving chapters or subtitles. Asking for the last byte checks the source hasn't changed.
+            offset--
+            FileOutputStream(partial.toFile(), true).use { it.channel.truncate(offset) }
         }
         active = row.id to DownloadState.Downloading(offset)
         val response = network { source.open(row.part, offset, row.snapshot) }
@@ -273,7 +290,8 @@ class DownloadEngine internal constructor(
                 size = response.contentLength?.takeIf { it > 0 } ?: fail(DownloadFailure.InvalidResponse)
             }
             if (response.status != 200 && response.status != 206) {
-                fail(if (response.status in 500..599) DownloadFailure.Network else DownloadFailure.ServerRejected)
+                val later = response.status == 429 || response.status in 500..599
+                fail(if (later) DownloadFailure.Network else DownloadFailure.ServerRejected)
             }
             if (response.contentEncoding?.equals("identity", ignoreCase = true) ==
                 false
@@ -336,7 +354,9 @@ class DownloadEngine internal constructor(
                     out.fd.sync()
                 }
             } catch (error: IOException) {
-                if (error !is TransferError && root.usableBytes() < maxOf(size - offset, buffer.size.toLong())) {
+                if (error !is DownloadSourceFailure &&
+                    root.usableBytes() < maxOf(size - offset, buffer.size.toLong())
+                ) {
                     fail(DownloadFailure.NotEnoughSpace)
                 }
                 throw error
@@ -445,17 +465,13 @@ private fun validateRange(
     }
 }
 
-private class TransferError(
-    val reason: DownloadFailure,
-) : IOException()
-
-private fun fail(reason: DownloadFailure): Nothing = throw TransferError(reason)
+private fun fail(reason: DownloadFailure): Nothing = throw DownloadSourceFailure(reason)
 
 private inline fun <T> network(block: () -> T): T =
     try {
         block()
     } catch (error: DownloadSourceFailure) {
-        fail(error.reason)
+        throw error
     } catch (_: IOException) {
         fail(DownloadFailure.Network)
     }

@@ -11,14 +11,6 @@ android {
     }
     // Ship both ABIs compressed. Android extracts only the device's ABI at install time.
     packaging.jniLibs.useLegacyPackaging = true
-    providers.gradleProperty("mainBuild").orNull?.let { build ->
-        defaultConfig {
-            versionCode = build.toInt()
-            versionName = "0.1.$build"
-        }
-        // The publisher signs the aligned APK outside Gradle with the private release key.
-        buildTypes.getByName("release").signingConfig = null
-    }
 }
 
 dependencies {

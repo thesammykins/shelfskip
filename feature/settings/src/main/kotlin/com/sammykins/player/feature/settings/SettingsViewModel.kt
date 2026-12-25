@@ -1,6 +1,7 @@
 package com.sammykins.player.feature.settings
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,8 +61,19 @@ class SettingsViewModel(
         }
     }
 
+    /** On a full disk the choice stays as it was, and so does the page. */
+    private fun save(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                write()
+            } catch (e: IOException) {
+                Log.w("Settings", "Couldn't save a setting", e)
+            }
+        }
+    }
+
     fun setSavedArtwork(value: SavedArtwork) {
-        viewModelScope.launch { settings.setSavedArtwork(value) }
+        save { settings.setSavedArtwork(value) }
     }
 
     fun clearArtwork() {
@@ -162,27 +174,27 @@ class SettingsViewModel(
     override fun onCleared() = session.close()
 
     fun setTheme(theme: PanelTheme) {
-        viewModelScope.launch { settings.setTheme(theme) }
+        save { settings.setTheme(theme) }
     }
 
     fun setBackground(background: PosterBackground) {
-        viewModelScope.launch { settings.setBackground(background) }
+        save { settings.setBackground(background) }
     }
 
     fun setLayout(layout: LayoutSetting) {
-        viewModelScope.launch { settings.setLayout(layout) }
+        save { settings.setLayout(layout) }
     }
 
     fun setProfile(profile: ProfileSetting) {
-        viewModelScope.launch { settings.setProfile(profile) }
+        save { settings.setProfile(profile) }
     }
 
     fun setPlayback(playback: PlaybackOutput) {
-        viewModelScope.launch { settings.setPlayback(playback) }
+        save { settings.setPlayback(playback) }
     }
 
     fun setQuality(quality: PlaybackQuality) {
-        viewModelScope.launch { settings.setQuality(quality) }
+        save { settings.setQuality(quality) }
     }
 
     var conversionSaveFailed by mutableStateOf<ConversionRule?>(null)
@@ -203,31 +215,31 @@ class SettingsViewModel(
     }
 
     fun setDownloadQuality(quality: DownloadQuality) {
-        viewModelScope.launch { settings.setDownloadQuality(quality) }
+        save { settings.setDownloadQuality(quality) }
     }
 
     fun setCues(cues: PlaybackCues) {
-        viewModelScope.launch { settings.setCues(cues) }
+        save { settings.setCues(cues) }
     }
 
     fun setParties(enabled: Boolean) {
-        viewModelScope.launch { settings.setParties(enabled) }
+        save { settings.setParties(enabled) }
     }
 
     fun setAirPlay(enabled: Boolean) {
-        viewModelScope.launch { settings.setAirPlay(enabled) }
+        save { settings.setAirPlay(enabled) }
     }
 
     fun setPlayWithScreenOff(enabled: Boolean) {
-        viewModelScope.launch { settings.setPlayWithScreenOff(enabled) }
+        save { settings.setPlayWithScreenOff(enabled) }
     }
 
     fun setDownloadLimit(limit: DownloadLimit) {
-        viewModelScope.launch { settings.setDownloadLimit(limit) }
+        save { settings.setDownloadLimit(limit) }
     }
 
     fun setUnmeteredDownloads(enabled: Boolean) {
-        viewModelScope.launch {
+        save {
             settings.setUnmeteredDownloads(enabled)
             onDownloadNetworkChange()
         }
@@ -263,6 +275,8 @@ fun SettingsRoute(
     automaticConversion: Boolean = false,
     plex: Boolean = true,
     trailers: Boolean = false,
+    /** Its player has no swipes for levels and never asks whether anyone is watching. */
+    quest: Boolean = false,
 ) {
     val context = LocalContext.current
     val model =
@@ -290,6 +304,7 @@ fun SettingsRoute(
         onDownloadQuality = model::setDownloadQuality,
         plex = plex,
         trailers = trailers,
+        quest = quest,
         userName = userName,
         askAtLaunch = askAtLaunch,
         onAskAtLaunch = onAskAtLaunch,

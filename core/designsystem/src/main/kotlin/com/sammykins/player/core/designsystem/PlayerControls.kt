@@ -282,11 +282,7 @@ fun ScrubPreview(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.large
-    val height =
-        with(LocalDensity.current) {
-            LocalWindowInfo.current.containerSize.height
-                .toDp()
-        }
+    val height = LocalWindowInfo.current.containerDpSize.height
     val width = minOf(288.dp, height * 0.55f)
     val frame = if (image == null) Modifier else Modifier.width(width).aspectRatio(16f / 9f)
     Box(
@@ -339,7 +335,6 @@ fun ScrubPreview(
 @Composable
 fun PlayerToolbar(
     modifier: Modifier = Modifier,
-    onRemoteClose: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -365,7 +360,6 @@ fun PlayerToolbar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 content()
-                if (onRemoteClose != null && !touch()) ToolbarButton(PlayerIcons.ClosePlayer, null, onRemoteClose)
             }
         },
     )
@@ -392,8 +386,6 @@ fun ToolbarButton(
             clickColors(
                 containerColor = Color.Transparent,
                 contentColor = colors.onSurface,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
             ),
         scale = clickScale(focusedScale = FocusScale.BUTTON),
         glow = clickGlow(focusedGlow = focusGlow()),

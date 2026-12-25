@@ -7,8 +7,13 @@ import com.sammykins.player.model.TitleKind
 fun Jellyfin.watchSeasons(show: Title): List<Title> {
     require(show.kind is TitleKind.Show)
     checkShow(show.id, show.name)
-    return episodes(show.id).groupBy { (it.kind as TitleKind.Episode).season }.mapNotNull { (number, episodes) ->
-        if (number == null) return@mapNotNull null
+    val numbered = episodes(show.id).filter { (it.kind as TitleKind.Episode).season != null }
+    return numbered.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }.seasons(show)
+}
+
+/** The seasons of [show], from its episodes by season number. */
+fun Map<Int, List<Title>>.seasons(show: Title): List<Title> =
+    map { (number, episodes) ->
         Title(
             "${show.id}:$number",
             if (number == 0) "Specials" else "Season $number",
@@ -18,7 +23,6 @@ fun Jellyfin.watchSeasons(show: Title): List<Title> {
             watched = episodes.all { it.watched },
         )
     }
-}
 
 /** The playback journal serialises each write with sync. A failed copy keeps its own pending bookmark. */
 fun Jellyfin.setWatched(
@@ -81,7 +85,8 @@ private fun Jellyfin.watchEpisodes(
             if (id != show) check(progressTitle(id).kind is TitleKind.Show)
             items("Shows/$id/Episodes", "isMissing" to "false")
         }.filter { it.text("Type") == "Episode" }
-        .filter { season == null || it.text("ParentIndexNumber") == season.toString() }
+        // Details lists an episode without a season under Specials.
+        .filter { season == null || (it.text("ParentIndexNumber") ?: "0") == season.toString() }
         .distinctBy { it.required("Id") }
         .map { it.title() }
         .toList()

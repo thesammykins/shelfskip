@@ -311,8 +311,7 @@ class DirectParty private constructor(
         sequence: Int,
         item: PartyItem,
         autoplay: Boolean,
-        playAnyway: Boolean,
-    ) = change(sequence) { load(sequence, item, autoplay, playAnyway) }
+    ) = change(sequence) { load(sequence, item, autoplay) }
 
     override fun play(
         sequence: Int,

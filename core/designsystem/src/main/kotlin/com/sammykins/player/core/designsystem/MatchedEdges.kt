@@ -311,8 +311,7 @@ private fun matchEdges(
                 r /= total
                 g /= total
                 b /= total
-                val t = distance / reach
-                a = 1 - t * t * (3 - 2 * t)
+                a = 1 - smooth(distance, 0f, reach)
             }
             light += (0.21f * r + 0.72f * g + 0.07f * b) / 255 * a
             out[row * outWidth + col] =

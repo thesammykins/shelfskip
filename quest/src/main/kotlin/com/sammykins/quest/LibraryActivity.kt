@@ -141,10 +141,6 @@ open class LibraryActivity : ComponentActivity() {
     private val embedded get() = this is CinemaScreen
     private var freshLaunch = false
 
-    private fun play(video: Video) {
-        app.video = video
-    }
-
     private fun openParty() {
         app.video
             ?.remote
@@ -297,36 +293,32 @@ open class LibraryActivity : ComponentActivity() {
             }
         }
         val select: (Int) -> Unit = { index ->
-            if (server == null && back.last() == Downloads) {
-                if (index != 3) back.removeAt(back.lastIndex)
-            } else {
-                actions.whenConnected(server, cached) {
-                    while (back.size > 1) back.removeAt(back.lastIndex)
-                    when (index) {
-                        1 -> {
-                            back.add(Library)
-                        }
+            actions.whenConnected(server, cached) {
+                while (back.size > 1) back.removeAt(back.lastIndex)
+                when (index) {
+                    1 -> {
+                        back.add(Library)
+                    }
 
-                        2 -> {
-                            back.add(Search)
-                        }
+                    2 -> {
+                        back.add(Search)
+                    }
 
-                        3 -> {
-                            back.add(Downloads)
-                        }
+                    3 -> {
+                        back.add(Downloads)
+                    }
 
-                        destinations.lastIndex -> {
-                            back.add(SettingsPage)
-                        }
+                    destinations.lastIndex -> {
+                        back.add(SettingsPage)
+                    }
 
-                        else -> {
-                            if (index == 4 &&
-                                homePreferences.showWatchlist
-                            ) {
-                                back.add(Watchlist)
-                            } else if (index != 0) {
-                                openParty()
-                            }
+                    else -> {
+                        if (index == 4 &&
+                            homePreferences.showWatchlist
+                        ) {
+                            back.add(Watchlist)
+                        } else if (index != 0) {
+                            openParty()
                         }
                     }
                 }
@@ -423,11 +415,10 @@ open class LibraryActivity : ComponentActivity() {
                                         app.artworkServer = active
                                         connected = active
                                         lifecycleScope.launch {
+                                            // What an earlier connection couldn't send gets another chance.
+                                            PlaybackProgress.reconnect(active.storageId)
                                             syncBookmarks(applicationContext, active)
-                                            app.downloads(active.storageId).refreshFiles(
-                                                active.storageId,
-                                                active::savedFile,
-                                            )
+                                            app.downloads(active.storageId).refreshFiles(active::savedFile)
                                         }
                                         actions.finish(active)
                                         cached = null
@@ -450,7 +441,6 @@ open class LibraryActivity : ComponentActivity() {
                             HomeRoute(
                                 server,
                                 tabs,
-                                0,
                                 select,
                                 arrival = arrival,
                                 onOpen = { destination -> actions.whenConnected(server, cached) { open(destination) } },
@@ -460,7 +450,7 @@ open class LibraryActivity : ComponentActivity() {
                                             activeParty.play(request.titleId)
                                             openParty()
                                         } else {
-                                            play(Video.Stream(active, request.titleId, home = request))
+                                            app.video = Video.Stream(active, request.titleId, home = request)
                                         }
                                     }
                                 },
@@ -482,7 +472,7 @@ open class LibraryActivity : ComponentActivity() {
                     }
                     entry<Downloads> {
                         DownloadsRoute(downloads, tabs, 3, select, { session.server(storageId).sections() }) {
-                            play(Video.Download(storageId, it, server))
+                            app.video = Video.Download(storageId, it, server)
                         }
                     }
                     if (server != null) {
@@ -556,6 +546,7 @@ open class LibraryActivity : ComponentActivity() {
                                 onDownloadNetworkChange = { downloads.updateNetworkPolicy() },
                                 artwork = app.artwork,
                                 showUpdates = false,
+                                quest = true,
                                 homeSettings = { close -> HomeSettings(homePreferences, close) },
                                 onParty = ::openParty,
                             )
@@ -576,7 +567,7 @@ open class LibraryActivity : ComponentActivity() {
                                         activeParty.play(id, part, details)
                                         openParty()
                                     } else {
-                                        play(Video.Stream(server, id, PlayerStart(part, ms), details))
+                                        app.video = Video.Stream(server, id, PlayerStart(part, ms), details)
                                     }
                                 },
                                 onOpenTitle = { back.add(Details(it.id)) },
@@ -604,7 +595,7 @@ open class LibraryActivity : ComponentActivity() {
                                     } else {
                                         null
                                     },
-                                onPlayExtra = { play(Video.Extra(server, it)) },
+                                onPlayExtra = { app.video = Video.Extra(server, it) },
                             )
                         }
                         entry<Person> { route ->
@@ -620,7 +611,8 @@ open class LibraryActivity : ComponentActivity() {
                                 settings.quality,
                                 open,
                                 onPlay = { id, part, ms, details, _ ->
-                                    play(Video.Stream(server, id, PlayerStart(part, ms), details, group = group.id))
+                                    app.video =
+                                        Video.Stream(server, id, PlayerStart(part, ms), details, group = group.id)
                                 },
                                 advance = advance,
                                 onAdvance = { app.advance = null },

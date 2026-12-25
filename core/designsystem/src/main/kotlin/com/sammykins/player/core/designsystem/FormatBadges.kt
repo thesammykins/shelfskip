@@ -29,14 +29,10 @@ enum class FormatLogo {
     Sd,
     DolbyVision,
     Hdr10,
-    Hlg,
-    Sdr,
     DolbyAtmos,
     DolbyTrueHd,
     DolbyDigitalPlus,
     DolbyDigital,
-    DtsHdMa,
-    Dts,
 }
 
 /**
@@ -92,22 +88,6 @@ fun FormatBadge(
                 Icon(FormatGlyphs.Hdr, contentDescription = "HDR10", Modifier.height(11.dp), tint = tint)
                 Name("10")
             }
-        }
-
-        FormatLogo.Hlg -> {
-            FormatBadge("HLG", modifier)
-        }
-
-        FormatLogo.Sdr -> {
-            FormatBadge("SDR", modifier)
-        }
-
-        FormatLogo.DtsHdMa -> {
-            FormatBadge("DTS-HD MA", modifier)
-        }
-
-        FormatLogo.Dts -> {
-            FormatBadge("DTS", modifier)
         }
     }
 }

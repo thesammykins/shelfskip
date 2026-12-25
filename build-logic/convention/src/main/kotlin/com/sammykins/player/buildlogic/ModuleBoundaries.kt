@@ -41,11 +41,6 @@ private fun violations(
         val project = target.startsWith(":")
         val owner = if (project) null else ownedGroups[target.substringBefore(':')]
         when {
-            // AGP adds dependencies from a module's test variants back to the module itself.
-            project && target == module -> {
-                null
-            }
-
             project && module.startsWith(":feature:") && target.startsWith(":feature:") -> {
                 "$target: a feature never depends on another feature; :app wires navigation between them"
             }

@@ -30,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
+import com.sammykins.player.model.ServerStatus
 
 // One focus owner per scene, as on the D-pad.
 
@@ -38,16 +39,26 @@ private const val TV = "id:tv_1080p"
 /** Stand-in poster colours: warm, cool and green, so the scheme visibly follows the seed. */
 private val PreviewSeeds = listOf(Color(0xFFC4572A), Color(0xFF2A6FC4), Color(0xFF3E8E4F))
 
-private class ProfileProvider : PreviewParameterProvider<DisplayProfile> {
+class ProfileProvider : PreviewParameterProvider<DisplayProfile> {
     override val values = DisplayProfile.entries.asSequence()
 }
 
-private data class PreviewLook(
+data class PreviewScene(
+    val profile: DisplayProfile,
+    val layout: Layout,
+)
+
+class SceneProvider : PreviewParameterProvider<PreviewScene> {
+    override val values =
+        DisplayProfile.entries.asSequence().flatMap { profile -> Layout.entries.map { PreviewScene(profile, it) } }
+}
+
+internal data class PreviewLook(
     val profile: DisplayProfile,
     val theme: PanelTheme,
 )
 
-private class LookProvider : PreviewParameterProvider<PreviewLook> {
+internal class LookProvider : PreviewParameterProvider<PreviewLook> {
     override val values =
         DisplayProfile.entries.asSequence().flatMap { profile ->
             PanelTheme.entries.map { PreviewLook(profile, it) }
@@ -124,7 +135,6 @@ private fun SetupPreview(
         val wall =
             remember {
                 SetupWall().apply {
-                    offer(listOf(List(17) { "$it" }), complete = false, room = 17)
                     offer(listOf(List(17) { "$it" }), complete = true, room = 17)
                     tiles.take(11).forEachIndexed { index, tile ->
                         val image = ImageBitmap(2, 3)
@@ -158,7 +168,7 @@ private fun ServerFocusPreview(
         PlayerBackground {
             Box(Modifier.padding(24.dp)) {
                 val names = mapOf("a" to "Studio 1", "b" to "Studio 2")
-                ServerPicker(ServerFilter(names, "a", {}, listOf("Studio 1 is offline"), {}, false, false))
+                ServerPicker(ServerFilter(names, "a", {}, mapOf("a" to ServerStatus.NotResponding), {}, false, false))
             }
         }
     }
@@ -170,9 +180,10 @@ fun DialogPreview(
     modifier: Modifier = Modifier,
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
+    panelTheme: PanelTheme = PanelTheme.Material,
     content: @Composable () -> Unit,
 ) {
-    PlayerTheme(profile, input = input) {
+    PlayerTheme(profile, input = input, panelTheme = panelTheme) {
         PlayerBackground(modifier) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Popover(content = content) }
         }
@@ -183,15 +194,7 @@ fun DialogPreview(
 @Composable
 private fun MenuFocus(
     @PreviewParameter(LookProvider::class) look: PreviewLook,
-) {
-    PlayerTheme(look.profile, panelTheme = look.theme) {
-        PlayerBackground {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Popover { LanguagesPreview() }
-            }
-        }
-    }
-}
+) = DialogPreview(profile = look.profile, panelTheme = look.theme) { LanguagesPreview() }
 
 @Preview(widthDp = 320, heightDp = 400, fontScale = 1.6f)
 @Preview(widthDp = 1024, heightDp = 700)
@@ -356,12 +359,13 @@ private fun FakeArtwork(seed: Color) {
     )
 }
 
-private val Destinations =
+val PreviewDestinations =
     listOf(
         NavDestination("Home", PlayerIcons.Home),
         NavDestination("Library", PlayerIcons.Library),
         NavDestination("Search", PlayerIcons.Search),
         NavDestination("Downloads", PlayerIcons.Download),
+        NavDestination("Profiles", PlayerIcons.Account),
         NavDestination("Settings", PlayerIcons.Settings),
     )
 
@@ -484,7 +488,7 @@ private fun FormatBadgesPreview(
         PosterTheme(seed = PreviewSeeds[0]) {
             PlayerBackground {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    listOf(FormatLogo.entries.take(8), FormatLogo.entries.drop(8)).forEach { logos ->
+                    listOf(FormatLogo.entries.take(5), FormatLogo.entries.drop(5)).forEach { logos ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             logos.forEach { FormatBadge(it) }
                         }
@@ -559,7 +563,7 @@ private fun HomeShellPreview(
         PosterTheme(seed = PreviewSeeds[0]) {
             val focus = remember { FocusRequester() }
             ScreenShell(
-                destinations = Destinations,
+                destinations = PreviewDestinations,
                 selected = 0,
                 onSelect = {},
                 content = {
@@ -628,21 +632,15 @@ private fun PlayerShellPreview(
     }
 }
 
-private data class RailScene(
-    val look: PreviewLook,
-    val layout: Layout,
-)
-
-private class RailProvider : PreviewParameterProvider<RailScene> {
-    override val values =
-        LookProvider().values.flatMap { look -> listOf(Layout.TonalRail, Layout.Floating).map { RailScene(look, it) } }
+private class RailProvider : PreviewParameterProvider<ShellScene> {
+    override val values = ShellProvider().values.filter { it.layout != Layout.Backdrop }
 }
 
 /** The thin rail with focus in it: icons only, and the focused destination named beside the rail. */
 @Preview(device = TV)
 @Composable
 private fun RailFocusedPreview(
-    @PreviewParameter(RailProvider::class) scene: RailScene,
+    @PreviewParameter(RailProvider::class) scene: ShellScene,
 ) {
     PlayerTheme(
         profile = scene.look.profile,
@@ -653,7 +651,7 @@ private fun RailFocusedPreview(
         PosterTheme(seed = PreviewSeeds[2]) {
             // Nothing else can take focus, so launch focus lands in the rail.
             ScreenShell(
-                destinations = Destinations,
+                destinations = PreviewDestinations,
                 selected = 1,
                 onSelect = {},
                 content = { PlayerText("Library", style = PlayerTheme.type.hero) },

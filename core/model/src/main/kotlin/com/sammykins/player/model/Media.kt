@@ -29,6 +29,9 @@ data class Title(
         listOfNotNull(source?.name, detail?.takeIf { it.isNotEmpty() }).joinToString(" · ")
 }
 
+/** Why a server has nothing on show. */
+enum class ServerStatus { Connecting, NotResponding, NoAccess }
+
 data class CatalogSource(
     val storageId: String,
     val name: String,
@@ -60,7 +63,10 @@ sealed interface TitleKind {
         val showTitleId: String? = null,
         /** Inclusive last episode for a file that spans several episodes. */
         val episodeEnd: Int? = null,
-    ) : TitleKind
+    ) : TitleKind {
+        /** "S1 E2", or null when either number is missing. */
+        val number get() = if (season == null || episode == null) null else "S$season E$episode"
+    }
 
     /** A season, which opens as its show: [showTitleId] is the show's title id. */
     data class Season(
@@ -202,6 +208,15 @@ data class LibrarySection(
 
 enum class Resolution { UHD, FULL_HD, HD, SD, UNKNOWN }
 
+val Resolution?.label get() =
+    when (this) {
+        Resolution.UHD -> "4K"
+        Resolution.FULL_HD -> "1080p"
+        Resolution.HD -> "720p"
+        Resolution.SD -> "SD"
+        else -> null
+    }
+
 data class PlaybackQuality(
     val lowest: Resolution = Resolution.SD,
     val highest: Resolution = Resolution.UHD,
@@ -227,6 +242,15 @@ data class PlaybackQuality(
 }
 
 sealed interface DynamicRange {
+    val label: String
+        get() =
+            when (this) {
+                Hdr10 -> "HDR10"
+                Hlg -> "HLG"
+                is DolbyVision -> "Dolby Vision"
+                Sdr -> "SDR"
+            }
+
     sealed interface Standard : DynamicRange
 
     data object Sdr : Standard
@@ -368,7 +392,7 @@ data class MediaPart(
         placeMs: Long,
     ) = placeMs <= 0 && wholeFile != null && wholeFile == played?.wholeFile
 
-    internal val video get() = tracks.firstNotNullOfOrNull { it as? Track.Video }
+    val video get() = tracks.firstNotNullOfOrNull { it as? Track.Video }
     val is3D get() = serverReports3D || video?.format?.stereo != null
     val hasAudio get() = tracks.any { it is Track.Audio }
     val averageKbps: Int?

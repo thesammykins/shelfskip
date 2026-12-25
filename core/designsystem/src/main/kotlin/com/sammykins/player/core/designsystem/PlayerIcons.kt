@@ -188,6 +188,12 @@ object PlayerIcons {
             "Close player",
             "M18.3,5.71L12,12l6.3,6.29-1.41,1.42L10.59,13.41 4.3,19.71l-1.42,-1.42L9.18,12l-6.3,-6.29L4.3,4.29l6.29,6.3 6.3,-6.3z",
         )
+    val SignOut =
+        icon(
+            "Sign out",
+            "M17,7l-1.41,1.41L18.17,11H8v2h10.17l-2.58,2.58L17,17l5,-5z" +
+                "M4,5h8V3H4c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h8v-2H4V5z",
+        )
     val Shuffle =
         icon(
             "Shuffle",
@@ -375,7 +381,6 @@ object PlayerIcons {
             "Posters",
             "M17,3H7c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM17,19H7V5h10v14z",
         )
-    val Added = icon("Recently added", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
     val Released =
         icon(
             "Recently released",

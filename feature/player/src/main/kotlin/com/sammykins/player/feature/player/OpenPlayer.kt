@@ -46,6 +46,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
+import com.sammykins.player.model.label
 import com.sammykins.player.playback.CastRelay
 import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
@@ -62,6 +63,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 
 internal val MediaPart.fileVideo get() = tracks.filterIsInstance<Track.Video>().singleOrNull()?.format
@@ -91,15 +93,6 @@ internal fun PlexServer.stream(part: MediaPart): Original.Stream =
         rest = part.rest.map(::stream),
     )
 
-internal val Resolution?.label get() =
-    when (this) {
-        Resolution.UHD -> "4K"
-        Resolution.FULL_HD -> "1080p"
-        Resolution.HD -> "720p"
-        Resolution.SD -> "SD"
-        else -> null
-    }
-
 internal fun PlexServer.castQualities(
     details: TitleDetails,
     original: MediaPart,
@@ -119,6 +112,7 @@ internal fun castQualities(
     open: (MediaPart, String?, Inet4Address) -> CastStream,
 ): List<CastQuality> =
     buildList {
+        val duration = original.durationMs ?: details.title.durationMs
         val direct = CastDelivery.forPart(original, audio, subtitle)
         val lower = CastDelivery.forPart(original, audio, subtitle, StreamLimit.HD)
         val versions =
@@ -141,16 +135,19 @@ internal fun castQualities(
                     "video/webm" -> CastQuality.Format.WebM
                     else -> CastQuality.Format.Unsupported
                 }
-            val sameEdition =
-                file.edition
-                    .orEmpty()
-                    .trim()
-                    .equals(original.edition.orEmpty().trim(), true)
+            val samePicture =
+                part.is3D == original.is3D && part.fileVideo?.stereo == original.fileVideo?.stereo &&
+                    part.durationMs?.let { abs(it - duration) <= 2000 } == true
+            val sameEdition = file.sameEdition(original)
             // A file relay sends one file, and can't select a particular soundtrack or turn subtitles on.
             val needsConversion =
                 file.rest.isNotEmpty() || subtitle != null ||
                     (audio != null && (file.audioId(audio) == null || file.tracks.count { it is Track.Audio } > 1))
-            if (!current && (!sameEdition || format == CastQuality.Format.Unsupported || needsConversion)) continue
+            if (!current &&
+                (!samePicture || !sameEdition || format == CastQuality.Format.Unsupported || needsConversion)
+            ) {
+                continue
+            }
             if (format == CastQuality.Format.Unsupported || needsConversion) {
                 val container = version.container?.uppercase() ?: "Unknown format"
                 val reason =
@@ -166,20 +163,12 @@ internal fun castQualities(
             val track = file.tracks.filterIsInstance<Track.Video>().singleOrNull()
             val video = track?.format
             val resolution = video?.resolution.label
-            val range =
-                when (video?.range) {
-                    DynamicRange.Hdr10 -> "HDR10"
-                    DynamicRange.Hlg -> "HLG"
-                    is DynamicRange.DolbyVision -> "Dolby Vision"
-                    DynamicRange.Sdr -> "SDR"
-                    else -> null
-                }
             val label = if (current) "Original" else resolution ?: "Other version"
             val info =
                 listOfNotNull(
                     resolution.takeIf { current },
                     track?.codec?.uppercase(),
-                    range,
+                    video?.range?.label,
                     file.bitrateKbps?.let { "$it kbps" },
                     "Compatibility unknown".takeIf { video?.resolution == Resolution.UHD },
                 ).joinToString(" · ")
@@ -192,6 +181,12 @@ internal fun castQualities(
         }
         add(lower.choice(relay))
     }
+
+internal fun MediaPart.sameEdition(other: MediaPart) =
+    edition.orEmpty().trim().equals(other.edition.orEmpty().trim(), true)
+
+private fun TitleDetails.hasOtherVersion(partId: String) =
+    versions.any { version -> version.parts.singleOrNull()?.let { it.id != partId } == true }
 
 private fun Download.localTitle(saved: OfflineTitle = offlineTitle()): Title {
     val kind =
@@ -223,11 +218,7 @@ private fun Download.startMs(
 
 /** The info shelf's line: year, rating, and the file's resolution, HDR type with its Dolby Vision profile, and audio. */
 internal fun TitleDetails.facts(part: MediaPart): List<String> {
-    val video =
-        part.tracks
-            .filterIsInstance<Track.Video>()
-            .firstOrNull()
-            ?.format
+    val video = part.video?.format
     val audio = part.tracks.filterIsInstance<Track.Audio>().firstOrNull()
     return listOfNotNull(
         year?.toString(),
@@ -562,8 +553,10 @@ fun OpenPlayer(
                                 saved.originalLanguage(),
                                 known.hasAudio,
                             )
-                        val title = requireNotNull(resume ?: resolved).owner(known)
-                        Source(title, original, selection, downloadBytes = saved.size, played = known)
+                        val details = requireNotNull(resume ?: resolved)
+                        otherVersions = details.hasOtherVersion(selectedId)
+                        facts = details.facts(known)
+                        Source(details.owner(known), original, selection, downloadBytes = saved.size, played = known)
                     } else {
                         val reused =
                             resolved?.takeIf { known ->
@@ -574,10 +567,7 @@ fun OpenPlayer(
                             Log.d("PlayerMonitor", if (reused == null) "handoff-miss" else "handoff-hit")
                         }
                         val details = resume ?: reused ?: server.resolveTitle(titleId, selection.guid)
-                        otherVersions =
-                            details.versions.any { candidate ->
-                                candidate.parts.singleOrNull()?.let { it.id != selectedId } == true
-                            }
+                        otherVersions = details.hasOtherVersion(selectedId)
                         val version =
                             details.versions.singleOrNull { it.parts.singleOrNull()?.id == selectedId }
                                 ?: details.versions.singleOrNull { candidate ->
@@ -659,10 +649,7 @@ fun OpenPlayer(
                             next.titleId,
                             next.partId,
                             next.startMs,
-                            nextDetails?.takeIf {
-                                it.title.id ==
-                                    next.title.id
-                            },
+                            nextDetails,
                         )
                     },
                 )

@@ -371,7 +371,9 @@ private class AirPlay(
                     e,
                 )
             } finally {
-                if (connected !== session) connected?.close()
+                val left = connected?.takeIf { it !== session }
+                // A receiver that was told to load can start playing after this sender has gone.
+                if (stage == Stage.Load) left?.let { ending = endings.launch { it.end() } } else left?.close()
                 if (opened !== relay) opened?.close()
             }
         }

@@ -31,6 +31,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
@@ -73,6 +75,9 @@ internal val LocalRowBleed = staticCompositionLocalOf { 0.dp }
 internal val LocalPlaybackActive = staticCompositionLocalOf { false }
 private val LocalFeedback = staticCompositionLocalOf<Feedback> { error("Feedback requires PlayerTheme") }
 internal val LocalMotion = staticCompositionLocalOf { true }
+
+/** The outline a [RowGroup] gives the [WideRow] inside it. */
+internal val LocalRowShape = staticCompositionLocalOf<Shape?> { null }
 
 /** Whether requests here fill Home, whose artwork the "Home only" choice still saves. */
 internal val LocalHomeArtwork = staticCompositionLocalOf { false }
@@ -323,7 +328,6 @@ fun PlayerText(
     color: Color = Color.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     marquee: Boolean = false,
-    minLines: Int = 1,
     /** Whether the text was cut short. A [marquee] never is. */
     onOverflow: ((Boolean) -> Unit)? = null,
 ) {
@@ -345,13 +349,10 @@ fun PlayerText(
         style = style,
         color = color.takeOrElse { LocalContentColor.current },
         maxLines = if (marquee) 1 else maxLines,
-        minLines = if (marquee) 1 else minLines,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
         onTextLayout = { layout -> if (!marquee) onOverflow?.invoke(layout.hasVisualOverflow) },
     )
 }
-
-private inline fun Color.takeOrElse(block: () -> Color) = if (this == Color.Unspecified) block() else this
 
 /** Fills the screen with the theme's background. */
 @Composable

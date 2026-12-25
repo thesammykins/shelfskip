@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -229,10 +230,6 @@ private fun CastChoices(
                 "Connecting to ${state.name}…"
             }
 
-            Failure.Unsupported, Failure.Conversion -> {
-                "Can’t cast this file"
-            }
-
             Failure.Network -> {
                 "Can’t reach the TV"
             }
@@ -274,7 +271,7 @@ private fun CastChoices(
             state is CastState.Choosing -> {
                 if (state.devices.isEmpty()) Loading()
                 state.devices.forEach {
-                    ChoiceRow(it.name, it.protocol.label, false, { pick(it) })
+                    ChoiceRow(it.name, it.protocol.label, false, { pick(it) }, icon = PlayerIcons.Cast)
                 }
                 // Under the rows' names, and only once a row is there: an empty search says it in its own words.
                 if (ownerOnly.isNotEmpty() && state.devices.isNotEmpty()) {
@@ -288,10 +285,6 @@ private fun CastChoices(
 
             state is CastState.Connecting -> {
                 Loading()
-            }
-
-            state == Failure.Unsupported || state == Failure.Conversion -> {
-                PlayerText("Try another quality or keep watching on this device.")
             }
 
             state == Failure.Permission -> {
@@ -316,16 +309,15 @@ private fun CastChoices(
         }
         // A receiver taking no codes refuses the next try too, so that one offers only the way back.
         if (empty || (state is Failure && state != Failure.Busy)) {
-            val retryLabel =
-                when {
-                    empty -> "Search again"
-                    state == Failure.Unsupported || state == Failure.Conversion -> "Choose another receiver"
-                    else -> "Try again"
-                }
+            val retryLabel = if (empty) "Search again" else "Try again"
             PlayerButton(ButtonAction(retryLabel, retry, primary = true), Modifier.fillMaxWidth())
         }
         val label = if (state is Failure || empty) "Back to player" else "Cancel"
-        PlayerButton(ButtonAction(label, cancel, primary = state == Failure.Busy), Modifier.fillMaxWidth())
+        val quiet = state is CastState.Choosing && !empty
+        PlayerButton(
+            ButtonAction(label, cancel, primary = state == Failure.Busy),
+            if (quiet) Modifier else Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -526,9 +518,11 @@ private fun CastMenu(
     cancel: () -> Unit,
 ) {
     DialogPanel(device, Modifier.width(IntrinsicSize.Max)) {
-        PlayerButton(ButtonAction("Play here", here, primary = true), Modifier.fillMaxWidth())
-        PlayerButton(ButtonAction("Stop casting", stop), Modifier.fillMaxWidth())
-        PlayerButton(ButtonAction("Cancel", cancel), Modifier.fillMaxWidth())
+        Column {
+            ChoiceRow("Play here", null, false, here, icon = PlayerIcons.Play)
+            ChoiceRow("Stop casting", null, false, stop, icon = PlayerIcons.ClosePlayer)
+        }
+        PlayerButton(ButtonAction("Cancel", cancel))
     }
 }
 
@@ -565,7 +559,7 @@ private class CastExamples : PreviewParameterProvider<CastState> {
             CastState.Choosing(receivers.drop(1), false, listOf("MacBook Pro", "Mac mini", "Studio Mac")),
             CastState.Choosing(emptyList(), false, listOf("Office Mac")),
             CastState.Connecting("Living room"),
-            *Failure.entries.toTypedArray(),
+            *(Failure.entries - setOf(Failure.Unsupported, Failure.Conversion)).toTypedArray(),
         )
 }
 
@@ -665,7 +659,7 @@ private fun CastSwitchPreview() {
     ) { QualityChoices(CastTarget(livingRoom), examples, examples.last(), null, {}, {}) }
 }
 
-private class CastDisplays : PreviewParameterProvider<Pair<DisplayProfile, Layout>> {
+internal class CastDisplays : PreviewParameterProvider<Pair<DisplayProfile, Layout>> {
     override val values =
         DisplayProfile.entries.asSequence().flatMap { profile ->
             Layout.entries.map { profile to it }

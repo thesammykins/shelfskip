@@ -79,14 +79,7 @@ fun Jellyfin.convertedDownload(
         object : FilterInputStream(response.body.byteStream()) {
             override fun close() {
                 super.close()
-                val stop = url("Videos/ActiveEncodings", "deviceId" to device, "playSessionId" to session)
-                val request =
-                    Request
-                        .Builder()
-                        .url(stop)
-                        .delete()
-                        .build()
-                calls.newCall(request).execute().close()
+                send("DELETE", "Videos/ActiveEncodings", "deviceId" to device, "playSessionId" to session)
             }
         }
     val subtitles = source.rows("MediaStreams").sidecars()

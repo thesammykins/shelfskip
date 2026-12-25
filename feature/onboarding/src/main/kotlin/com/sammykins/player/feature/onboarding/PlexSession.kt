@@ -165,26 +165,20 @@ class PlexSession(
     @Synchronized
     fun server(identifier: String): PlexServer {
         val scope = PlexScope.read(identifier) ?: throw PlexSignInRequired()
-        val preferred = saved() ?: throw PlexSignInRequired()
+        if (saved() == null) throw PlexSignInRequired()
         val owner = account() ?: throw PlexSignInRequired()
-        val users = home.users()
+        val member =
+            home.users().singleOrNull { home.memberId(it) == scope.member }
+                ?: throw PlexSignInRequired()
+        directory?.server(scope)?.let { return it }
         val account =
-            if (!home.hasLinkedViewer && users.isEmpty() && preferred.identifier == identifier) {
-                // Installations predating Home have only one known machine and no member list.
-                owner
-            } else {
-                val member =
-                    users.singleOrNull { home.memberId(it) == scope.member }
+            home.restore(member, owner)
+                ?: if (member.requiresPin) {
+                    throw PlexSignInRequired()
+                } else {
+                    owner.switchUser(member, null)
                         ?: throw PlexSignInRequired()
-                directory?.server(scope)?.let { return it }
-                home.restore(member, owner)
-                    ?: if (member.requiresPin) {
-                        throw PlexSignInRequired()
-                    } else {
-                        owner.switchUser(member, null)
-                            ?: throw PlexSignInRequired()
-                    }
-            }
+                }
         val choice =
             account.servers().singleOrNull { it.identifier == scope.machine }
                 ?: throw PlexSignInRequired()

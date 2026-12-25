@@ -4,11 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
-import com.sammykins.player.core.designsystem.NavDestination
-import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PreviewDestinations
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.model.CatalogSource
+import com.sammykins.player.model.ServerStatus
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 
@@ -34,14 +34,7 @@ private fun SearchPreview(
     PlayerTheme(profile = profile, input = input) {
         SearchScreen(
             state,
-            listOf(
-                NavDestination("Home", PlayerIcons.Home),
-                NavDestination("Library", PlayerIcons.Library),
-                NavDestination("Search", PlayerIcons.Search),
-                NavDestination("Downloads", PlayerIcons.Download),
-                NavDestination("Profiles", PlayerIcons.Account),
-                NavDestination("Settings", PlayerIcons.Settings),
-            ),
+            PreviewDestinations,
             selected = 2,
             onSelect = {},
             editing = editing,
@@ -65,7 +58,7 @@ private fun SharedSearchPreview() {
     SearchPreview(
         sampleResults.copy(titles = machines.map { (id, name) -> title.copy(source = CatalogSource(id, name)) }),
         input = Input.Touch,
-        servers = ServerFilter(machines, null, {}, emptyList(), {}, true, false),
+        servers = ServerFilter(machines, null, {}, emptyMap(), {}, true, false),
     )
 }
 
@@ -79,7 +72,7 @@ private fun PartialSearchPreview() =
                 mapOf("a" to "Studio", "b" to "Loft"),
                 null,
                 {},
-                listOf("Studio is offline"),
+                mapOf("a" to ServerStatus.NotResponding),
                 {},
                 true,
                 false,

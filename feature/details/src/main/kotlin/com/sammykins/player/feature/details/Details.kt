@@ -2,9 +2,7 @@ package com.sammykins.player.feature.details
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,7 +37,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,15 +47,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -69,7 +60,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -83,6 +73,7 @@ import coil3.compose.AsyncImage
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.ButtonGroup
 import com.sammykins.player.core.designsystem.ButtonHeight
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.Cue
@@ -109,6 +100,7 @@ import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.PrefetchShelves
+import com.sammykins.player.core.designsystem.ProfileProvider
 import com.sammykins.player.core.designsystem.QualityChips
 import com.sammykins.player.core.designsystem.ResumeLine
 import com.sammykins.player.core.designsystem.SaveDialog
@@ -117,11 +109,13 @@ import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WatchedDialog
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.detailInset
 import com.sammykins.player.core.designsystem.fadeWhenReady
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.rememberPosterImage
+import com.sammykins.player.core.designsystem.remoteScroll
 import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.time
@@ -149,7 +143,9 @@ import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.VideoFormat
+import com.sammykins.player.model.duration
 import com.sammykins.player.model.gigabytes
+import com.sammykins.player.model.label
 import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.playback.LanguagePreferences
 import com.sammykins.player.playback.SeriesAudio
@@ -368,9 +364,9 @@ internal class DetailsModel(
     /**
      * The episode a show offers, like Plex's On Deck: the one most recently viewed while it is still in
      * progress, else the first unwatched regular episode numbered after it, crossing into the next unfinished
-     * season, and past an episode that is the file just finished. Specials come up only when one is in progress.
-     * A show never started, or finished, offers its first regular episode. Reads the last viewed episode and at
-     * most two seasons, never the whole series.
+     * season, and past an episode that is the file just finished. After the finale, that is the first episode still
+     * unwatched. Specials come up only when one is in progress. A show never started, or finished, offers its first
+     * regular episode. Reads the last viewed episode and usually at most two seasons, never the whole series.
      * Plex's own On Deck is not used: it drops shows untouched for a few weeks, which Bobaflix showed.
      */
     private suspend fun upNext(
@@ -403,14 +399,16 @@ internal class DetailsModel(
                             !it.watched && (last == null || !server.repeats(last, it))
                     }?.let { return@withContext UpNext(from, episodes, it) }
                 if (last == null) return@withContext UpNext(from, episodes, episodes.firstOrNull())
-                // The rest of this season is watched or missing: the next season not yet finished.
-                val later = regular.firstOrNull { it > from && !seasons[it].watched }
-                if (later == null) {
-                    val opening = if (from == first) episodes else server.children(seasons[first].id)
-                    return@withContext UpNext(first, opening, opening.firstOrNull())
+                // The rest of this season is watched or missing: the next season not yet finished, else what was skipped.
+                val unfinished = regular.filter { !seasons[it].watched }
+                for (season in unfinished.filter { it > from } + unfinished.filter { it <= from }) {
+                    val listed = if (season == from) episodes else server.children(seasons[season].id)
+                    listed
+                        .firstOrNull { !it.watched && !server.repeats(last, it) }
+                        ?.let { return@withContext UpNext(season, listed, it) }
                 }
-                val next = server.children(seasons[later].id)
-                UpNext(later, next, next.firstOrNull { !it.watched } ?: next.firstOrNull())
+                val opening = if (from == first) episodes else server.children(seasons[first].id)
+                UpNext(first, opening, opening.firstOrNull())
             }
         } catch (e: CancellationException) {
             throw e
@@ -431,7 +429,6 @@ internal class DetailsModel(
     ) {
         val ready = state as? DetailsState.Ready ?: return
         val season = ready.seasons.getOrNull(index) ?: return
-        seasonJob?.cancel()
         if (loaded != null) {
             state = ready.copy(season = index, episodes = loaded)
             return
@@ -501,36 +498,20 @@ private fun badgeLogo(name: String): FormatLogo? =
         "720p" -> FormatLogo.Hd
         "SD" -> FormatLogo.Sd
         "HDR10" -> FormatLogo.Hdr10
-        "HLG" -> FormatLogo.Hlg
         "Dolby Vision" -> FormatLogo.DolbyVision
-        "SDR" -> FormatLogo.Sdr
         "Dolby Atmos" -> FormatLogo.DolbyAtmos
-        "DTS-HD MA" -> FormatLogo.DtsHdMa
         "TrueHD" -> FormatLogo.DolbyTrueHd
         "Dolby Digital+" -> FormatLogo.DolbyDigitalPlus
         "Dolby Digital" -> FormatLogo.DolbyDigital
-        "DTS" -> FormatLogo.Dts
         else -> null
     }
 
 private fun MediaPart.badges(): List<String> {
-    val video = tracks.filterIsInstance<Track.Video>().firstOrNull()?.format
+    val video = video?.format
     val audio = tracks.filterIsInstance<Track.Audio>().firstOrNull()
     return listOfNotNull(
-        when (video?.resolution) {
-            Resolution.UHD -> "4K"
-            Resolution.FULL_HD -> "1080p"
-            Resolution.HD -> "720p"
-            Resolution.SD -> "SD"
-            else -> null
-        },
-        when (video?.range) {
-            DynamicRange.Hdr10 -> "HDR10"
-            DynamicRange.Hlg -> "HLG"
-            is DynamicRange.DolbyVision -> "Dolby Vision"
-            DynamicRange.Sdr -> "SDR"
-            null -> null
-        },
+        video?.resolution.label,
+        video?.range?.label,
         audio?.run {
             when {
                 format.atmos -> {
@@ -665,21 +646,10 @@ fun DetailsRoute(
                 downloadQuality,
                 ::downloadState,
                 model::download,
-                {
-                    _,
-                    part,
-                    offset,
-                    ->
+                { part, offset ->
                     onPlay(part.titleId ?: titleId, part.id, offset, (model.state as? DetailsState.Ready)?.details)
                 },
-                { part ->
-                    part.tracks
-                        .filterIsInstance<Track.Video>()
-                        .firstOrNull()
-                        ?.let {
-                            context.screenOutput(it.format)
-                        }.orEmpty()
-                },
+                { part -> part.video?.let { context.screenOutput(it.format) }.orEmpty() },
                 info,
                 { info = it },
                 serverId,
@@ -776,7 +746,7 @@ internal fun DetailsScreen(
     downloadQuality: DownloadQuality,
     downloadState: (MediaPart, DownloadQuality) -> DownloadState?,
     onDownload: (Title, MediaPart, DownloadQuality) -> Unit,
-    onPlay: (Title, MediaPart, Long) -> Unit,
+    onPlay: (MediaPart, Long) -> Unit,
     screenOutput: (MediaPart) -> String,
     info: Boolean,
     showInfo: (Boolean) -> Unit,
@@ -795,7 +765,6 @@ internal fun DetailsScreen(
     onLibraries: (() -> Unit)? = null,
     /** The server's playlists and collections. Null while offline. */
     groups: GroupEditor? = null,
-    allowDownload: Boolean = true,
     /** The files this viewer may save. Null when they may save any. */
     originals: List<MediaPart>? = null,
     /** Whether the server makes smaller copies, so there is a quality to choose. */
@@ -850,13 +819,15 @@ internal fun DetailsScreen(
                 }
 
                 DetailsState.Failed -> {
-                    Column {
-                        PlayerText("Couldn’t load this title")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlayerButton(back)
-                            PlayerButton(ButtonAction("Retry", retry))
-                        }
-                    }
+                    CatalogStatus(
+                        "Couldn’t load this title",
+                        PlayerIcons.Offline,
+                        actions =
+                            listOf(
+                                ButtonAction("Try again", retry, primary = true),
+                                ButtonAction("Go back", onBack),
+                            ),
+                    )
                 }
 
                 is DetailsState.Ready -> {
@@ -879,12 +850,12 @@ internal fun DetailsScreen(
                                     }
 
                                     VersionAction.StartOver -> {
-                                        onPlay(title, choice, 0)
+                                        onPlay(choice, 0)
                                     }
 
                                     VersionAction.Play -> {
                                         val place = cut.offsetMs.coerceIn(0, cut.durationMs.coerceAtLeast(0))
-                                        onPlay(title, choice, place)
+                                        onPlay(choice, place)
                                     }
 
                                     VersionAction.Together -> {
@@ -939,7 +910,7 @@ internal fun DetailsScreen(
                                         if (preferred == null) {
                                             picker = VersionAction.StartOver
                                         } else {
-                                            onPlay(title, preferred, 0)
+                                            onPlay(preferred, 0)
                                         }
                                     }
                                     add(ButtonAction("Start over", restart, PlayerIcons.StartOver))
@@ -986,12 +957,12 @@ internal fun DetailsScreen(
                             if (loading) return@buildList
                             // A show plays its up-next episode, named so the viewer knows which.
                             val next = page.upNext.takeIf { show }
-                            val number = next?.kind as? TitleKind.Episode
-                            if (next != null && number?.season != null && number.episode != null) {
+                            val number = (next?.kind as? TitleKind.Episode)?.number
+                            if (next != null && number != null) {
                                 val label = if (next.offsetMs > 0) "Resume" else "Play"
                                 add(
                                     ButtonAction(
-                                        "$label S${number.season} E${number.episode}",
+                                        "$label $number",
                                         { episodes.play(next) },
                                         PlayerIcons.Play,
                                         primary = true,
@@ -1006,7 +977,7 @@ internal fun DetailsScreen(
                                             if (preferred == null) {
                                                 picker = VersionAction.Play
                                             } else {
-                                                onPlay(title, preferred, offset)
+                                                onPlay(preferred, offset)
                                             }
                                         },
                                         PlayerIcons.Play,
@@ -1022,7 +993,7 @@ internal fun DetailsScreen(
                                 }
                             val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
-                            if (source != null && allowDownload) {
+                            if (source != null) {
                                 if ((originals ?: versions).size > 1) {
                                     add(
                                         ButtonAction(
@@ -1096,12 +1067,7 @@ internal fun DetailsScreen(
                                 ),
                             )
                             if (onTogether != null && shared != null) {
-                                val suffix =
-                                    if (number?.season != null && number.episode != null) {
-                                        " S${number.season} E${number.episode}"
-                                    } else {
-                                        ""
-                                    }
+                                val suffix = number?.let { " $it" }.orEmpty()
                                 // The touch toolbar pins Play at the trailing edge.
                                 add(
                                     if (touch()) size else afterPlay,
@@ -1320,7 +1286,7 @@ private fun ShowLink(
 private val TitleKind.Episode.showLabel get() =
     listOfNotNull(
         show.takeIf(String::isNotBlank),
-        season?.let { season -> episode?.let { "S$season E$it" } },
+        number,
     ).joinToString(" · ")
 
 @Composable
@@ -1459,7 +1425,6 @@ private fun MediaInfo(
 ) {
     BackHandler(onBack = PlayerTheme.feedback.action(Cue.Back, close))
     val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     Panel {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1494,18 +1459,7 @@ private fun MediaInfo(
             }
             PlayerButton(
                 ButtonAction("Done", close, cue = Cue.Back),
-                Modifier.focusRequester(focus).onPreviewKeyEvent {
-                    val direction =
-                        when (it.key) {
-                            Key.DirectionDown -> 1
-                            Key.DirectionUp -> if (scroll.canScrollBackward) -1 else return@onPreviewKeyEvent false
-                            else -> return@onPreviewKeyEvent false
-                        }
-                    if (it.type == KeyEventType.KeyDown) {
-                        scope.launch { scroll.scrollBy(direction * scroll.viewportSize / 2f) }
-                    }
-                    true
-                },
+                Modifier.focusRequester(focus).remoteScroll(scroll),
             )
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
@@ -1514,18 +1468,12 @@ private fun MediaInfo(
 
 private fun facts(details: TitleDetails): List<String> {
     val title = details.title
-    val year =
-        details.year ?: (title.kind as? TitleKind.Movie)?.year ?: (title.kind as? TitleKind.Show)?.year
+    val year = details.year ?: title.year
     // With no cut chosen yet, no one length is the film's.
     val length = title.durationMs.takeIf { title.kind !is TitleKind.Show && it > 0 && details.resumed != null }
     val runtime = length?.let(::duration)
     val status = "Watched".takeIf { title.watched }
     return listOfNotNull(year?.toString(), details.contentRating, runtime, status) + details.genres.take(3)
-}
-
-private fun duration(ms: Long): String {
-    val minutes = ms / 60_000
-    return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 }
 
 /** Facts about the title and its file, each a label and a value. */
@@ -1534,12 +1482,7 @@ private fun about(
     part: MediaPart?,
     screenOutput: (MediaPart) -> String,
 ): List<Pair<String, String>> {
-    val video =
-        part
-            ?.tracks
-            ?.filterIsInstance<Track.Video>()
-            ?.firstOrNull()
-            ?.format
+    val video = part?.video?.format
     return listOfNotNull(
         details.studios.firstOrNull()?.let { "Studio" to it },
         video?.let {
@@ -1579,14 +1522,14 @@ private fun TouchSeasons(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val season = state.seasons.getOrNull(state.season)
-        if (season == null || (actions.mark == null && actions.save == null)) {
+        if (season == null) {
             SeasonRow(state, actions)
         } else {
             val button = remember { FocusRequester() }
             var menu by rememberSaveable(season.id) { mutableStateOf(false) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // Leave room for the selected chip and a glimpse of the next, even with large text.
-                val menuWidth = if (state.seasons.size > 1) (maxWidth - 88.dp).coerceAtLeast(48.dp) else maxWidth
+                val menuWidth = if (state.seasons.size > 1) 48.dp else maxWidth
                 val compact = maxWidth < 280.dp * LocalDensity.current.fontScale
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1595,7 +1538,8 @@ private fun TouchSeasons(
                     if (state.seasons.size > 1) SeasonRow(state, actions, Modifier.weight(1f), compact = compact)
                     ToolbarButton(
                         PlayerIcons.More,
-                        season.name,
+                        // The selected chip already names the season.
+                        season.name.takeIf { state.seasons.size == 1 },
                         { menu = true },
                         Modifier
                             .focusRequester(button)
@@ -1631,10 +1575,8 @@ private fun SeasonActions(
 ) {
     val choices =
         buildList {
-            actions.mark?.let { mark ->
-                val status = if (season.watched) "unwatched" else "watched"
-                add(ButtonAction("Mark ${season.name} $status", { mark(season) }, season.watchIcon, cue = Cue.Open))
-            }
+            val status = if (season.watched) "unwatched" else "watched"
+            add(ButtonAction("Mark ${season.name} $status", { actions.mark(season) }, season.watchIcon, cue = Cue.Open))
             actions.save?.let { save ->
                 add(ButtonAction("Download ${season.name}", save, PlayerIcons.Download, cue = Cue.Open))
             }
@@ -1669,7 +1611,12 @@ private fun SeasonRow(
         state = row,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        contentPadding = PaddingValues(vertical = if (touch()) 0.dp else 8.dp),
+        contentPadding =
+            if (touch()) {
+                PaddingValues()
+            } else {
+                PaddingValues(start = detailInset, end = 12.dp, top = 8.dp, bottom = 8.dp)
+            },
     ) {
         if (state.seasons.size > 1 || actions.save == null) {
             itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
@@ -1693,7 +1640,7 @@ private fun SeasonRow(
             }
         }
         if (fallback == null) return@LazyRow
-        if (actions.mark != null) item(key = "mark") { SeasonWatchButton(state, actions) }
+        item(key = "mark") { SeasonWatchButton(state, actions) }
         if (actions.save != null) {
             item(key = "download") {
                 ToolbarButton(
@@ -1780,7 +1727,7 @@ private fun SeasonWatchButton(
 ) {
     val season = state.seasons.getOrNull(state.season) ?: return
     ToolbarButton(season.watchIcon, if (season.watched) "Mark season unwatched" else "Mark season watched", {
-        actions.mark?.invoke(season)
+        actions.mark(season)
     })
 }
 
@@ -1807,8 +1754,8 @@ internal class Episodes(
     val play: (Title) -> Unit = {},
     val still: (Title) -> String? = { null },
     val returnTo: String? = null,
-    val mark: ((Title) -> Unit)? = {},
-    /** Saves the chosen season, or every season when true. */
+    val mark: (Title) -> Unit = {},
+    /** Saves the chosen season. Null where this viewer may not. */
     val save: (() -> Unit)? = {},
     /** Opens the show an episode belongs to. */
     val openShow: (Destination.Details) -> Unit = {},
@@ -2001,7 +1948,7 @@ private fun EpisodePicker(
                     modifier = Modifier.fillMaxWidth().frostedEdges(row),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     // Room for the focus lift and glow, which would otherwise be clipped.
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(start = detailInset, end = 12.dp, top = 14.dp, bottom = 14.dp),
                 ) {
                     itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
                         // The next row may be entirely below the viewport, outside spatial focus search.
@@ -2105,7 +2052,7 @@ private fun Example(
     preview: Title? = null,
 ) = PlayerTheme(profile, input = input) {
     DetailsScreen(state, {
-    }, PlaybackQuality(), DownloadQuality.Original, { _, _ -> null }, { _, _, _ -> }, { _, _, _ -> }, {
+    }, PlaybackQuality(), DownloadQuality.Original, { _, _ -> null }, { _, _, _ -> }, { _, _ -> }, {
         "1080p SDR on this screen"
     }, info, {}, serverId = "preview", watchlist = membership.action {}, onTogether = {}, preview = preview, rows = {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -2200,7 +2147,6 @@ private val movieExample =
             example.details.copy(
                 title =
                     example.details.title.copy(
-                        kind = TitleKind.Movie(2024),
                         summary =
                             "Two climbers cross the pass before winter closes the last road home. With one rope, a " +
                                 "borrowed map and a promise made to a dying guide, they push into the storm that has " +
@@ -2275,14 +2221,10 @@ private val episodeExample =
             ),
     )
 
-private class SeriesProfiles : PreviewParameterProvider<DisplayProfile> {
-    override val values = DisplayProfile.entries.asSequence()
-}
-
 @Preview(widthDp = 640, heightDp = 420)
 @Composable
 private fun SeriesActionsPreview(
-    @PreviewParameter(SeriesProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = DialogPreview(profile = profile) {
     MoreActions(
         "Harbour Lights",
@@ -2299,7 +2241,7 @@ private fun SeriesActionsPreview(
 @Preview(widthDp = 540, heightDp = 480)
 @Composable
 private fun SeriesLanguagePreview(
-    @PreviewParameter(SeriesProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = DialogPreview(profile = profile) {
     SeriesLanguageMenu(SeriesAudio.Original) {}
 }
@@ -2483,7 +2425,7 @@ private fun SeasonControlsPhone() =
                 TouchSeasons(showExample, Episodes())
                 TouchSeasons(showExample.copy(seasons = tenSeasons, season = 9), Episodes())
                 TouchSeasons(showExample.copy(seasons = showExample.seasons.take(1), season = 0), Episodes())
-                TouchSeasons(showExample, Episodes(mark = null, save = null))
+                TouchSeasons(showExample, Episodes(save = null))
             }
         }
     }

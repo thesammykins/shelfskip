@@ -4,11 +4,15 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,9 +38,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.CatalogMessage
 import com.sammykins.player.core.designsystem.CatalogQueryField
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerButton
@@ -46,6 +53,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterGrid
 import com.sammykins.player.core.designsystem.ServerFilter
+import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
@@ -405,7 +413,19 @@ internal fun SearchScreen(
         bitmap,
         servers = servers,
     ) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // With nothing typed, the field is the page. It moves up for the keyboard and the results.
+        val stage = state == SearchState.Prompt && !editing && !touch()
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = if (stage) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(if (stage) 20.dp else 10.dp),
+        ) {
+            val drop by animateDpAsState(
+                if (stage) 96.dp else 0.dp,
+                PlayerTheme.defaultSpatial(),
+                label = "Search field",
+            )
+            if (drop > 0.dp) Spacer(Modifier.height(drop))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CatalogQueryField(
                     query = state.query,
@@ -419,6 +439,7 @@ internal fun SearchScreen(
                     },
                     focusRequester = queryField,
                     modifier = Modifier.weight(1f, fill = false),
+                    maxWidth = if (stage) 560.dp else 400.dp,
                 )
                 if (voice != null) {
                     PlayerButton(ButtonAction("Voice search", { voice() }, PlayerIcons.Mic, iconOnly = true))
@@ -452,25 +473,39 @@ internal fun SearchScreen(
             when (state) {
                 SearchState.Prompt -> {
                     if (recent.isNotEmpty()) {
-                        PlayerText("Recent searches", style = PlayerTheme.type.shelf)
-                        recent.forEach { query ->
-                            PlayerButton(ButtonAction(query, { onQuery(query) }, PlayerIcons.Clock))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            recent.forEach { query ->
+                                FilterChip(query, false, { onQuery(query) }, icon = PlayerIcons.Clock)
+                            }
                         }
                     }
                     describe()
                 }
 
                 is SearchState.Loading -> {
-                    Loading(Modifier.padding(top = 16.dp))
+                    CatalogLoading()
                 }
 
                 is SearchState.Empty -> {
-                    CatalogMessage("No matches found.")
-                    describe()
+                    val describeIt = onDescribe?.let { ButtonAction("Describe a title", { it(state.query) }) }
+                    CatalogStatus(
+                        "No matches for “${state.query.trim()}”",
+                        PlayerIcons.Search,
+                        actions = listOfNotNull(describeIt),
+                        takeFocus = false,
+                    )
                 }
 
                 is SearchState.Error -> {
-                    CatalogMessage("Can’t reach $provider.", retry = onRetry)
+                    CatalogStatus(
+                        "Can’t reach $provider",
+                        PlayerIcons.Offline,
+                        actions = listOf(ButtonAction("Try again", onRetry, primary = true)),
+                        takeFocus = false,
+                    )
                 }
 
                 is SearchState.Results -> {
@@ -523,7 +558,7 @@ private fun SearchGroups(
     val focus = remember { FocusRequester() }
     LazyRow(
         // Down from the wide field would otherwise land on whichever name sits below its middle.
-        Modifier.frostedEdges(row).focusRestorer(focus),
+        Modifier.bleed(6.dp).frostedEdges(row).focusRestorer(focus),
         row,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),

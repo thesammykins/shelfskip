@@ -2,9 +2,9 @@ package com.sammykins.player.feature.downloads
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
+import com.sammykins.player.core.downloads.DownloadFailure
 import com.sammykins.player.model.DownloadQuality
 
-/** What the Downloads screen shows. */
 @Immutable
 sealed interface DownloadsState {
     data object Loading : DownloadsState
@@ -121,27 +121,15 @@ sealed interface RowStatus {
     ) : RowStatus
 
     data class Failed(
-        val reason: FailureReason,
+        val reason: DownloadFailure,
     ) : RowStatus
 
     /** On a microSD card that is out. */
     data object CardRemoved : RowStatus
 }
 
-/** Whether the viewer can stop it for now. */
 internal val RowStatus.canPause
     get() = this == RowStatus.Queued || this == RowStatus.WaitingForUnmetered || this is RowStatus.Downloading
-
-enum class FailureReason {
-    Interrupted,
-    Network,
-    ServerRejected,
-    InvalidResponse,
-    NotEnoughSpace,
-    OverLimit,
-    Storage,
-    ConversionRefused,
-}
 
 /** Somewhere downloads can go: what they take, what everything else takes, and what is free. */
 @Immutable

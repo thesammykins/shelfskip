@@ -3,6 +3,7 @@ package com.sammykins.player.probe
 import android.app.Activity
 import android.os.Bundle
 import android.util.Log
+import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
 import com.sammykins.player.probe.blur.showBlurCheck
 import com.sammykins.player.probe.report.deviceReport
@@ -21,19 +22,11 @@ class ProbeActivity : Activity() {
             "inventory" -> {
                 Thread {
                     try {
-                        val server =
-                            probeDevice()
-                                .refresh()
-                                .servers()
-                                .single {
-                                    it.name ==
-                                        intent.getStringExtra(
-                                            "server",
-                                        )
-                                }.connect()
+                        val server = probeServer { it.name == intent.getStringExtra("server") }
                         File(filesDir, "inventory").bufferedWriter().use { out ->
                             val offset = intent.getIntExtra("offset", 0)
-                            for (title in server.movieSections().flatMap { server.movies(it, offset, 50) }) {
+                            val films = server.artworkTitles().filter { it.kind is TitleKind.Movie }
+                            for (title in films.drop(offset).take(50)) {
                                 for (version in server.details(title.id).versions) {
                                     for (part in version.parts) {
                                         val video = part.tracks.filterIsInstance<Track.Video>().firstOrNull()

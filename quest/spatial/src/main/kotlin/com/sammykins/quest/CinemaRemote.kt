@@ -247,8 +247,10 @@ internal fun CinemaRemote(
                     control?.toggle?.invoke()
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Key("−10 s", Modifier.weight(1f), true) { control?.skip(-10_000) }
-                    Key("+10 s", Modifier.weight(1f), true) { control?.skip(10_000) }
+                    val back = control?.skipBackMs ?: 10_000
+                    val forward = control?.skipForwardMs ?: 10_000
+                    Key("−${back / 1000} s", Modifier.weight(1f), true) { control?.skip(-back) }
+                    Key("+${forward / 1000} s", Modifier.weight(1f), true) { control?.skip(forward) }
                 }
                 Column {
                     Track(
@@ -306,7 +308,7 @@ internal fun CinemaRemote(
                     Key("Save seat", Modifier.weight(1f), true, session::saveSeat)
                 }
             } else if (setup || session.roomControl) {
-                if (setup) session.error?.let { Label(it) }
+                session.error?.let { Label(it) }
                 Key("Playback", Modifier.fillMaxWidth(), true) {
                     setup = false
                     session.roomControl = false

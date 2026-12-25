@@ -37,7 +37,7 @@ internal fun replacementTracks(
     available: List<PlaybackTrack>,
 ): List<PlaybackTrack>? {
     if (abs(renderedMs - requestedMs) > 2000L) return null
-    val (sounds, text) = available.filter { it.onlineId == null }.partition { it.mime?.startsWith("audio/") == true }
+    val (sounds, text) = available.filter { it.onlineId == null }.partition { it.audio }
     val sound =
         when {
             // The server has already selected the original track by ID and downmixed it.

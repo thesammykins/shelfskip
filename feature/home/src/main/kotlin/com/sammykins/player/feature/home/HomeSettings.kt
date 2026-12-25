@@ -213,7 +213,7 @@ private val Shelf.isLibrary get() =
 private val ShelfOrder.icon: ImageVector
     get() =
         when (this) {
-            ShelfOrder.Added -> PlayerIcons.Added
+            ShelfOrder.Added -> PlayerIcons.Add
             ShelfOrder.Released -> PlayerIcons.Released
             ShelfOrder.Unwatched -> PlayerIcons.NotWatched
             ShelfOrder.Title -> PlayerIcons.Alphabet

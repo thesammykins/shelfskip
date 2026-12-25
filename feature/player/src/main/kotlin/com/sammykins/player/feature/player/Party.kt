@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +26,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -53,7 +54,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -64,7 +64,10 @@ import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ArrowSkip
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.ChoiceRow
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.KeepScreenOn
+import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PanelOver
 import com.sammykins.player.core.designsystem.PlayerBackground
@@ -197,7 +200,7 @@ fun PartyRoute(
     PlayerBackground {
         if (screen is PartyState.Watching && room != null) {
             key(screen) {
-                PartyVideo(model, model.server, output, room, screen, joined, confirm, leave)
+                PartyVideo(model, output, room, screen, joined, confirm, leave)
             }
         } else if (!confirm) {
             PartyLobby(
@@ -329,6 +332,25 @@ internal fun Actions(
     if (focus && actions.isNotEmpty()) LaunchedEffect(Unit) { first.requestAnnouncedFocus() }
 }
 
+/** Peers in a menu, one per row, with the first under focus on a remote. */
+@Composable
+internal fun PartyChoices(actions: List<ButtonAction>) {
+    val first = remember { FocusRequester() }
+    Column(Modifier.width(IntrinsicSize.Max)) {
+        actions.forEachIndexed { i, action ->
+            ChoiceRow(
+                action.label,
+                null,
+                false,
+                action.onClick,
+                if (i == 0) Modifier.focusRequester(first) else Modifier,
+                action.icon,
+            )
+        }
+    }
+    if (!touch()) LaunchedEffect(Unit) { first.requestAnnouncedFocus() }
+}
+
 @Composable
 private fun MatchChoices(choices: List<ButtonAction>) {
     val first = remember { FocusRequester() }
@@ -417,7 +439,7 @@ private fun Title.choice(): String =
     when (val type = kind) {
         is TitleKind.Movie -> listOfNotNull(name, type.year, "Movie").joinToString(" · ")
         is TitleKind.Show -> listOfNotNull(name, type.year, "Series").joinToString(" · ")
-        is TitleKind.Episode -> "${type.episode} · $name"
+        is TitleKind.Episode -> listOfNotNull(type.episode, name).joinToString(" · ")
         else -> name
     }
 
@@ -466,15 +488,15 @@ internal fun PartyLobby(
                 val code = remember { TextFieldState() }
                 Heading("Self-hosted")
                 if (mode.isEmpty()) {
-                    Actions(
-                        listOf(
-                            ButtonAction("Host for two", { direct("", null) }, primary = true),
-                            ButtonAction("Host on server", { mode = "host" }, cue = Cue.Open),
-                            ButtonAction("Join", { mode = "join" }, cue = Cue.Open),
+                    PartyChoices(
+                        listOfNotNull(
+                            ButtonAction("Host for two", { direct("", null) }, PlayerIcons.Party),
+                            ButtonAction("Host on server", { mode = "host" }, PlayerIcons.Library, cue = Cue.Open),
+                            ButtonAction("Join", { mode = "join" }, PlayerIcons.Add, cue = Cue.Open),
+                            backToPlex?.let { ButtonAction("Back to Plex", it, PlayerIcons.Back) },
+                            ButtonAction("Change preference", change, PlayerIcons.Settings, cue = Cue.Open),
                         ),
                     )
-                    backToPlex?.let { PlayerButton(ButtonAction("Back to Plex", it)) }
-                    PlayerButton(ButtonAction("Change preference", change, cue = Cue.Open))
                 } else {
                     val joining = mode == "join"
                     val submit = {
@@ -565,8 +587,9 @@ internal fun PartyLobby(
                     }
                     Actions(
                         listOf(
-                            ButtonAction(if (reveal) "Hide invite" else "Show invite", { reveal = !reveal }),
+                            // Focus starts on the main action, so only one button is lit.
                             ButtonAction("Browse library", catalog, primary = true),
+                            ButtonAction(if (reveal) "Hide invite" else "Show invite", { reveal = !reveal }),
                             close,
                         ),
                     )
@@ -764,7 +787,6 @@ internal fun HiddenControls(
 @Composable
 private fun PartyVideo(
     model: PartyModel,
-    server: PlexServer,
     output: PlaybackOutput,
     room: PartySession,
     watching: PartyState.Watching,
@@ -774,16 +796,11 @@ private fun PartyVideo(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val previous = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = previous }
-    }
+    KeepScreenOn()
     var player by remember { mutableStateOf<PartyPlayback?>(null) }
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val playback = PartyPlayback(context, server, output, watching.original, watching.index)
+            val playback = PartyPlayback(context, model.server, output, watching.original, watching.index)
             player = playback
             try {
                 playback.follow(room, { model.next(it, automatic = true) }, model::playbackProblem)
@@ -1031,7 +1048,8 @@ internal fun PartyControls(
                             onCancelPick = { preview = null },
                         )
                     } else {
-                        PlayerText("/", style = PlayerTheme.type.label)
+                        // Only the host can seek, so a guest's bar takes no focus.
+                        MediaProgress(shown / item.duration.toFloat(), Modifier.weight(1f), active = playing)
                     }
                     PlayerText(time(item.duration), style = PlayerTheme.type.label)
                 }

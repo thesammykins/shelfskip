@@ -108,7 +108,7 @@ class PartyModel internal constructor(
     val watching get() = (room != null && screen is PartyState.Watching) || together.page is TogetherPage.Video
     val label get() = if (active) joined?.let { "Party · ${it.connectedCount}" } ?: "Reconnecting…" else "Party"
     internal var dismissed by mutableStateOf(false)
-    private val library by lazy { PartyLibrary(server, quality) }
+    private val library by lazy { PartyLibrary(server) }
     private var work: Job? = null
     private var index = -1
     private var current: PartyQueue? = null
@@ -352,7 +352,6 @@ class PartyModel internal constructor(
                     item?.series != null -> "Choose your series"
                     else -> "Choose your movie"
                 }
-            if (!host && titles.isEmpty()) status(Participation.Missing)
             screen = PartyState.Pick(label, titles, query)
         }
     }
@@ -395,7 +394,7 @@ class PartyModel internal constructor(
         title: Title? = null,
     ) {
         status(Participation.Matching)
-        fetch({ library.match(requireNotNull(room), item, title) }) { result ->
+        fetch({ library.match(requireNotNull(room), item, quality, title) }) { result ->
             when (result) {
                 Match.ChooseTitle -> {
                     search(item.series ?: item.name)
@@ -406,8 +405,7 @@ class PartyModel internal constructor(
                 }
 
                 Match.DifferentCut -> {
-                    status(Participation.Different)
-                    screen = PartyState.Problem("Different cut or title") { match(item, title) }
+                    problem("Different cut or title") { match(item, title) }
                 }
 
                 is Match.Ambiguous -> {

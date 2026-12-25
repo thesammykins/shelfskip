@@ -8,19 +8,54 @@ import com.sammykins.player.model.LibrarySort
 import com.sammykins.player.model.QUEUE_LIMIT
 import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Title
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+
+/** What a library shows at a time. */
+internal const val LIBRARY_PAGE = 60
+
+/** The most to read at once when catching up with titles already loaded. */
+private const val LARGE_PAGE = 480
 
 /** A cursor and copy index belong to exactly one server, even for an All Movies query. */
 class ShelfPage internal constructor(
     internal val pages: Map<PlexSource, LibraryPage>,
     internal val query: LibraryQuery,
 ) {
+    /** Before any server has answered. */
+    constructor(query: LibraryQuery) : this(emptyMap(), query)
+
     val loadedCount = pages.values.sumOf { it.loadedCount }
     val nextOffset = loadedCount.takeIf { pages.values.any { it.nextOffset != null } }
     val titles: List<Title> = merged()
+    val sources get() = pages.keys
+
+    /** This page once [source] has [page], which can come long after the others. */
+    fun with(
+        source: PlexSource,
+        page: LibraryPage,
+    ) = ShelfPage(pages + (source to page), query)
+
+    /** Only what [sources] sent. */
+    fun within(sources: Collection<PlexSource>) =
+        if (sources.containsAll(pages.keys)) this else ShelfPage(pages.filterKeys { it in sources }, query)
+
+    /** Takes [matched] unless more of [source] has loaded since [before]. */
+    fun matched(
+        source: PlexSource,
+        before: ShelfPage,
+        matched: LibraryPage,
+    ) = if (pages[source] === before.pages[source]) with(source, matched) else this
 
     private fun merged(): List<Title> {
         if (pages.size == 1) {
@@ -70,29 +105,80 @@ class ShelfPage internal constructor(
     }
 }
 
-/** The last section of each kind is that machine's combined view. Keep its pinned libraries separate. */
+/**
+ * The last section of each kind is that machine's combined view. Keep its pinned libraries separate. Section IDs
+ * depend on the servers the viewer chose, not on which of them answer, so one can come and go.
+ */
 class ShelfLibrary(
-    private val shelf: PlexShelf,
+    shelf: PlexShelf,
 ) {
-    private val sources = shelf.sources
-    private val combined = sources.size > 1
-    private var sections = emptyMap<String, Map<PlexSource, LibrarySection>>()
-    val libraryRevision get() = sources.map { it.server.libraryRevision }
-    val viewingProgressChanges = sources.map { it.server.viewingProgressChanges }.merge()
+    private val shelves = MutableStateFlow(shelf)
+    private val combined = shelf.several
 
-    private suspend fun <T : Any> read(
-        selected: Collection<PlexSource> = sources,
-        load: suspend (PlexSource) -> T,
-    ): Map<PlexSource, T> = selected.readEach(combined, load)
+    @Volatile
+    private var listed = emptyMap<PlexSource, List<LibrarySection>>()
 
-    suspend fun sections() {
-        read { it.server.sections() }
+    // Servers whose first page is still on its way. Nothing else waits for them.
+    private val arriving = ConcurrentHashMap<PlexSource, Any>()
+    val sources get() = shelves.value.sources
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val viewingProgressChanges =
+        shelves.flatMapLatest { it.sources.map { source -> source.server.viewingProgressChanges }.merge() }
+
+    /** The same servers after one came back, moved or stopped answering. */
+    @Synchronized
+    fun connect(shelf: PlexShelf) {
+        shelves.value = shelf
+        listed = listed.filterKeys { it in shelf.sources }
     }
 
-    suspend fun browseSections(): List<LibrarySection> {
-        val listings = read { it.server.browseSections() }
+    suspend fun sections() {
+        (sources - arriving.keys).readEach(combined, PATIENCE) { it.server.sections() }
+    }
+
+    suspend fun browseSections(patient: Boolean = false): List<LibrarySection> {
+        val answers =
+            (sources - arriving.keys).readEach(combined, if (patient) PATIENCE else Duration.ZERO) {
+                it.server.browseSections()
+            }
+        if (answers.isEmpty()) throw IOException("No Plex server answered")
+        synchronized(this) { listed = listed.filterKeys(arriving::containsKey) + answers }
+        return visibleSections()
+    }
+
+    /** Adds one server's libraries. False when it can't answer. */
+    suspend fun browse(source: PlexSource): Boolean {
+        val sections = source.patiently { it.server.browseSections() } ?: return false
+        synchronized(this) { if (source in sources) listed = listed + (source to sections) }
+        return true
+    }
+
+    // One server has nobody to wait for, so a failure shows at once.
+    private suspend fun <T : Any> PlexSource.patiently(load: suspend (PlexSource) -> T): T? =
+        withContext(Dispatchers.IO) { read(if (combined) PATIENCE else Duration.ZERO, load) }
+
+    fun visibleSections(): List<LibrarySection> = combine().keys.toList()
+
+    /** The servers that hold [section], among those that have listed their libraries. */
+    fun holders(section: LibrarySection): Set<PlexSource> = local(section).keys
+
+    private fun local(section: LibrarySection): Map<PlexSource, LibrarySection> =
+        combine()
+            .entries
+            .firstOrNull { it.key.id == section.id }
+            ?.value
+            .orEmpty()
+
+    private fun targets(section: LibrarySection) = local(section).filterKeys { !isArriving(it) }
+
+    fun isArriving(source: PlexSource) = arriving.containsKey(source)
+
+    private fun combine(): Map<LibrarySection, Map<PlexSource, LibrarySection>> {
+        val listings = listed
         val result = linkedMapOf<LibrarySection, MutableMap<PlexSource, LibrarySection>>()
-        for ((source, list) in listings) {
+        for (source in sources) {
+            val list = listings[source] ?: continue
             val main = list.associateBy { it.kind }
             for (section in list) {
                 val visible =
@@ -123,12 +209,11 @@ class ShelfLibrary(
                 result.getOrPut(visible) { mutableMapOf() }[source] = section
             }
         }
-        sections = result.mapKeys { it.key.id }
-        return result.keys.toList()
+        return result
     }
 
     suspend fun scanLibrary(section: LibrarySection) {
-        val targets = sections.getValue(section.id)
+        val targets = targets(section)
         coroutineScope {
             targets
                 .map { (source, local) ->
@@ -144,16 +229,59 @@ class ShelfLibrary(
         section: LibrarySection,
         filter: LibraryFilter,
     ): List<LibraryChoice> {
-        val targets = sections.getValue(section.id)
-        val choices = read(targets.keys) { it.server.libraryChoices(targets.getValue(it), filter) }.values.flatten()
+        val targets = targets(section)
+        val choices =
+            targets.keys
+                .readEach(combined) { it.server.libraryChoices(targets.getValue(it), filter) }
+                .values
+                .flatten()
         return if (combined) choices.distinctBy { it.label }.map { LibraryChoice(it.label, it.label) } else choices
     }
 
+    /** Reads [from] the servers in [previous], or all that hold [section] and aren't still arriving. */
     suspend fun libraryPage(
         section: LibrarySection,
         previous: ShelfPage?,
         query: LibraryQuery,
-    ) = ShelfPage(pages(section, previous, query), query)
+        /** Reads towards this many loaded titles in fewer, larger pages. */
+        through: Int = 0,
+        patient: Boolean = false,
+        from: Set<PlexSource> = previous?.sources ?: targets(section).keys,
+    ): ShelfPage {
+        // Each server loads as many titles as it would have in screen-sized pages.
+        val round = LIBRARY_PAGE * from.size.coerceAtLeast(1)
+        val rounds = (through - (previous?.loadedCount ?: 0) + round - 1) / round
+        val limit = (rounds * LIBRARY_PAGE).coerceIn(LIBRARY_PAGE, LARGE_PAGE)
+        val patience = if (patient) PATIENCE else Duration.ZERO
+        return ShelfPage(pages(section, from, previous, query, limit = limit, patience = patience), query)
+    }
+
+    /** One server's first screen of titles, or null when it can't answer. */
+    suspend fun firstPage(
+        section: LibrarySection,
+        source: PlexSource,
+        query: LibraryQuery,
+    ): LibraryPage? {
+        val local = local(section)[source] ?: return null
+        val mark = Any()
+        arriving[source] = mark
+        return try {
+            source.patiently { it.page(local, null, query) }
+        } finally {
+            arriving.remove(source, mark)
+        }
+    }
+
+    /** More of one server, to catch up with where the viewer is in the others. */
+    suspend fun nextPage(
+        section: LibrarySection,
+        source: PlexSource,
+        previous: LibraryPage,
+        query: LibraryQuery,
+    ): LibraryPage? {
+        val local = local(section)[source] ?: return null
+        return source.patiently { it.page(local, previous, query, limit = LARGE_PAGE) }
+    }
 
     /** The first titles that match [query], in its order, or some of them at random with [shuffle]. */
     suspend fun queue(
@@ -162,7 +290,7 @@ class ShelfLibrary(
         shuffle: Boolean,
     ): List<Title> {
         if (shuffle) {
-            return pages(section, null, query, shuffle = true)
+            return pages(section, targets(section).keys, null, query, shuffle = true)
                 .flatMap { (source, page) -> if (source.name == null) page.titles else page.titles.map(source::card) }
                 .shuffled()
                 .take(QUEUE_LIMIT)
@@ -174,39 +302,61 @@ class ShelfLibrary(
 
     private suspend fun pages(
         section: LibrarySection,
+        from: Set<PlexSource>,
         previous: ShelfPage?,
         query: LibraryQuery,
         shuffle: Boolean = false,
+        limit: Int = LIBRARY_PAGE,
+        patience: Duration = Duration.ZERO,
     ): Map<PlexSource, LibraryPage> {
-        val targets = sections.getValue(section.id)
-        return read(targets.keys) { source ->
-            val before = previous?.pages?.get(source)
-            if (before != null && before.nextOffset == null) return@read before
-            val local = targets.getValue(source)
-            // Collection and genre keys are local to PMS. Resolve the chosen label on each machine.
-            val filters =
-                if (!combined) {
-                    query.filters
-                } else {
-                    query.filters.mapValues { (filter, choice) ->
-                        source.server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
-                            ?: return@read LibraryPage(emptyList(), null)
-                    }
-                }
-            source.server.libraryPage(local, before, query.copy(filters = filters), shuffle)
-        }
+        val local = local(section)
+        val pages =
+            from.readEach(combined, patience) { source ->
+                val before = previous?.pages?.get(source)
+                if (before != null && before.nextOffset == null) return@readEach before
+                source.page(local.getValue(source), before, query, shuffle, limit)
+            }
+        if (pages.isEmpty()) throw IOException("No Plex server answered")
+        return pages
     }
 
-    suspend fun mergeLibraryCopies(page: ShelfPage): ShelfPage =
-        ShelfPage(
-            read(page.pages.keys) { it.server.mergeLibraryCopies(page.pages.getValue(it)) },
-            page.query,
-        )
+    private fun PlexSource.page(
+        local: LibrarySection,
+        before: LibraryPage?,
+        query: LibraryQuery,
+        shuffle: Boolean = false,
+        limit: Int = LIBRARY_PAGE,
+    ): LibraryPage {
+        // Collection and genre keys are local to PMS. Resolve the chosen label on each machine.
+        val filters =
+            if (!combined) {
+                query.filters
+            } else {
+                query.filters.mapValues { (filter, choice) ->
+                    server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
+                        ?: return LibraryPage(emptyList(), null)
+                }
+            }
+        return server.libraryPage(local, before, query.copy(filters = filters), shuffle, limit)
+    }
+
+    /** One server's titles with its copies matched, or null when that fails. Optional, so never a reason to drop it. */
+    suspend fun matchCopies(
+        source: PlexSource,
+        page: ShelfPage,
+    ): LibraryPage? =
+        withContext(Dispatchers.IO) {
+            try {
+                source.server.mergeLibraryCopies(page.pages.getValue(source))
+            } catch (_: IOException) {
+                null
+            }
+        }
 
     fun collectionSize(cardId: String): Int {
         val single = sources.singleOrNull()?.takeIf { it.name == null }
         if (single != null) return single.server.collectionSize(cardId)
-        val server = requireNotNull(shelf.server(cardId.substringBefore(':')))
+        val server = requireNotNull(shelves.value.server(cardId.substringBefore(':')))
         return server.collectionSize(cardId.substringAfter(':'))
     }
 }

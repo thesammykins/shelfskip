@@ -13,15 +13,17 @@ import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.OpeningHome
 import com.sammykins.player.jellyfin.Jellyfin
-import com.sammykins.player.jellyfin.JellyfinError
 import com.sammykins.player.jellyfin.LibraryListing
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Hub
+import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.Title
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 private class JellyfinHomeModel : ViewModel() {
@@ -47,17 +49,19 @@ private class JellyfinHomeModel : ViewModel() {
     }
 }
 
-private fun Jellyfin.loadHome(
+/** Every shelf is read at once, so a slow library holds up only itself. */
+private suspend fun Jellyfin.loadHome(
     previous: List<Hub>,
     layout: HomeLayout,
 ): Triple<HomeState, List<Hub>, Boolean> {
+    // Only ever set, and read once every shelf has finished.
     var failed = false
     var retry = false
 
-    fun read(
-        fallback: () -> List<Hub>,
-        fetch: () -> List<Hub>,
-    ): List<Hub> =
+    suspend fun <T> read(
+        fallback: () -> List<T>,
+        fetch: suspend () -> List<T>,
+    ): List<T> =
         try {
             fetch()
         } catch (e: CancellationException) {
@@ -65,7 +69,7 @@ private fun Jellyfin.loadHome(
         } catch (e: Exception) {
             failed = true
             // An empty response or withdrawn access must never revive an old shelf.
-            if (e is IOException && (e !is JellyfinError || e.status in 500..599 || e.status == 408)) {
+            if (e.outage()) {
                 retry = true
                 fallback()
             } else {
@@ -73,28 +77,39 @@ private fun Jellyfin.loadHome(
             }
         }
 
-    val resume =
-        read({ previous.filter { it.id == CONTINUE_WATCHING } }) {
-            listOf(Hub(CONTINUE_WATCHING, "Continue Watching", resume()))
+    suspend fun section(library: LibrarySection): List<Hub> =
+        // During an outage the old titles stay under the order they were read in.
+        read({ previous.filter { it.id == library.id } }) {
+            val order = layout.shelf(library.id).order
+            val page = LibraryListing(this, library, order.query).page()
+            val titles = page.titles.take(20)
+            val more = page.nextIndex != null || page.titles.size > titles.size
+            listOf(Hub(library.id, library.name, titles, order.label, more))
         }
-    val nextUp =
-        read({ previous.filter { it.id == NEXT_UP } }) {
-            listOf(Hub(NEXT_UP, "Next Up", nextUp(resume.flatMap { it.titles })))
-        }
-    val sections =
-        read({ previous.filterNot { it.id == CONTINUE_WATCHING || it.id == NEXT_UP } }) {
-            libraries().flatMap { library ->
-                // During an outage the old titles stay under the order they were read in.
-                read({ previous.filter { it.id == library.id } }) {
-                    val order = layout.shelf(library.id).order
-                    val page = LibraryListing(this, library, order.query).page()
-                    val titles = page.titles.take(20)
-                    val more = page.nextIndex != null || page.titles.size > titles.size
-                    listOf(Hub(library.id, library.name, titles, order.label, more))
+
+    val shelves =
+        coroutineScope {
+            val resume =
+                async {
+                    read({ previous.filter { it.id == CONTINUE_WATCHING } }) {
+                        listOf(Hub(CONTINUE_WATCHING, "Continue Watching", resume()))
+                    }
                 }
-            }
+            val nextUp =
+                async {
+                    read({ previous.filter { it.id == NEXT_UP } }) {
+                        listOf(Hub(NEXT_UP, "Next Up", nextUp { resume.await().flatMap { it.titles } }))
+                    }
+                }
+            var missed = emptyList<Hub>()
+            val libraries =
+                read({
+                    missed = previous.filterNot { it.id == CONTINUE_WATCHING || it.id == NEXT_UP }
+                    emptyList()
+                }) { libraries() }
+            val sections = libraries.map { async { section(it) } }.awaitAll().flatten()
+            resume.await() + nextUp.await() + missed + sections
         }
-    val shelves = resume + nextUp + sections
     val hubs = shelves.filter { it.titles.isNotEmpty() }
     val state =
         when {
@@ -190,7 +205,7 @@ fun JellyfinHome(
             provider = "Jellyfin",
             layout = layout,
             emptyMessage =
-                "Choose Home shelves in More → Settings → Appearance.".takeIf {
+                "Choose Home shelves in More → Settings → Appearance".takeIf {
                     all is HomeState.Hubs || shelves.any { layout.shelf(it.id).order == ShelfOrder.Unwatched }
                 },
             firstFrame = frame,

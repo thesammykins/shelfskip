@@ -32,6 +32,7 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PopoverActions
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.panelScroll
@@ -73,13 +74,12 @@ private fun DeleteGroup(
     delete: () -> Unit,
     cancel: () -> Unit,
 ) {
-    val playlist = group.kind is TitleKind.Playlist
     DialogPanel("Delete ${group.name}?") {
         PlayerText("Its titles stay in your library.")
         val focus = remember { FocusRequester() }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        PopoverActions {
             PlayerButton(ButtonAction("Cancel", cancel, cue = Cue.Back), Modifier.focusRequester(focus))
-            DeleteButton(group.name, if (playlist) "Delete playlist" else "Delete collection", delete)
+            DeleteButton(group.name, "Delete", delete)
         }
         val remote = showsFocus()
         LaunchedEffect(Unit) { if (remote) focus.requestFocus() }
@@ -206,6 +206,8 @@ private fun Entries(
                 back.requestFocus()
             }
         }
+        // Moving a row changes the list too, and must leave the remote where it is.
+        next = null
     }
 }
 

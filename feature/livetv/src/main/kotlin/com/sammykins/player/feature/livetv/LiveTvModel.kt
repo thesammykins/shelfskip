@@ -141,6 +141,10 @@ internal class LiveTvModel private constructor(
     private val readers = Semaphore(4)
     private val listings = mutableStateMapOf<Pair<Station, LocalDate>, List<Programme<*>>>()
 
+    /** Rows being read, and whether any has answered. When none does, the server is out of reach. */
+    private var reading = 0
+    private var answered = false
+
     init {
         refresh()
     }
@@ -150,6 +154,7 @@ internal class LiveTvModel private constructor(
         page = TvPage.Loading
         timers = null
         listings.clear()
+        answered = false
         request =
             viewModelScope.launch {
                 val channels = withContext(Dispatchers.IO) { runCatching(stations).getOrNull() }
@@ -169,6 +174,15 @@ internal class LiveTvModel private constructor(
                         withContext(Dispatchers.IO) {
                             runCatching { if (dvr.canManageRecordings()) dvr.bookings() else null }.getOrNull()
                         }
+                    // A programme chosen before now couldn't offer its series.
+                    val asked = question as? Question.Options
+                    if (asked != null && timers != null) {
+                        val series =
+                            withContext(Dispatchers.IO) {
+                                runCatching { dvr.canRecordSeries(asked.show.recordable()) }.getOrDefault(false)
+                            }
+                        if (question === asked) question = asked.copy(series = series)
+                    }
                 }
             }
     }
@@ -185,18 +199,19 @@ internal class LiveTvModel private constructor(
         val key = station to date
         if (key in listings) return
         val day = GuideDay(date, ZoneId.systemDefault())
+        reading++
         val shows =
-            readers.withPermit {
-                withContext(Dispatchers.IO) { runCatching { station.listings(day) }.getOrNull() }
+            try {
+                readers.withPermit {
+                    withContext(Dispatchers.IO) { runCatching { station.listings(day) }.getOrNull() }
+                }
+            } finally {
+                reading--
             }
-        if (shows != null) {
-            listings[key] = shows
-        } else if (station.server != null) {
-            // The other servers' rows still work, and this channel can still be tried.
-            listings[key] = emptyList()
-        } else if (page is TvPage.Guide) {
-            page = TvPage.Unavailable
-        }
+        if (shows != null) answered = true
+        // The other rows still work, and this channel can still be tried.
+        listings[key] = shows.orEmpty()
+        if (!answered && reading == 0 && station.server == null && page is TvPage.Guide) page = TvPage.Unavailable
     }
 
     fun select(

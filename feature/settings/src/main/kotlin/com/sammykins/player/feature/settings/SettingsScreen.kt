@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.LayoutSetting
@@ -53,15 +54,18 @@ import com.sammykins.player.core.designsystem.Panel
 import com.sammykins.player.core.designsystem.PanelTheme
 import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerDialog
+import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
+import com.sammykins.player.core.designsystem.RowGroup
 import com.sammykins.player.core.designsystem.ScreenShell
 import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.ToolbarButton
+import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.ConversionPermission
@@ -87,7 +91,7 @@ internal enum class Category(
     val item: NavDestination,
 ) {
     Playback(NavDestination("Playback", PlayerIcons.Play)),
-    Controls(NavDestination("Controls", PlayerIcons.Forward10)),
+    Controls(NavDestination("Skip & autoplay", PlayerIcons.Forward10)),
     Subtitles(NavDestination("Subtitles", PlayerIcons.Subtitles)),
     Downloads(NavDestination("Downloads", PlayerIcons.Download)),
     Appearance(NavDestination("Appearance", PlayerIcons.Appearance)),
@@ -114,10 +118,10 @@ internal fun SettingsScreen(
     askAtLaunch: Boolean?,
     onAskAtLaunch: () -> Unit,
     onSwitchUser: () -> Unit,
-    modifier: Modifier = Modifier,
     conversionSaveFailed: ConversionRule? = null,
     plex: Boolean = true,
     trailers: Boolean = false,
+    quest: Boolean = false,
     languages: LanguageDefaults = LanguageDefaults(),
     onLanguages: (LanguageDefaults) -> Unit = {},
     update: UpdateState = UpdateState.Idle,
@@ -133,12 +137,11 @@ internal fun SettingsScreen(
     onSavedArtwork: (SavedArtwork) -> Unit = {},
     artworkBytes: Long = 0,
     onClearArtwork: () -> Unit = {},
-    report: ReportState? = null,
+    report: ReportState = ReportState.Loading,
     onReport: (ReportAction) -> Unit = {},
 ) {
     val cog = remember { FocusRequester() }
     val categories = remember { FocusRequester() }
-    val credits = remember { FocusRequester() }
     var editing by rememberSaveable { mutableStateOf(false) }
     ScreenShell(
         destinations,
@@ -155,7 +158,7 @@ internal fun SettingsScreen(
         content = {
             when (state) {
                 SettingsState.Loading -> {
-                    Loading()
+                    CatalogLoading()
                 }
 
                 is SettingsState.Ready -> {
@@ -165,8 +168,6 @@ internal fun SettingsScreen(
                         editing,
                         { editing = it },
                         showUpdates = onUpdate != null,
-                        showReport = report != null,
-                        credits = credits.takeIf { plex },
                     ) { category ->
                         val settings = state.settings
                         when (category) {
@@ -181,28 +182,27 @@ internal fun SettingsScreen(
                                     settings.conversion,
                                     onConversion,
                                     conversionSaveFailed,
-                                )
-                                if (onPlayWithScreenOff != null) {
-                                    ToggleRow("Play with screen off", settings.playWithScreenOff == true, {
-                                        onPlayWithScreenOff(settings.playWithScreenOff != true)
-                                    })
-                                }
-                                if (onAirPlay != null) {
-                                    ToggleRow("AirPlay (experimental)", settings.airPlay, {
-                                        onAirPlay(!settings.airPlay)
-                                    })
-                                }
-                                PlaybackCueRows(
-                                    settings.cues,
-                                    onCues,
-                                    Modifier.focusRequester(credits),
-                                    showMarkers = plex,
-                                    showTrailers = trailers,
+                                    buildList {
+                                        if (onPlayWithScreenOff != null) {
+                                            add {
+                                                ToggleRow("Play with screen off", settings.playWithScreenOff == true, {
+                                                    onPlayWithScreenOff(settings.playWithScreenOff != true)
+                                                })
+                                            }
+                                        }
+                                        if (onAirPlay != null) {
+                                            add {
+                                                ToggleRow("AirPlay (experimental)", settings.airPlay, {
+                                                    onAirPlay(!settings.airPlay)
+                                                })
+                                            }
+                                        }
+                                    },
                                 )
                             }
 
                             Category.Controls -> {
-                                ControlRows(settings.cues, onCues)
+                                ControlRows(settings.cues, onCues, showTrailers = trailers, quest = quest)
                             }
 
                             Category.Subtitles -> {
@@ -216,29 +216,50 @@ internal fun SettingsScreen(
                             }
 
                             Category.Downloads -> {
-                                Picker("Download quality", settings.downloadQuality, {
-                                    DownloadQuality.entries
-                                }, DownloadQuality::label, onDownloadQuality)
-                                Picker("Download network", settings.unmeteredDownloads, { listOf(false, true) }, {
-                                    if (it) "Unmetered only" else "Any network"
-                                }, onUnmeteredDownloads)
-                                Picker("Storage limit", settings.downloadLimit, {
-                                    DownloadLimit.entries
-                                }, DownloadLimit::label, onDownloadLimit)
+                                RowGroup(
+                                    listOf(
+                                        {
+                                            Picker("Download quality", settings.downloadQuality, {
+                                                DownloadQuality.entries
+                                            }, DownloadQuality::label, onDownloadQuality)
+                                        },
+                                        {
+                                            Picker("Download network", settings.unmeteredDownloads, {
+                                                listOf(false, true)
+                                            }, {
+                                                if (it) "Unmetered only" else "Any network"
+                                            }, onUnmeteredDownloads)
+                                        },
+                                        {
+                                            Picker("Storage limit", settings.downloadLimit, {
+                                                DownloadLimit.entries
+                                            }, DownloadLimit::label, onDownloadLimit)
+                                        },
+                                    ),
+                                )
                                 val artwork = remember { FocusRequester() }
-                                Box(Modifier.focusRequester(artwork)) {
-                                    Picker("Save artwork", settings.savedArtwork, {
-                                        SavedArtwork.entries
-                                    }, SavedArtwork::label, onSavedArtwork)
-                                }
-                                if (artworkBytes > 0) {
-                                    val size = Formatter.formatShortFileSize(LocalContext.current, artworkBytes)
-                                    PreferenceRow("Clear saved artwork", size, {
-                                        // This row goes away once nothing is saved.
-                                        artwork.requestFocus()
-                                        onClearArtwork()
-                                    })
-                                }
+                                RowGroup(
+                                    buildList {
+                                        add {
+                                            Box(Modifier.focusRequester(artwork)) {
+                                                Picker("Save artwork", settings.savedArtwork, {
+                                                    SavedArtwork.entries
+                                                }, SavedArtwork::label, onSavedArtwork)
+                                            }
+                                        }
+                                        if (artworkBytes > 0) {
+                                            add {
+                                                val context = LocalContext.current
+                                                val size = Formatter.formatShortFileSize(context, artworkBytes)
+                                                PreferenceRow("Clear saved artwork", size, {
+                                                    // This row goes away once nothing is saved.
+                                                    artwork.requestFocus()
+                                                    onClearArtwork()
+                                                })
+                                            }
+                                        }
+                                    },
+                                )
                             }
 
                             Category.Appearance -> {
@@ -256,17 +277,27 @@ internal fun SettingsScreen(
                             }
 
                             Category.Account -> {
-                                PreferenceRow("Switch user", userName, onSwitchUser)
-                                if (askAtLaunch !=
-                                    null
-                                ) {
-                                    ToggleRow("Ask at launch", askAtLaunch, onClick = onAskAtLaunch)
-                                }
+                                RowGroup(
+                                    buildList {
+                                        add { PreferenceRow("Switch user", userName, onSwitchUser) }
+                                        if (askAtLaunch != null) {
+                                            add { ToggleRow("Ask at launch", askAtLaunch, onClick = onAskAtLaunch) }
+                                        }
+                                    },
+                                )
                                 if (onParty != null) {
-                                    ToggleRow("Watch parties (experimental)", settings.parties, {
-                                        onParties(!settings.parties)
-                                    })
-                                    if (settings.parties) PreferenceRow("Watch party", "Start or join", onParty)
+                                    RowGroup(
+                                        buildList {
+                                            add {
+                                                ToggleRow("Watch parties (experimental)", settings.parties, {
+                                                    onParties(!settings.parties)
+                                                })
+                                            }
+                                            if (settings.parties) {
+                                                add { PreferenceRow("Watch party", "Start or join", onParty) }
+                                            }
+                                        },
+                                    )
                                 }
                             }
 
@@ -275,14 +306,13 @@ internal fun SettingsScreen(
                             }
 
                             Category.Report -> {
-                                if (report != null) ReportSection(report, onReport)
+                                ReportSection(report, onReport)
                             }
                         }
                     }
                 }
             }
         },
-        modifier = modifier,
     )
 }
 
@@ -293,8 +323,6 @@ internal fun SettingsPanes(
     editing: Boolean,
     onEdit: (Boolean) -> Unit,
     showUpdates: Boolean = true,
-    showReport: Boolean = true,
-    credits: FocusRequester? = null,
     content: @Composable (Category) -> Unit,
 ) {
     val isTouch = touch()
@@ -345,47 +373,87 @@ internal fun SettingsPanes(
                     Modifier.weight(1f),
                     style = PlayerTheme.type.headline,
                 )
-                if (credits != null && !isTouch && split && scale < 1.3f && current == Category.Playback &&
-                    detailScroll.maxValue > 0
-                ) {
-                    ToolbarButton(PlayerIcons.Down, "Skip credits", { credits.requestFocus() })
-                }
             }
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (split || !editing) {
                     val width = if (split) Modifier.width(196.dp * scale) else Modifier.fillMaxWidth()
-                    Column(width.panelScroll(listScroll).padding(6.dp)) {
-                        Category.entries.forEach { category ->
-                            if (!showUpdates && category == Category.Updates) return@forEach
-                            if (!showReport && category == Category.Report) return@forEach
-                            val selected = category == current
-                            val enter = {
-                                current = category
-                                onEdit(true)
+                    val shown =
+                        Category.entries.filter {
+                            showUpdates || it != Category.Updates
+                        }
+                    if (!split) {
+                        Column(width.panelScroll(listScroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (group in shown.partition { it < Category.Appearance }.toList()) {
+                                RowGroup(
+                                    group.map { category ->
+                                        {
+                                            WideRow(
+                                                {
+                                                    current = category
+                                                    onEdit(true)
+                                                },
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (category == current) {
+                                                            Modifier.focusRequester(categories)
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
+                                                verticalPadding = 16.dp,
+                                                cue = Cue.Open,
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                ) {
+                                                    PlayerIcon(category.item.icon, null)
+                                                    PlayerText(
+                                                        category.item.label,
+                                                        Modifier.weight(1f),
+                                                        style = PlayerTheme.type.bodyLarge,
+                                                    )
+                                                    PlayerIcon(PlayerIcons.Chevron, null)
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
                             }
-                            NavItem(
-                                category.item,
-                                selected = split && selected,
-                                labelled = true,
-                                onClick = enter,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .then(if (selected) Modifier.focusRequester(categories) else Modifier)
-                                        .onFocusChanged {
-                                            if (it.isFocused) {
-                                                current = category
-                                                onEdit(false)
-                                            }
-                                        }.onPreviewKeyEvent {
-                                            if (it.key != Key.DirectionRight) return@onPreviewKeyEvent false
-                                            if (it.type == KeyEventType.KeyDown) {
-                                                enter()
-                                                feedback.move(it)
-                                            }
-                                            true
-                                        },
-                            )
+                        }
+                    } else {
+                        Column(width.panelScroll(listScroll).padding(6.dp)) {
+                            shown.forEach { category ->
+                                val selected = category == current
+                                val enter = {
+                                    current = category
+                                    onEdit(true)
+                                }
+                                NavItem(
+                                    category.item,
+                                    selected = split && selected,
+                                    labelled = true,
+                                    onClick = enter,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .then(if (selected) Modifier.focusRequester(categories) else Modifier)
+                                            .onFocusChanged {
+                                                if (it.isFocused) {
+                                                    current = category
+                                                    onEdit(false)
+                                                }
+                                            }.onPreviewKeyEvent {
+                                                if (it.key != Key.DirectionRight) return@onPreviewKeyEvent false
+                                                if (it.type == KeyEventType.KeyDown) {
+                                                    enter()
+                                                    feedback.move(it)
+                                                }
+                                                true
+                                            },
+                                )
+                            }
                         }
                     }
                 }
@@ -413,7 +481,7 @@ internal fun SettingsPanes(
                                         }
                                     }
                                 }.focusGroup(),
-                            verticalArrangement = Arrangement.spacedBy(if (isTouch) 6.dp else 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTouch) 12.dp else 10.dp),
                         ) { content(current) }
                     }
                 }

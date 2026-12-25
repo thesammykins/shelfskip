@@ -65,7 +65,7 @@ internal fun OptionsRoute(
     val passthrough by engine.passthrough.collectAsState()
     val sleep by model.sleepTimer.collectAsState()
     val fixed =
-        when (tracks.firstOrNull { it.selected && it.mime?.startsWith("audio/") != true }?.mime) {
+        when (tracks.firstOrNull { it.selected && !it.audio }?.mime) {
             "text/x-ssa" -> "Set by ASS"
             "application/pgs", "application/vobsub", "application/dvbsubs" -> "Image subtitles"
             else -> null

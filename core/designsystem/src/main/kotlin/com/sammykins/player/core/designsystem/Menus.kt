@@ -71,7 +71,12 @@ fun Popover(
         val scale = if (touch()) 1f else (maxWidth / 672.dp).coerceIn(0.9f, 1.25f)
         val base = LocalDensity.current
         val density = remember(base, scale) { Density(base.density * scale, base.fontScale) }
-        CompositionLocalProvider(LocalPopover provides true, LocalDensity provides density, content = content)
+        CompositionLocalProvider(
+            LocalPopover provides true,
+            LocalRowShape provides null,
+            LocalDensity provides density,
+            content = content,
+        )
     }
 }
 
@@ -290,12 +295,7 @@ fun ChoiceRow(
             selectColors(
                 containerColor = Color.Transparent,
                 contentColor = colors.onSurface,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                selectedContainerColor = colors.secondaryContainer,
                 selectedContentColor = colors.onSurface,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface,
             ),
         scale = selectScale(FocusScale.ROW),
         glow = selectGlow(focusGlow()),

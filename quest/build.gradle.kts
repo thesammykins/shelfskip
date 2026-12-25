@@ -17,13 +17,9 @@ android {
         // Only the TV box needs the convention plugin's 32-bit decoders.
         ndk.abiFilters.remove("armeabi-v7a")
     }
-    providers.gradleProperty("mainBuild").orNull?.let { build ->
-        defaultConfig {
-            versionCode = build.toInt()
-            versionName = "0.1.$build"
-        }
-        buildTypes.getByName("release").signingConfig = null
-    }
+    // Meta's Spatial SDK is 66 MB of native code. Compressing every library takes 47 MB off the download,
+    // but the extracted copies make the installed app 31 MB larger.
+    packaging.jniLibs.useLegacyPackaging = true
     sourceSets.getByName("main") {
         kotlin.directories += "spatial/src/main/kotlin"
         // Share the download job host and viewer storage, without the TV launcher integration.

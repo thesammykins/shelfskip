@@ -4,7 +4,6 @@ import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.SubtitleSource
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.nio.file.Files
@@ -47,14 +46,7 @@ internal suspend fun Path.saveSubtitles(subtitles: List<SubtitleSource>) {
 
 fun DownloadState.Ready.subtitles(): List<SubtitleSource> {
     val directory = file.subtitleDirectory()
-    val manifest =
-        try {
-            JSONArray(directory.resolve("tracks.json").toFile().readText())
-        } catch (_: IOException) {
-            return emptyList()
-        } catch (_: JSONException) {
-            return emptyList()
-        }
+    val manifest = directory.resolve("tracks.json").manifest()
     return (0 until manifest.length()).mapNotNull { index ->
         val row = manifest.optJSONObject(index) ?: return@mapNotNull null
         // Jellyfin stream indexes start at zero. Missing IDs must not alias that track.

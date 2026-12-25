@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,8 +98,12 @@ internal class SetupWall {
     var listed by mutableStateOf(false)
         private set
 
-    val ready get() = listed && cards.none && tiles.all { it.settled }
-    val progress get() = if (listed && tiles.isNotEmpty()) tiles.count { it.settled } / tiles.size.toFloat() else 1f
+    /** Turning the device can leave fewer places than posters. One without a place is never drawn, so nothing waits. */
+    private var room by mutableIntStateOf(0)
+    private val placed get() = tiles.take(room)
+
+    val ready get() = listed && cards.none && placed.all { it.settled }
+    val progress get() = if (listed && tiles.isNotEmpty()) placed.count { it.settled } / placed.size.toFloat() else 1f
 
     /** Later shelves can arrive after Continue Watching. Posters already placed never move. */
     fun offer(
@@ -106,9 +111,10 @@ internal class SetupWall {
         complete: Boolean,
         room: Int,
     ) {
+        this.room = room
         val first = shelves.flatMap { it.take(6) }
         for (url in if (complete) first + shelves.flatten() else first) {
-            if (tiles.size == room) break
+            if (tiles.size >= room) break
             if (tiles.none { it.url == url }) tiles += Tile(url)
         }
         listed = complete

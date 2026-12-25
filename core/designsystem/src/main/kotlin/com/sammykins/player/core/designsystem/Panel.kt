@@ -1,6 +1,5 @@
 package com.sammykins.player.core.designsystem
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -15,7 +14,7 @@ import androidx.compose.ui.graphics.lerp
 enum class PanelOver { Artwork, Video }
 
 /** How far a panel lifts from what is behind it, as Material's tonal surface containers. */
-enum class PanelLevel { Low, Default, High }
+enum class PanelLevel { Default, High }
 
 /** Default for sheets and docks, Floating for the Floating layout's media panel, Pill for toolbars. */
 enum class PanelShape { Default, Floating, Pill }
@@ -35,7 +34,6 @@ fun Panel(
     val colors = MaterialTheme.colorScheme
     val tonal =
         when (level) {
-            PanelLevel.Low -> colors.surfaceContainerLow
             PanelLevel.Default -> colors.surfaceContainer
             PanelLevel.High -> colors.surfaceContainerHigh
         }
@@ -65,7 +63,7 @@ internal fun PanelShape.toShape(): Shape =
     when (this) {
         PanelShape.Default -> MaterialTheme.shapes.largeIncreased
         PanelShape.Floating -> MaterialTheme.shapes.extraLargeIncreased
-        PanelShape.Pill -> RoundedCornerShape(percent = 50)
+        PanelShape.Pill -> Pill
     }
 
 /** How opaque the Glass tint is on each display, so text keeps its contrast over any picture. */

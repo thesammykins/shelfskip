@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
@@ -22,6 +21,7 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PosterBackground
 import com.sammykins.player.core.designsystem.PreferenceRow
+import com.sammykins.player.core.designsystem.ProfileProvider
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.diagnostics.ReportSession
 import com.sammykins.player.model.ConversionPermission
@@ -37,10 +37,6 @@ import com.sammykins.player.playback.SubtitleMode
 import com.sammykins.player.playback.SubtitleStyle
 
 private const val TV = "id:tv_1080p"
-
-private class ProfileProvider : PreviewParameterProvider<DisplayProfile> {
-    override val values = DisplayProfile.entries.asSequence()
-}
 
 @Composable
 private fun Preview(
@@ -85,14 +81,6 @@ private fun Preview(
             onPlayWithScreenOff = if (input == Input.Touch) ({}) else null,
         )
     }
-}
-
-@Preview(device = TV)
-@Composable
-private fun PartiesPreview(
-    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
-) {
-    Preview(profile, SettingsState.Ready(Settings(parties = true), detected = profile))
 }
 
 /** The defaults. Automatic only ever detects glasses or a TV; a projector is picked by hand. */
@@ -320,7 +308,7 @@ private fun PlaybackCuePreview(
 ) = PlayerTheme(profile) {
     PlayerBackground {
         Column(Modifier.padding(16.dp)) {
-            PlaybackCueRows(PlaybackCues(), {})
+            ControlRows(PlaybackCues(), {})
         }
     }
 }
@@ -331,7 +319,7 @@ private fun PhonePlaybackCuePreview() =
     PlayerTheme(DisplayProfile.Tv, input = Input.Touch) {
         PlayerBackground {
             Column(Modifier.padding(16.dp)) {
-                PlaybackCueRows(PlaybackCues(EpisodeAutoplay.Off, MarkerSkip.Automatic, MarkerSkip.Hidden), {})
+                ControlRows(PlaybackCues(EpisodeAutoplay.Off, MarkerSkip.Automatic, MarkerSkip.Hidden), {})
             }
         }
     }

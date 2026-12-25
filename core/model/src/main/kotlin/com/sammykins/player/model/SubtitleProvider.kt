@@ -19,14 +19,15 @@ enum class SubtitleProvider(
     fun browserSearch(title: Title): String? {
         val episode = title.kind as? TitleKind.Episode
         val name = (episode?.show ?: title.name).trim()
-        if (name.isBlank() || name.any { it == '/' || it == '\\' || it.isISOControl() } ||
+        if (name.isBlank() || name.any(Char::isISOControl) || path.containsMatchIn(name) ||
             name.contains("X-Plex-Token", ignoreCase = true)
         ) {
             return null
         }
         val query =
             buildString {
-                append(name)
+                // A title can hold a slash, such as Face/Off. Many sites refuse one in an address.
+                append(name.replace('/', ' '))
                 episode?.season?.let { append(" S${it.toString().padStart(2, '0')}") }
                 episode?.episode?.let { append("E${it.toString().padStart(2, '0')}") }
             }
@@ -40,6 +41,9 @@ enum class SubtitleProvider(
     }
 
     companion object {
+        /** A leading slash, a Windows or web path, or a slash before a file extension. */
+        private val path = Regex("""^/|\\|://|/.*\.\w{2,4}$""")
+
         fun fromUrl(input: String): SubtitleProvider? {
             val url = input.trim().removeSuffix("/")
             if (url.isEmpty()) return if (input.isBlank()) Plex else null

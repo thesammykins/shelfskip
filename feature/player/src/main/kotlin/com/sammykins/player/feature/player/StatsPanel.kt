@@ -89,7 +89,6 @@ internal fun StatsPanel(
         }
     val nominal = stats.nominalFps?.let { "%.3f".format(Locale.ROOT, it).trimEnd('0').trimEnd('.') + " fps" } ?: "—"
     val rendered = stats.renderedFps?.let { "%.1f fps".format(Locale.ROOT, it) } ?: "—"
-    val drops = stats.droppedFrames?.toString() ?: "—"
     val buffer = "%.1f s".format(Locale.ROOT, stats.bufferedMs / 1000.0)
     val source = stats.source?.name ?: "—"
     val rate =
@@ -143,7 +142,7 @@ internal fun StatsPanel(
                     when (stats.droppedFrames) {
                         null -> "—"
                         1 -> "1 frame"
-                        else -> "$drops frames"
+                        else -> "${stats.droppedFrames} frames"
                     },
                 )
                 Reading("Buffer", buffer)

@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogLoading
 import com.sammykins.player.core.designsystem.CatalogMessage
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.PlayerBackground
@@ -171,15 +173,15 @@ private fun LiveTv(
     }
     when (page) {
         TvPage.Loading -> {
-            if (model.opening) WaitForTv() else Framed(frame) { Loading() }
+            if (model.opening) WaitForTv() else Framed(frame) { CatalogLoading() }
         }
 
         TvPage.Unavailable -> {
-            Framed(frame) { CatalogMessage("Can’t reach the server.", retry = model::refresh) }
+            Framed(frame) { NoGuide(model::refresh) }
         }
 
         TvPage.Empty -> {
-            Framed(frame) { CatalogMessage("No channels on this server.") }
+            Framed(frame) { NoChannelList() }
         }
 
         is TvPage.Guide -> {
@@ -256,6 +258,17 @@ private fun Back(
 }
 
 @Composable
+internal fun NoGuide(retry: () -> Unit) =
+    CatalogStatus(
+        "Can’t reach the server",
+        PlayerIcons.Offline,
+        actions = listOf(ButtonAction("Try again", retry, primary = true)),
+    )
+
+@Composable
+internal fun NoChannelList() = CatalogStatus("No channels on this server", PlayerIcons.LiveTv)
+
+@Composable
 internal fun WaitForTv() =
     PlayerBackground {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
@@ -284,6 +297,11 @@ internal fun SavedRecordings(
             Back(back, if (target < 0) Modifier.focusRequester(focus) else Modifier)
             PlayerText("Recordings", style = PlayerTheme.type.headline)
         }
+        if (rows.isEmpty()) {
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            CatalogStatus("No recordings", PlayerIcons.LiveTv)
+            return@Column
+        }
         // Each heading is a row, and so is the message under an empty one.
         val heading = if (target < timers.size) 1 else 2 + if (timers.isEmpty()) 1 else 0
         val list = rememberLazyListState(if (target < 0) 0 else target + heading)
@@ -298,7 +316,7 @@ internal fun SavedRecordings(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(8.dp),
         ) {
-            item { PlayerText("Scheduled", style = PlayerTheme.type.title) }
+            item { PlayerText("Scheduled", style = PlayerTheme.type.shelf) }
             if (timers.isEmpty()) item { PlayerText("Nothing scheduled") }
             items(timers) { timer ->
                 val show = timer.programme
@@ -309,7 +327,7 @@ internal fun SavedRecordings(
                     }
                 }
             }
-            item { PlayerText("Recorded", style = PlayerTheme.type.title) }
+            item { PlayerText("Recorded", style = PlayerTheme.type.shelf) }
             if (items.isEmpty()) item { PlayerText("No recordings") }
             items(items, key = { it.id }) { item ->
                 val allowed by produceState(false, item) { value = checkDelete(item) }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,7 +41,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.ButtonHeight
 import com.sammykins.player.core.designsystem.CatalogFrame
+import com.sammykins.player.core.designsystem.CatalogLoading
+import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DeleteButton
 import com.sammykins.player.core.designsystem.DialogPanel
@@ -57,6 +61,7 @@ import com.sammykins.player.core.designsystem.PopoverActions
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.time
+import com.sammykins.player.core.downloads.DownloadFailure
 import com.sammykins.player.model.DownloadQuality
 import java.util.Locale
 
@@ -70,7 +75,6 @@ internal fun DownloadsScreen(
     onRowClick: (DownloadRow) -> Unit,
     onDeleteClick: (Removal, Boolean) -> Unit,
     onCancelDelete: () -> Unit,
-    modifier: Modifier = Modifier,
     onUseMeteredData: (Int) -> Unit = {},
     onPause: (Set<Int>, Boolean) -> Unit = { _, _ -> },
     actions: DeleteActions = remember(onDeleteClick) { DeleteActions { onDeleteClick(it, false) } },
@@ -84,7 +88,7 @@ internal fun DownloadsScreen(
     // The row the remote is on. One that finishes is drawn again in the other list, and takes the remote back there.
     var held by remember { mutableStateOf<Int?>(null) }
     val finished by rememberUpdatedState(ready.mapTo(mutableSetOf()) { it.id })
-    CatalogFrame(destinations, selected, onSelect, art, modifier) {
+    CatalogFrame(destinations, selected, onSelect, art) {
         val page = state as? DownloadsState.Ready
         val storage = page?.storage.orEmpty()
         Column(Modifier.widthIn(max = 1140.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -107,12 +111,11 @@ internal fun DownloadsScreen(
                 )
             }
             if (page == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
+                CatalogLoading()
             } else if (start == null) {
-                PlayerText(
+                CatalogStatus(
                     if (page.offline) "No downloads ready to play" else "Nothing downloaded",
-                    Modifier.padding(top = 24.dp),
-                    style = PlayerTheme.type.bodyLarge,
+                    PlayerIcons.Download,
                 )
             } else {
                 val item: @Composable (DownloadRow) -> Unit = { row ->
@@ -120,7 +123,6 @@ internal fun DownloadsScreen(
                     var holds by remember { mutableStateOf(false) }
                     DownloadItem(
                         row = row,
-                        offline = page.offline,
                         onClick = { if (!actions.close()) onRowClick(row) },
                         actions = actions,
                         onUseMeteredData = { onUseMeteredData(row.id) },
@@ -184,11 +186,12 @@ private fun DownloadList(
             val section = if (rows.first().status == RowStatus.Ready) "Ready offline" else "Transfers"
             item(key = section) {
                 FlowRow(
-                    Modifier.fillMaxWidth(),
+                    // Room for Pause all, so rows start level in both columns.
+                    Modifier.fillMaxWidth().heightIn(min = ButtonHeight),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlayerText("$section · ${rows.size}", style = PlayerTheme.type.title)
+                    PlayerText("$section · ${rows.size}", style = PlayerTheme.type.shelf)
                     PauseAll(rows, onPause)
                 }
             }
@@ -213,7 +216,7 @@ private fun PauseAll(
         if (going.isNotEmpty()) {
             ButtonAction("Pause all", { onPause(going, true) }, PlayerIcons.Pause, cue = Cue.Tap)
         } else {
-            ButtonAction("Resume all", { onPause(paused, false) }, PlayerIcons.Download, cue = Cue.Tap)
+            ButtonAction("Resume all", { onPause(paused, false) }, PlayerIcons.Play, cue = Cue.Tap)
         }
     PlayerButton(action)
 }
@@ -272,10 +275,9 @@ private fun LazyListScope.groupHeaders(
 private fun StorageBar(
     storage: Storage,
     showFree: Boolean,
-    modifier: Modifier = Modifier,
 ) {
     val colors = PlayerTheme.colors
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth().height(8.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -339,7 +341,6 @@ private val DownloadRow.name: String
 @Composable
 private fun DownloadItem(
     row: DownloadRow,
-    offline: Boolean,
     onClick: () -> Unit,
     actions: DeleteActions,
     onUseMeteredData: () -> Unit,
@@ -348,9 +349,9 @@ private fun DownloadItem(
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val narrow = maxWidth < 580.dp * LocalDensity.current.fontScale
-        val showThumb = maxWidth >= 350.dp * LocalDensity.current.fontScale
+        val showThumb = maxWidth >= 300.dp * LocalDensity.current.fontScale
         Column {
-            actions.Row("copy:${row.id}", row.name, { row.removal() }) {
+            actions.Row("copy:${row.id}", row.name, { row.removal() }, quiet = true) {
                 WideRow(onClick = onClick, modifier = Modifier.focusRequester(focus).fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -379,18 +380,18 @@ private fun DownloadItem(
                             if (row.status == RowStatus.WaitingForUnmetered) {
                                 PlayerText("Waiting for unmetered network", style = PlayerTheme.type.caption)
                             }
-                            if (narrow) Status(row.status, offline)
+                            if (narrow) Status(row.status)
                         }
-                        if (!narrow) Status(row.status, offline)
+                        if (!narrow) Status(row.status)
                         when {
                             row.status == RowStatus.Ready -> PlayerIcon(PlayerIcons.Play, "Play")
-                            row.status.canPause && !offline -> PlayerIcon(PlayerIcons.Pause, "Pause download")
-                            row.status is RowStatus.Paused -> PlayerIcon(PlayerIcons.Download, "Resume download")
+                            row.status.canPause -> PlayerIcon(PlayerIcons.Pause, "Pause download")
+                            row.status is RowStatus.Paused -> PlayerIcon(PlayerIcons.Play, "Resume download")
                         }
                     }
                 }
             }
-            if (!offline && row.status == RowStatus.WaitingForUnmetered) {
+            if (row.status == RowStatus.WaitingForUnmetered) {
                 PlayerButton(
                     ButtonAction("Use metered data once", onUseMeteredData),
                     Modifier.padding(start = 12.dp, top = 8.dp),
@@ -425,10 +426,7 @@ private fun Viewing.text(): String? =
     }
 
 @Composable
-private fun Status(
-    status: RowStatus,
-    offline: Boolean,
-) {
+private fun Status(status: RowStatus) {
     val text =
         when (status) {
             RowStatus.Ready -> null
@@ -436,7 +434,7 @@ private fun Status(
             // Shown below the title so it wraps on narrow screens.
             RowStatus.WaitingForUnmetered -> null
 
-            RowStatus.Queued -> if (offline) "Waiting for network" else "Queued"
+            RowStatus.Queued -> "Queued"
 
             is RowStatus.Downloading -> "${(status.progress * 100).toInt()}%"
 
@@ -446,7 +444,7 @@ private fun Status(
 
             RowStatus.CardRemoved -> "Card removed"
 
-            is RowStatus.Failed -> failureText(status.reason, offline)
+            is RowStatus.Failed -> failureText(status.reason)
         }
     if (text == null) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -459,19 +457,16 @@ private fun Status(
     }
 }
 
-private fun failureText(
-    reason: FailureReason,
-    offline: Boolean,
-) = when (reason) {
-    FailureReason.Interrupted -> "Interrupted · Retry"
-    FailureReason.Network -> if (offline) "Paused · offline" else "Interrupted · Retry"
-    FailureReason.NotEnoughSpace -> "Not enough space · Retry"
-    FailureReason.OverLimit -> "Over your limit · Retry"
-    FailureReason.ServerRejected -> "Server refused · Retry"
-    FailureReason.ConversionRefused -> "Couldn’t convert · Retry"
-    FailureReason.InvalidResponse -> "Unexpected reply · Retry"
-    FailureReason.Storage -> "Couldn't save · Retry"
-}
+private fun failureText(reason: DownloadFailure) =
+    when (reason) {
+        DownloadFailure.Interrupted, DownloadFailure.Network -> "Interrupted · Retry"
+        DownloadFailure.NotEnoughSpace -> "Not enough space · Retry"
+        DownloadFailure.OverLimit -> "Over your limit · Retry"
+        DownloadFailure.ServerRejected, DownloadFailure.SignInRequired -> "Server refused · Retry"
+        DownloadFailure.ConversionRefused -> "Couldn’t convert · Retry"
+        DownloadFailure.InvalidResponse -> "Unexpected reply · Retry"
+        DownloadFailure.Storage -> "Couldn't save · Retry"
+    }
 
 /** Decimal units, as Android's storage settings show them. */
 internal fun formatBytes(bytes: Long): String =

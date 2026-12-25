@@ -147,7 +147,9 @@ internal data class HomeLayout(
             val settings = shelf(id)
             if (!settings.visible) return@mapNotNull null
             val limit = settings.limit ?: return@mapNotNull hub
-            hub.copy(titles = hub.titles.take(limit), more = hub.more || hub.titles.size > limit)
+            // Suggestions are picked on this device, so no server page holds the rest of them.
+            val more = hub.more || (hub.id != SUGGESTED && hub.titles.size > limit)
+            hub.copy(titles = hub.titles.take(limit), more = more)
         }
     }
 
@@ -282,13 +284,11 @@ class HomePreferences internal constructor(
             shelfNames.filterKeys { !it.startsWith(LibraryView.PREFIX) } +
                 layout.views.associate { it.id to it.section.name }
 
-    private var shelfNames by mutableStateOf(
-        mapOf(
-            CONTINUE_WATCHING to "Continue Watching",
-            SUGGESTED to "Suggested for you",
-            WATCHLIST to "Watchlist",
-        ),
-    )
+    private var shelfNames by mutableStateOf(emptyMap<String, String>())
+
+    init {
+        discover(emptyList())
+    }
 
     internal fun discover(hubs: List<Hub>) {
         shelfNames =

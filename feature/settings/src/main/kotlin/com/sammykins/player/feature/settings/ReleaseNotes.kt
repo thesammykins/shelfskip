@@ -1,8 +1,5 @@
 package com.sammykins.player.feature.settings
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.size
@@ -33,7 +30,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.DialogPanel
@@ -44,6 +40,7 @@ import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
+import com.sammykins.player.core.designsystem.openInBrowser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -121,8 +118,9 @@ internal fun noteLine(source: String): NoteLine {
                 continue
             }
         }
-        if (source.startsWith("https://", i) && (i == 0 || !source[i - 1].isLetterOrDigit())) {
-            val url = trimTrailing(bareUrl.matchAt(source, i)!!.value)
+        val bare = if (i == 0 || !source[i - 1].isLetterOrDigit()) bareUrl.matchAt(source, i) else null
+        if (bare != null) {
+            val url = trimTrailing(bare.value)
             add(url, safeUrl(url))
             i += url.length
             continue
@@ -207,30 +205,6 @@ internal suspend fun isPublished(url: String): Boolean =
             }
         }.getOrDefault(true)
     }
-
-/** Opens [url] in a browser. False when nothing but Android TV's placeholder could open it. */
-internal fun openInBrowser(
-    context: Context,
-    url: String,
-): Boolean {
-    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
-    return try {
-        when (intent.resolveActivity(context.packageManager)?.packageName) {
-            null, "com.android.tv.frameworkpackagestubs" -> {
-                false
-            }
-
-            else -> {
-                context.startActivity(intent)
-                true
-            }
-        }
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    }
-}
 
 /**
  * Steers the remote through release notes: to the next link once all of it is in view, otherwise half a screen, so
@@ -365,15 +339,10 @@ internal fun ReleaseNotes(
         first += line.links.size
     }
     dialog?.let { shown ->
-        LinkDialogPanel(shown) { dialog = null }
+        val close = { dialog = null }
+        PlayerDialog(close) { LinkDialogContent(shown, close) }
     }
 }
-
-@Composable
-private fun LinkDialogPanel(
-    dialog: LinkDialog,
-    close: () -> Unit,
-) = PlayerDialog(close) { LinkDialogContent(dialog, close) }
 
 @Composable
 private fun LinkDialogContent(

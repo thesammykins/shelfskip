@@ -1,5 +1,54 @@
 # Shelfskip changes
 
+## Unreleased
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474).
+
+**A tidier app**
+
+- In Continue Watching, **Any length** opens a list of time limits instead of stepping through them one press at a time.
+- On TV, Library puts your libraries, sort order and filters on one line, so more posters fit on screen.
+- An empty Search starts in the middle of the screen on TV and moves up as you type.
+- With several Plex servers, the server menu on TV sits beside the logo and leaves more room for posters.
+- Pages that are empty or can’t load say so in the middle of the screen. On a remote, **Try again** is already selected when there’s something to retry.
+- On TV, the trash icon in Downloads appears on the title you’ve moved to. Press Right to reach it.
+- **Settings** groups related choices. **Controls** is now **Skip & autoplay**, which also has autoplay, **Still watching?** and trailers.
+- Profiles keeps people apart from the actions, and signing out has its own row.
+- Up Next covers less of the film. **Still watching?** offers **Keep watching** or **Not now**.
+- Guests in a self-hosted watch party now see how far through the film they are.
+- TalkBack reads chapter names and times in the player.
+
+**Faster libraries**
+
+- With several Plex servers, Library opens as soon as one answers. Titles from a slower server slide into place, and the title you’re on stays selected. Before, Library could wait 10 seconds for a server that wasn’t answering.
+- Large Plex and Jellyfin libraries, and Jellyfin’s Home, load with fewer requests.
+
+**Player**
+
+- On Plex, **Skip credits** no longer jumps past a scene after the credits. Shelfskip also recognises more chapter names for intros and credits.
+- Choose how Skip intro and Skip credits work on Jellyfin too, in **Settings → Skip & autoplay**.
+- **Skip intro** goes away if you move past the intro from a notification or picture-in-picture.
+- Playlists, collections and libraries pick up a title where you paused it, even if you’re watching it again. After a show’s finale, **Play** opens the first episode you haven’t watched.
+- Skipping works when the server doesn’t say how long a film is. If you rewind out of Up Next, its countdown starts again.
+- If a film fails just as the TV changes its refresh rate, you see the error instead of a spinner that never ends.
+- Shelfskip recognises more of the Dolby Vision types Jellyfin reports.
+- You can search for subtitles to films with a slash in their name.
+
+**Live TV, playlists and downloads**
+
+- If one channel’s listings don’t load, the rest of the guide stays. One failed report to Plex no longer stops the channel you’re watching.
+- Your Watchlist still opens when one Plex server is down.
+- Add a title to several playlists one after another without waiting. When you move titles in a playlist, the remote stays on the one you’re moving.
+- A batch of downloads carries on after you sign in again or put a storage card back. If a download stops while it’s saving chapters or subtitles, it doesn’t start again.
+
+**Fixes**
+
+- A playlist or collection keeps going if your phone switches night mode or text size while the next title loads. Before, Shelfskip could close.
+- Shelfskip no longer closes when you change a setting with storage full, choose a download quality after putting a card back, or check for an update whose notes contain part of a web address.
+- A Quick Connect code stays on screen through a dropped connection.
+- Long problem reports arrive whole on your phone.
+- If you cancel an update download, the next one works.
+
 ## [0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474) (Android)
 
 **Home and Library**

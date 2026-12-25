@@ -93,59 +93,53 @@ class Downloads(
     suspend fun get(id: Int): Download? = engine.get(id)?.takeIf { it.part.serverId == storageId }
 
     /** Also repairs older saves. Never hold the queue or file lock while asking the server. */
-    suspend fun refreshSeries(
-        viewer: String,
-        lookup: (Set<String>) -> Map<String, List<String>>,
-    ) = withContext(Dispatchers.IO) {
-        require(viewer == storageId)
-        seriesLock.withLock {
-            val rows = engine.list().filter { it.part.serverId == storageId }
-            val shows = rows.mapNotNull { row -> row.offlineTitle().episode?.let { row to it.showId } }
-            val ids = shows.mapTo(mutableSetOf()) { it.second }
-            // A failed lookup must neither break the download nor erase a previously verified link.
-            val groups =
-                try {
-                    if (ids.size < 2) emptyMap() else lookup(ids)
-                } catch (_: IOException) {
-                    return@withLock
-                } catch (_: IllegalArgumentException) {
-                    return@withLock
-                }
-            val changes =
-                shows.mapNotNull { (row, show) ->
-                    val metadata = row.snapshot.withSeries(groups[show]) ?: return@mapNotNull null
-                    MetadataChange(row.id, row.snapshot.metadataJson, metadata)
-                }
-            engine.updateMetadata(changes)
+    suspend fun refreshSeries(lookup: (Set<String>) -> Map<String, List<String>>) =
+        withContext(Dispatchers.IO) {
+            seriesLock.withLock {
+                val rows = engine.list().filter { it.part.serverId == storageId }
+                val shows = rows.mapNotNull { row -> row.offlineTitle().episode?.let { row to it.showId } }
+                val ids = shows.mapTo(mutableSetOf()) { it.second }
+                // A failed lookup must neither break the download nor erase a previously verified link.
+                val groups =
+                    try {
+                        if (ids.size < 2) emptyMap() else lookup(ids)
+                    } catch (_: IOException) {
+                        return@withLock
+                    } catch (_: IllegalArgumentException) {
+                        return@withLock
+                    }
+                val changes =
+                    shows.mapNotNull { (row, show) ->
+                        val metadata = row.snapshot.withSeries(groups[show]) ?: return@mapNotNull null
+                        MetadataChange(row.id, row.snapshot.metadataJson, metadata)
+                    }
+                engine.updateMetadata(changes)
+            }
         }
-    }
 
     /**
      * Fills in the file and next episode of episodes saved before both were kept, so autoplay doesn't repeat a
      * shared file. Asks only about those rows. Losing the server keeps what was learned; the rest wait.
      */
-    suspend fun refreshFiles(
-        viewer: String,
-        lookup: (titleId: String, partId: String) -> SavedFile?,
-    ) = withContext(Dispatchers.IO) {
-        require(viewer == storageId)
-        for (row in engine.list()) {
-            if (row.part.serverId != storageId || !row.lacksFile) continue
-            val (titleId, partId) = row.part.titleAndPart
-            val current =
-                try {
-                    lookup(titleId, partId)
-                } catch (_: IOException) {
-                    return@withContext
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: NoSuchElementException) {
-                    null
-                }
-            val metadata = current?.let(row::withFile) ?: continue
-            engine.updateMetadata(listOf(MetadataChange(row.id, row.snapshot.metadataJson, metadata)))
+    suspend fun refreshFiles(lookup: (titleId: String, partId: String) -> SavedFile?) =
+        withContext(Dispatchers.IO) {
+            for (row in engine.list()) {
+                if (row.part.serverId != storageId || !row.lacksFile) continue
+                val (titleId, partId) = row.part.titleAndPart
+                val current =
+                    try {
+                        lookup(titleId, partId)
+                    } catch (_: IOException) {
+                        return@withContext
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    } catch (_: NoSuchElementException) {
+                        null
+                    }
+                val metadata = current?.let(row::withFile) ?: continue
+                engine.updateMetadata(listOf(MetadataChange(row.id, row.snapshot.metadataJson, metadata)))
+            }
         }
-    }
 
     /** The download of [part], or null when it has none. */
     fun of(part: OriginalPart): Flow<Download?> =
@@ -218,7 +212,11 @@ class Downloads(
     suspend fun retry(id: Int) {
         queueLock.withLock {
             val download = get(id) ?: return
-            if (download.batch) scheduleBatch() else schedule(id, download.part.size, download.state)
+            when {
+                !download.batch -> schedule(id, download.part.size, download.state)
+                BATCH_JOB in jobs.pending() -> engine.retryInBatch(download)
+                else -> scheduleBatch()
+            }
         }
     }
 

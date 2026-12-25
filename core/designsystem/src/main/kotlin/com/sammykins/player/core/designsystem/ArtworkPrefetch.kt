@@ -21,7 +21,9 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BlackholeDecoder
 import coil3.decode.DataSource
 import coil3.disk.DiskCache
+import coil3.network.HttpException
 import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
@@ -283,7 +285,9 @@ fun SaveLibraryArtwork(library: ArtworkLibrary) {
     LaunchedEffect(library, lifecycle, poster, hero) {
         val pass =
             LibraryPass(library, cardSize(poster), Size(hero.width, hero.height)) { url, size ->
-                save(context, url, size, false) is SuccessResult
+                val result = save(context, url, size, false)
+                // A picture the server says it doesn't have isn't a sign that the server has gone.
+                result is SuccessResult || ((result as ErrorResult).throwable as? HttpException)?.response?.code == 404
             }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (pass.finished) return@repeatOnLifecycle
@@ -309,6 +313,7 @@ internal class LibraryPass(
     private val sizes = "${poster.width}-${hero.width}x${hero.height}"
     private var files: List<Pair<String, Size>>? = null
     private val next = AtomicInteger()
+    private val failures = AtomicInteger()
     var finished = false
         private set
 
@@ -329,9 +334,8 @@ internal class LibraryPass(
                 return // One malformed title must not close the app.
             }
         files = all
-        // Leaving the app can cancel the last two part-way.
-        next.set(maxOf(0, next.get() - 2))
-        val failures = AtomicInteger()
+        // Leaving the app can cancel the last two part-way, and a server that dropped out sent none of the last few.
+        next.set(maxOf(0, next.get() - 2 - failures.getAndSet(0)))
         coroutineScope {
             repeat(2) {
                 launch {

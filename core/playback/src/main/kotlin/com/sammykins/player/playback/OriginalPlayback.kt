@@ -167,7 +167,9 @@ data class PlaybackTrack(
     val sdh: Boolean = false,
     val onlineId: Long? = null,
     val sidecarId: Long? = null,
-)
+) {
+    val audio get() = mime?.startsWith("audio/") == true
+}
 
 /** Owns one playback timeline. All commands run on the main thread. */
 @OptIn(UnstableApi::class)
@@ -266,7 +268,9 @@ class OriginalPlayback(
         wanted = playing
         if (!playing) transfer?.stall = null
         player.playWhenReady = playing && !holding
-        if (holding) current.value = now()
+        // The screen can change its rate just after the film fails. Leave the failure, and any offer to convert, up.
+        val failed = current.value is PlaybackState.Failed || current.value == PlaybackState.CannotShowHdrCorrectly
+        if (holding && !failed) current.value = now()
     }
 
     private fun now() =
@@ -399,7 +403,7 @@ class OriginalPlayback(
             }
             val text = online?.first ?: return lastSelection
             if (!text.selected) return lastSelection + text
-            return lastSelection.filter { it.mime?.startsWith("audio/") == true } + text
+            return lastSelection.filter { it.audio } + text
         }
 
     private val liveTracks get() =
@@ -720,7 +724,7 @@ class OriginalPlayback(
         val previous = selector.original as Original.Stream
         val parameters = player.trackSelectionParameters
         val selected = tracks.filter { it.selected && it.onlineId == null }
-        val subtitle = selected.singleOrNull { it.mime?.startsWith("audio/") != true }
+        val subtitle = selected.singleOrNull { !it.audio }
         val converted = stream.converted
         val previousState = current.value
         switchPosition = positionMs
@@ -901,7 +905,7 @@ class OriginalPlayback(
                 .build()
         showTracks?.rememberLanguage(group.type, group.getTrackFormat(track.index))
         if (group.type == C.TRACK_TYPE_AUDIO && showTracks != null) {
-            val previous = available.firstOrNull { it.selected && it.mime?.startsWith("audio/") == true }
+            val previous = available.firstOrNull { it.selected && it.audio }
             seriesAudioOffer = showTracks.takeSeriesAudioOffer(track, previous?.language)
         }
     }
@@ -975,6 +979,8 @@ class OriginalPlayback(
 
     private fun pauseForFailure() {
         resumeAfterFailure = playWhenReady
+        // Otherwise the end of a hold would start the failed film.
+        wanted = false
         focus?.abandon()
         player.pause()
     }
@@ -1027,7 +1033,6 @@ class OriginalPlayback(
                     if (picture === it) picture = null
                     it.release()
                 },
-                onReset = null,
                 update = {
                     it.projection = projection
                     it.fit = pictureFit

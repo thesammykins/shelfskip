@@ -3,10 +3,10 @@ package com.sammykins.player.feature.onboarding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.ProfileProvider
 import com.sammykins.player.plex.HomeUser
 
 @Composable
@@ -32,20 +32,16 @@ private val members =
         )
     }
 
-private class HomeProfiles : PreviewParameterProvider<DisplayProfile> {
-    override val values = DisplayProfile.entries.asSequence()
-}
-
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun UsersPreview(
-    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = OnboardingPreview(OnboardingState.Users(members, false), profile)
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun PinPreview(
-    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = OnboardingPreview(OnboardingState.Pin(members.first(), 2), profile)
 
 @Preview(device = "id:tv_1080p")
@@ -103,13 +99,13 @@ private fun ServerListPreview() =
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun OnboardingStartingPreview(
-    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = OnboardingPreview(OnboardingState.Starting, profile)
 
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun OnboardingConnectingPreview(
-    @PreviewParameter(HomeProfiles::class) profile: DisplayProfile,
+    @PreviewParameter(ProfileProvider::class) profile: DisplayProfile,
 ) = OnboardingPreview(OnboardingState.Connecting("Living room"), profile)
 
 @Preview(device = "id:pixel_9")

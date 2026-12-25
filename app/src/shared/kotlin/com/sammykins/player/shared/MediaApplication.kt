@@ -70,14 +70,6 @@ abstract class MediaApplication :
     Application(),
     SingletonImageLoader.Factory,
     DownloadJobOwner {
-    /**
-     * The connected server with a given identifier. Whoever owns sign-in sets this in [onCreate] from
-     * the stored sign-in, so a download job the system resumes in a fresh process can reach Plex.
-     * Until then transfers fail as network errors and their jobs retry.
-     */
-    @Volatile
-    var plexServer: (suspend (serverId: String) -> PlexServer)? = null
-
     /** The viewer selected by the Activity, read by the process-wide artwork loader. */
     @Volatile
     var artworkServer: PlexServer? = null
@@ -154,7 +146,6 @@ abstract class MediaApplication :
         recordDiagnostics()
         ShowTrackPreferences.preload(this)
         watchArtworkSetting()
-        plexServer = { id -> withContext(Dispatchers.IO) { session.server(id) } }
     }
 
     /**
@@ -206,7 +197,7 @@ abstract class MediaApplication :
                             ?: saved
                     return@OriginalSource server.openOriginal(original, offset, snapshot)
                 }
-                val connected = plexServer?.invoke(original.serverId) ?: throw PlexSignInRequired()
+                val connected = session.server(original.serverId)
                 val server =
                     network?.let { connected.onNetwork(it.socketFactory) { host -> it.getAllByName(host).toList() } }
                         ?: connected
@@ -332,13 +323,7 @@ abstract class MediaApplication :
                 media.matches(it.toString())
             }
         }
-        val request =
-            Request
-                .Builder()
-                .url(server.partUrl(part, download = true))
-                .header("Accept-Encoding", "identity")
-        if (offset > 0 && replacement == null) request.header("Range", "bytes=$offset-")
-        val response = server.calls.newCall(request.build()).execute()
+        val response = server.download(part, if (replacement == null) offset else 0)
         if (failedKey == null && response.code in setOf(404, 410, 416)) {
             response.close()
             return openDownload(server, target, 0, replacement?.snapshot ?: snapshot, part.key)
