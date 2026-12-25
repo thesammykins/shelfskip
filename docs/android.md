@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
@@ -86,7 +86,7 @@ Set up a tuner on your Plex server, or a tuner or playlist on Jellyfin. Live TV 
 
 Open **More → Live TV**. Choose the pin beside it to keep it on the menu bar, and choose it again to take it off.
 
-- **Watch now:** select a programme that’s on now. If a channel has no listings, choose **Watch live**. Use **Change channel** or **Back** to return to the guide.
+- **Watch now:** select a programme that’s on now. If a channel has no listings, or they don’t load, choose **Watch live**. Use **Change channel** or **Back** to return to the guide.
 - **Look ahead:** every channel shares one timeline, from now to the end of tomorrow. Drag sideways or press Right to see later, or jump with **Now**, **Tonight** (8 pm) and **Tomorrow** (8 am). On a remote, Up and Down stay at the same time as you change channel. **Back** returns to now first, then leaves the guide.
 - **Short programmes:** on a remote, a short programme widens when you reach it. On a touch screen, tap it once to widen it and again to open it.
 - **Channels on Home:** choose the Home button beside a channel to add it to a **Live TV** shelf, or to take it off. On a remote, press Left from the first programme to reach the button. Select a card on Home to start watching. Move or hide the shelf in [Home shelves](#home-shelves).
@@ -173,6 +173,8 @@ On Android TV and Google TV, titles you haven’t finished can appear in the lau
 
 If your Plex Home user has access to several servers, Home, Library and Search open on **All servers**. Choose a server at the top to filter all three tabs. Press **Back** from a filtered tab to see all servers again. With one server there’s no filter.
 
+Library opens as soon as one server answers. Titles from a slower server slide into place when it’s ready, and the title you’re on stays selected. If a server takes more than 30 seconds, the server menu marks it **Not responding**.
+
 Check the server name beside a title before you resume it. The same episode can be at 1:50 on one server and 3:30 on another. Playing one copy leaves the other where you paused it.
 
 If a server goes offline, **All servers** keeps showing the others. If you’ve selected the offline server, choose **Try again** to reconnect or **All servers** to keep browsing. Your search stays in place.
@@ -224,6 +226,8 @@ If you pause a rewatch, **Play** on the show returns to that episode. Finishing 
 
 By default, **Skip intro** and **Skip credits** appear during the [media segments](https://jellyfin.org/docs/general/server/metadata/media-segments/) that Jellyfin reports. If a segment is missing, Shelfskip looks for a chapter such as **Opening titles** or **End credits**. This also works on servers older than 10.10.
 
+To change this on Plex or Jellyfin, open **Settings → Skip & autoplay**. **Manual** shows the button, **Automatic** skips without asking and **Hidden** does neither.
+
 If a scene follows the credits, **Skip credits** takes you to that scene. New downloads save the skip times for offline playback. Download an older copy again to add them.
 
 ### Local Jellyfin setup
@@ -264,7 +268,7 @@ New downloads include chapter times and available external text subtitles. Downl
 
 Open **More → Downloads** with the same viewer and server. If Plex can’t connect at launch, choose **Downloads** on the connection screen. Wait for **Ready offline** before you leave. When the server is unreachable, the list hides transfers and missing files. A local server can still be reachable without internet access.
 
-To remove saved copies, swipe left on a show, season or individual row under **Ready offline** and tap the trash icon. On TV, select the visible trash icon. Check which files you’re removing and confirm **Delete**. A whole show includes Specials. Removing a group leaves transfers and watch progress alone.
+To remove saved copies, swipe left on a show, season or individual row under **Ready offline** and tap the trash icon. On TV, move to a saved title and press Right to reach its trash icon. Show and season headings always show theirs. Check which files you’re removing and confirm **Delete**. A whole show includes Specials. Removing a group leaves transfers and watch progress alone.
 
 Play the saved copy from Downloads. Shelfskip remembers where you paused. It uses your Plex server’s played percentage and credits settings to decide when a title counts as watched. If it can’t read a setting, it uses Plex’s default. New downloads keep the completion point for that copy. Older downloads check it when you reconnect. Jellyfin still uses 90% locally.
 
@@ -312,7 +316,7 @@ On a remote, press Left or Right while the controls are hidden to skip. The amou
 
 On phones, foldables and tablets, the skip buttons sit beside Play. Double-tapping either side also skips.
 
-In **Settings → Controls**:
+In **Settings → Skip & autoplay**:
 
 - **Skip back** and **Skip forward** can each be 5, 10 or 30 seconds. This also changes the buttons in picture-in-picture, Android’s media controls and Cast.
 - **Rewind on resume** goes back 3, 5, 10 or 30 seconds when you press Play after a pause. It’s off by default.
@@ -320,7 +324,7 @@ In **Settings → Controls**:
 
 **Up Next** keeps **Play now** and **Cancel** on screen. The countdown lasts at least as long as Android’s **Time to take action** setting asks.
 
-**Still watching?** appears after two hours of episodes, playlists or collections without a button press. Change it to one or three hours, or **Never**, in **Settings → Playback**.
+**Still watching?** appears after two hours of episodes, playlists or collections without a button press. Choose **Keep watching** or **Not now**. Change it to one or three hours, or **Never**, in **Settings → Skip & autoplay**.
 
 ### Queue
 
@@ -334,7 +338,7 @@ When you play a collection or playlist, open **Queue** in the player to jump to 
 
 ### Trailers before films
 
-On Plex, set **Settings → Playback → Trailers before films** to one, two or three. They play when you start a single film from the beginning, and you can skip them. This is off by default. Managed and restricted Plex Home viewers don’t get trailers, because Plex doesn’t give them an age rating.
+On Plex, set **Settings → Skip & autoplay → Trailers before films** to one, two or three. They play when you start a single film from the beginning, and you can skip them. This is off by default. Managed and restricted Plex Home viewers don’t get trailers, because Plex doesn’t give them an age rating.
 
 ## Audio language
 

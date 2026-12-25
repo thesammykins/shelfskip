@@ -1,8 +1,6 @@
 # Shelfskip changes
 
-## Unreleased
-
-These changes are in the source but not in a download yet. The latest Android release is [0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474).
+## [0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557) (Android)
 
 **A tidier app**
 
@@ -11,22 +9,22 @@ These changes are in the source but not in a download yet. The latest Android re
 - An empty Search starts in the middle of the screen on TV and moves up as you type.
 - With several Plex servers, the server menu on TV sits beside the logo and leaves more room for posters.
 - Pages that are empty or can’t load say so in the middle of the screen. On a remote, **Try again** is already selected when there’s something to retry.
-- On TV, the trash icon in Downloads appears on the title you’ve moved to. Press Right to reach it.
+- On TV, the trash icon in [Downloads](docs/android.md#watch-offline) appears on the title you’ve moved to. Press Right to reach it.
 - **Settings** groups related choices. **Controls** is now **Skip & autoplay**, which also has autoplay, **Still watching?** and trailers.
-- Profiles keeps people apart from the actions, and signing out has its own row.
+- [Profiles](docs/android.md#profiles) keeps people apart from the actions, and signing out has its own row.
 - Up Next covers less of the film. **Still watching?** offers **Keep watching** or **Not now**.
 - Guests in a self-hosted watch party now see how far through the film they are.
 - TalkBack reads chapter names and times in the player.
 
 **Faster libraries**
 
-- With several Plex servers, Library opens as soon as one answers. Titles from a slower server slide into place, and the title you’re on stays selected. Before, Library could wait 10 seconds for a server that wasn’t answering.
+- With [several Plex servers](docs/android.md#several-plex-servers), Library opens as soon as one answers. Titles from a slower server slide into place, and the title you’re on stays selected. Before, Library could wait 10 seconds for a server that wasn’t answering.
 - Large Plex and Jellyfin libraries, and Jellyfin’s Home, load with fewer requests.
 
 **Player**
 
 - On Plex, **Skip credits** no longer jumps past a scene after the credits. Shelfskip also recognises more chapter names for intros and credits.
-- Choose how Skip intro and Skip credits work on Jellyfin too, in **Settings → Skip & autoplay**.
+- Choose how [Skip intro and Skip credits](docs/android.md#skip-intros-and-credits) work on Jellyfin too, in **Settings → Skip & autoplay**.
 - **Skip intro** goes away if you move past the intro from a notification or picture-in-picture.
 - Playlists, collections and libraries pick up a title where you paused it, even if you’re watching it again. After a show’s finale, **Play** opens the first episode you haven’t watched.
 - Skipping works when the server doesn’t say how long a film is. If you rewind out of Up Next, its countdown starts again.
@@ -48,6 +46,14 @@ These changes are in the source but not in a download yet. The latest Android re
 - A Quick Connect code stays on screen through a dropped connection.
 - Long problem reports arrive whole on your phone.
 - If you cancel an update download, the next one works.
+
+## [0.1.556](https://github.com/thesammykins/shelfskip/releases/tag/build-556) (Meta Quest 3, experimental)
+
+**We haven’t tried this build on a headset.**
+
+- The download is about 56 MB instead of 102 MB. It takes about 135 MB once installed.
+- This build has the parts of the Android versions since 0.1.237 that work with Plex on Quest: arranging Home, wider search, pinned library views, saving playlists and collections, pausing downloads and choosing how far each skip goes. Live TV, casting and Jellyfin are for Android only.
+- Room controls tell you if room access was refused.
 
 ## [0.1.474](https://github.com/thesammykins/shelfskip/releases/tag/build-474) (Android)
 

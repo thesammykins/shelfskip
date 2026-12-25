@@ -4,7 +4,7 @@
 
 Watch movies and TV shows from your Plex or Jellyfin server on your device or cast them to a TV. Save a season or a playlist for a trip. With Plex you can also watch with friends.
 
-**[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-237) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
+**[Download for Android](https://github.com/thesammykins/shelfskip/releases/latest/download/shelfskip.apk)** · [Meta Quest 3 (experimental)](https://github.com/thesammykins/shelfskip/releases/tag/build-556) · [Android release notes and checksums](https://github.com/thesammykins/shelfskip/releases/latest) · [Changelog](CHANGELOG.md)
 
 The Android APK runs on ARM devices with Android 10 or later, including Android XR.
 
@@ -14,7 +14,7 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 
 ## Find something you can finish
 
-Choose **Any length** in Continue Watching to cycle through time limits for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Long-press the limit to clear it.
+Choose **Any length** in Continue Watching to pick a time limit for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Choose **Any length** in the list to see everything again.
 
 If you’ve finished with a title, [take it off Continue Watching](docs/android.md#continue-watching) with the cross on its card.
 
@@ -137,7 +137,7 @@ With a RayNeo Pocket TV Pro and VITURE Luma Ultra glasses, the app runs on the T
 
 ## Meta Quest 3
 
-[Download the experimental Quest 0.1.237 APK](https://github.com/thesammykins/shelfskip/releases/download/build-237/shelfskip-quest.apk) · [Release notes and checksums](https://github.com/thesammykins/shelfskip/releases/tag/build-237)
+[Download the experimental Quest 0.1.556 APK](https://github.com/thesammykins/shelfskip/releases/download/build-556/shelfskip-quest.apk) · [Release notes and checksums](https://github.com/thesammykins/shelfskip/releases/tag/build-556)
 
 Watch in your own space with **Passthrough** or take a seat in one of five rooms. Choose **Browse** to open your library during playback and **Video** to return to the film. For side-by-side or over-under video, use **3D** to override the format Shelfskip detects.
 
@@ -152,7 +152,9 @@ These views are rendered from the room models and baked lighting in the released
 | **Theatre** | **Living room** |
 | ![Theatre with floor speakers, acoustic panels and a recliner](docs/screenshots/quest-theatre.webp) | ![Living room overlooking the city at dusk](docs/screenshots/quest-living-room.webp) |
 
-We haven’t tested the upgrade from [the windowed 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208) on a headset. Stay on 208 if you prefer separate windows. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
+**We haven’t tried this build, or updating to it, on a headset.** The download is about 56 MB and takes about 135 MB once installed. If you use 0.1.237, you can stay on it until we have.
+
+This version replaces the separate windows in [the 0.1.208 build](https://github.com/thesammykins/shelfskip/releases/tag/build-208). Stay on 208 if you prefer them. If Android reports a signature conflict, stop. Uninstalling deletes your downloads.
 
 ## Report a bug
 
