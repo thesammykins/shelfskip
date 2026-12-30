@@ -8,7 +8,8 @@
 - On Plex and Jellyfin, [Library shows episodes left and watch progress](docs/android.md#library-progress-unreleased). **Release date** sorts titles across Plex servers even when some dates only have a year.
 - Seasons and episodes can show their series logo in Details and the player when Plex or Jellyfin only lists the artwork on the show.
 - Questions and lists of choices open in the bottom corner, or in a sheet on a phone. Text entry and QR codes stay in the centre. Opening a pop-up over video keeps the system bars hidden. A drag ending outside a pop-up no longer closes it.
-- If Plex records a finish but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch.
+- On Plex, **Resume** on a film’s page now uses your pause on this device while it waits to sync. **Start over** still plays from the beginning.
+- If Plex records a finish before the request times out but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch. A finish recorded after the timeout can still restart the film.
 - Look for the new Shelfskip icon on your home screen and the new banner on TV.
 
 ## Unreleased (Android and Quest)

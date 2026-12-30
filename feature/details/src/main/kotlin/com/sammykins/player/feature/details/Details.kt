@@ -166,6 +166,7 @@ import com.sammykins.player.model.label
 import com.sammykins.player.model.mergedTitle
 import com.sammykins.player.model.seriesDestination
 import com.sammykins.player.playback.LanguagePreferences
+import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.SeriesAudio
 import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.playback.ThemeMusic
@@ -221,6 +222,7 @@ internal class DetailsModel(
     private val id: String,
     downloads: Downloads,
     saves: SaveSource,
+    private val progress: PlaybackProgress,
     /** Season number requested by a season card or an episode's series link. */
     private val season: Int? = null,
     /** The episode whose series link opened this page. */
@@ -279,7 +281,7 @@ internal class DetailsModel(
         val ready = state as? DetailsState.Ready ?: return
         val season = ready.seasons.getOrNull(ready.season)
         try {
-            val details = withContext(Dispatchers.IO) { server.details(id) }
+            val details = withContext(Dispatchers.IO) { progress.withPlexProgress(server.details(id)) }
             val fresh = season?.let { withContext(Dispatchers.IO) { server.children(id).associateBy(Title::id) } }
             val seasons = ready.seasons.map { fresh?.get(it.id) ?: it }
             val next = if (season == null) null else upNext(details.title, seasons)
@@ -342,7 +344,9 @@ internal class DetailsModel(
             viewModelScope.launch {
                 val loaded =
                     try {
-                        DetailsState.Ready(withContext(Dispatchers.IO) { server.details(id) })
+                        DetailsState.Ready(
+                            withContext(Dispatchers.IO) { progress.withPlexProgress(server.details(id)) },
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -431,7 +435,7 @@ internal class DetailsModel(
             }
     }
 
-    /** Plays [episode]'s first version from Plex's bookmark, without opening its details. */
+    /** Resumes [episode] without opening its details. */
     fun playEpisode(
         episode: Title,
         quality: PlaybackQuality,
@@ -443,7 +447,9 @@ internal class DetailsModel(
         viewModelScope.launch {
             val details =
                 try {
-                    withContext(Dispatchers.IO) { server.resolveTitle(episode.id, episode.guid) }
+                    withContext(Dispatchers.IO) {
+                        progress.withPlexProgress(server.resolveTitle(episode.id, episode.guid))
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -551,12 +557,12 @@ fun DetailsRoute(
     preview: Title? = null,
 ) {
     val serverId = server.storageId
+    val app = LocalContext.current.applicationContext
     val model =
         viewModel(key = "details:${System.identityHashCode(server)}:$titleId") {
-            DetailsModel(server, titleId, downloads, saves, season, episode)
+            DetailsModel(server, titleId, downloads, saves, PlaybackProgress(app, serverId), season, episode)
         }
     val restore = remember(model) { model.returnCredit }
-    val app = LocalContext.current.applicationContext
     val look = remember(serverId) { DetailsLook(app, serverId) }
     val remote = !touch()
     var restoreExtra by remember(model) { mutableStateOf(model.returnExtra) }

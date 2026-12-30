@@ -291,6 +291,10 @@ Shelfskip starts **Quick Connect** automatically. Approve the code in a Jellyfin
 
 ## Watch offline
 
+**In the next Android update:** While Plex is still waiting for your place to sync, **Resume** on the film’s page uses the pause saved on this device. This works on a first viewing and a rewatch. A newer viewing on another device still takes precedence. **Start over** still plays from the beginning.
+
+If Plex records a finish after Shelfskip stops waiting for a reply, the film can still restart. Shelfskip can’t tell that late finish from a newer one on another device. On a show’s page, **Play** can resume an episode even while Plex is still waiting for your pause to sync.
+
 If you watch two matching Plex downloads, both resume at your last pause after sync. For example, pause HD at 5:00, then rewind UHD to 1:40 and pause. After syncing, either file opens at 1:40 even without a connection.
 
 Open a movie or episode and choose **Download**. For more than one title:
