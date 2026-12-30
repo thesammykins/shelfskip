@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.player.android.compose)
 }
 
+android {
+    sourceSets.getByName("main").res.directories += "../../assets/cue/res"
+}
+
 dependencies {
     implementation(projects.core.model)
     implementation(libs.androidx.activity.compose)

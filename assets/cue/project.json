@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "family": "Shelfskip Cue",
+  "vendor": "SHSK",
+  "tabular": true,
+  "sample": "Low Tide · 1:11:40 · Résumé",
   "glyphs": {
     "0": {
       "advance": 625,

@@ -184,7 +184,9 @@ adb install -r quest/build/outputs/apk/debug/quest-debug.apk
 
 Use debug builds for development only. Run `./gradlew verify` to check compilation, Android lint, formatting and module boundaries.
 
-Source builds of Android and Quest now include [Shelfskip Cue](tools/cue/README.md), our typeface and icons. The [offline review example](tools/cue/example.html) includes the editor and artwork sources. These changes aren’t in the published APKs yet.
+Source builds of Android and Quest now include [Shelfskip Cue](assets/cue/specimen.png), our typeface and icons. These changes aren’t in the published APKs yet.
+
+For another Shelfskip app, copy [assets/cue](assets/cue). Use the [TrueType files](assets/cue/res/font) as the primary family at weights 400 through 800, with system fallback for missing characters. The [SVG icons](assets/cue/svg) use `currentColor`. The [editable source](assets/cue/project.json) contains both sets of drawings. App builds don’t need the editor.
 
 ## Licence
 
