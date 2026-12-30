@@ -68,7 +68,9 @@ import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
 import com.sammykins.player.core.designsystem.posterWidth
+import com.sammykins.player.core.designsystem.showsBack
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.Downloads
@@ -673,7 +675,7 @@ private fun Ready(
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
                     // Room for Back, which floats over the grid on a touch screen.
-                    Modifier.padding(top = if (touch()) 52.dp else 0.dp, bottom = 4.dp),
+                    Modifier.padding(top = if (touch() && showsBack()) 52.dp else 0.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val editName = if (playlist) "Edit playlist" else "Edit collection"
@@ -762,6 +764,7 @@ private fun Ready(
                         WideRow(
                             if (canPlay) play else open,
                             Modifier.weight(1f).then(focus),
+                            onLongClick = holdMenu(item),
                             verticalPadding = 8.dp,
                             cue = if (canPlay) Cue.Tap else Cue.Open,
                         ) {
@@ -778,6 +781,7 @@ private fun Ready(
                         url,
                         { onOpen(item) },
                         focusModifier = focus,
+                        onLongClick = holdMenu(item),
                         onImage = receive,
                     )
                 }
@@ -792,14 +796,14 @@ private fun Ready(
     }
 }
 
-/** A TV remote has its own Back button. With TalkBack on this one stays, because it can't reach a hidden button. */
+/** For a headset: phones and remotes have Back already. TalkBack can't reach a hidden button, so with it on this stays. */
 @Composable
 private fun FloatingBack(
     visible: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (!touch()) return
+    if (!touch() || !showsBack()) return
     val context = LocalContext.current
     val explored =
         remember(context) {

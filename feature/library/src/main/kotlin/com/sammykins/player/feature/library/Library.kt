@@ -80,7 +80,9 @@ import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
 import com.sammykins.player.core.designsystem.listPoster
+import com.sammykins.player.core.designsystem.menuHoldsLibraries
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.core.designsystem.rememberGridSlide
 import com.sammykins.player.core.designsystem.slides
@@ -772,6 +774,8 @@ fun LibraryRoute(
     servers: ServerFilter? = null,
     playTitles: PlayTitles? = null,
     pins: LibraryPins? = null,
+    /** The library opened from the menu. */
+    library: String? = null,
     onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -823,6 +827,7 @@ fun LibraryRoute(
         list = model.list,
         onList = model::showAsList,
         pins = pins,
+        library = library,
     ) { title ->
         title.destination?.let {
             val source = shelf.server(title.source?.storageId) ?: return@let
@@ -855,8 +860,14 @@ internal fun LibraryScreen(
     list: Boolean = false,
     onList: (Boolean) -> Unit = {},
     pins: LibraryPins? = null,
+    /** The library opened from the menu. Its item stays selected there, and its first title takes the remote. */
+    library: String? = null,
     onOpenTitle: (Title) -> Unit,
 ) {
+    val open = (state as? LibraryState.Browse)?.section?.id ?: library
+    val place =
+        if (library == null) -1 else destinations.indexOfFirst { it.library != null && it.library == open }
+    var entered by rememberSaveable { mutableStateOf(library == null) }
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
     var focused by remember(titles.isEmpty()) { mutableStateOf<Pair<Int, String>?>(null) }
     // Read focus in the artwork callbacks, without rebuilding every visible card on each move.
@@ -874,7 +885,7 @@ internal fun LibraryScreen(
     val returnTo = remember { playedFrom.takeIf { it in playback.indices } }
     CatalogFrame(
         destinations,
-        selected,
+        if (place >= 0) place else selected,
         onSelect,
         bitmap,
         servers = servers,
@@ -901,7 +912,12 @@ internal fun LibraryScreen(
                         val icon = if (list) PlayerIcons.Grid else PlayerIcons.List
                         PlayerButton(ButtonAction(icon.name, { onList(!list) }, icon, iconOnly = true))
                     }
-                    if (pins != null && state.query.filterCount > 0) {
+                    if (pins != null && state.query.filterCount == 0 && menuHoldsLibraries()) {
+                        val on = pins.isOnMenu(state.section)
+                        val name = if (on) "Remove from menu" else "Add to menu"
+                        val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
+                        PlayerButton(ButtonAction(name, { pins.toggleMenu(state.section) }, icon, iconOnly = true))
+                    } else if (pins != null && state.query.filterCount > 0) {
                         val view = LibraryView(state.section, state.query)
                         val on = pins.isOnHome(view)
                         val name = if (on) "Unpin from Home" else "Pin to Home"
@@ -929,16 +945,15 @@ internal fun LibraryScreen(
                 }
 
                 is LibraryState.Browse -> {
+                    val finger = touch()
                     val initial = remember { FocusRequester() }
                     val sectionIndex = state.sections.indexOf(state.section)
                     val restoreIndex =
                         remember(titles, restore) {
-                            if (restore == null ||
-                                returnTo != null
-                            ) {
-                                -1
-                            } else {
-                                titles.indexOfFirst { it.cardId == restore }
+                            when {
+                                returnTo != null -> -1
+                                restore != null -> titles.indexOfFirst { it.cardId == restore }
+                                else -> if (entered || finger) -1 else titles.indices.firstOrNull() ?: -1
                             }
                         }
                     val restoreId = titles.getOrNull(restoreIndex)?.cardId
@@ -957,7 +972,6 @@ internal fun LibraryScreen(
                             )
                         }
                     }
-                    val finger = touch()
                     val names: @Composable (Modifier) -> Unit = { place ->
                         LazyRow(
                             state = sections,
@@ -973,7 +987,10 @@ internal fun LibraryScreen(
                                 FilterChip(
                                     section.name,
                                     selected = chosen,
-                                    onClick = { onSection(section) },
+                                    onClick = {
+                                        entered = true
+                                        onSection(section)
+                                    },
                                     modifier =
                                         (if (chosen) Modifier.focusRequester(initial) else Modifier)
                                             .bringIntoViewRequester(reveal)
@@ -1130,13 +1147,10 @@ internal fun LibraryScreen(
                                                 onOpenTitle(item)
                                             },
                                             onLongClick =
-                                                if (item.kind is TitleKind.Movie ||
-                                                    item.kind is TitleKind.Show
-                                                ) {
-                                                    { onHold(item) }
-                                                } else {
-                                                    null
-                                                },
+                                                holdMenu(item)
+                                                    ?: { onHold(item) }.takeIf {
+                                                        item.kind is TitleKind.Movie || item.kind is TitleKind.Show
+                                                    },
                                             focusModifier =
                                                 Modifier
                                                     .focusRequester(requester)
@@ -1215,7 +1229,10 @@ internal fun LibraryScreen(
                                             },
                                         )
                                         if (item.cardId == restoreId) {
-                                            LaunchedEffect(Unit) { if (!restored) restored = previous.requestFocus() }
+                                            LaunchedEffect(Unit) {
+                                                if (!restored) restored = previous.requestFocus()
+                                                entered = true
+                                            }
                                         }
                                     }
                                     if (page.more != LibraryState.More.End) {

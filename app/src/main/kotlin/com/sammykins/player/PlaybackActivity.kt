@@ -62,6 +62,8 @@ internal class JellyfinVideo(
     val queue: List<Title>? = null,
     /** What is left of a split film once an earlier part has played. */
     val laterParts: List<Title>? = null,
+    /** Opens paused on the subtitle search. */
+    val findSubtitles: Boolean = false,
 ) : Video
 
 internal data class LocalPlayer(
@@ -175,6 +177,10 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
     val settings = currentSettings.value
     val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
     downloadPlayer(Provider.Jellyfin, null, downloads, settings, screenOff, pip, { replace(LocalPlayer(it)) }, exit)
+    entry<ExtraPlayer> {
+        NotePlayerOpened(it, Provider.Jellyfin)
+        OpenExtra(server, it.extraId, { exit(it) }, settings.playback, pip, screenOff, settings.cues)
+    }
     entry<JellyfinVideo> { route ->
         NotePlayerOpened(route, Provider.Jellyfin)
         JellyfinPlayer(
@@ -194,6 +200,7 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
             onOtherVersion = { otherVersion(route) },
             queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(route, it?.cardId) } },
             laterParts = route.laterParts,
+            findSubtitles = route.findSubtitles,
             onPart = { part, start, rest ->
                 replace(JellyfinVideo(part.id, part.id, start, route.queue, laterParts = rest))
             },

@@ -212,5 +212,6 @@ private fun ShelfPage(
         onNearEnd = model::more,
         emptyMessage = "Nothing on this shelf now",
         provider = provider,
+        opened = true,
     )
 }

@@ -28,18 +28,19 @@ data class PlexChannelId(
 
 /** Only the selected PMS's enabled tuner mappings can authorise a tune. Never use a cloud channel feed. */
 class PlexLiveTv internal constructor(
-    private val base: HttpUrl,
-    private val storageId: String,
+    internal val base: HttpUrl,
+    internal val storageId: String,
     private val http: Call.Factory,
 ) {
-    private class Mapping(
+    internal class Mapping(
         val id: PlexChannelId,
         val device: String,
         val number: String,
         val epg: String?,
+        val tuners: Int,
     )
 
-    private fun mappings(): List<Mapping> =
+    internal fun mappings(): List<Mapping> =
         buildList {
             val dvrs = request(Request.Builder().url(base.newBuilder().addPathSegments("livetv/dvrs").build()))
             for (row in dvrs.rows("Dvr")) {
@@ -51,17 +52,18 @@ class PlexLiveTv internal constructor(
                 for (device in row.rows("Device")) {
                     if (device.text("protocol") != "livetv" || device.text("state") != "enabled") continue
                     val deviceId = device.text("key")?.takeIf(String::isNotBlank) ?: continue
+                    val tuners = device.text("tuners")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
                     for (mapping in device.rows("ChannelMapping")) {
                         if (mapping.text("enabled") != "1") continue
                         val key = mapping.text("channelKey")?.takeIf(CHANNEL::matches) ?: continue
                         val number = mapping.text("deviceIdentifier")?.takeIf(String::isNotBlank) ?: continue
-                        add(Mapping(PlexChannelId(storageId, dvr, key), deviceId, number, epg))
+                        add(Mapping(PlexChannelId(storageId, dvr, key), deviceId, number, epg, tuners))
                     }
                 }
             }
         }
 
-    private fun mappings(channel: PlexChannelId): List<Mapping> {
+    internal fun mappings(channel: PlexChannelId): List<Mapping> {
         if (channel.storageId != storageId) throw IOException("This channel belongs to another login")
         return mappings().filter { it.id == channel }.ifEmpty { throw IOException("No tuner for this channel") }
     }
@@ -83,13 +85,25 @@ class PlexLiveTv internal constructor(
     fun programmes(
         channel: PlexChannelId,
         day: GuideDay,
-    ): List<Programme<PlexChannelId>> {
+    ): List<Programme<PlexChannelId>> =
+        airings(channel, day.start, day.end)
+            .map { it.second }
+            .filter { it in day }
+            .distinctBy { it.id }
+            .sortedBy { it.start }
+
+    /** Each showing on the UTC dates the times touch, with the listing it came from. */
+    internal fun airings(
+        channel: PlexChannelId,
+        from: Instant,
+        until: Instant,
+    ): List<Pair<JsonObject, Programme<PlexChannelId>>> {
         val epg = mappings(channel).first().epg ?: return emptyList()
         val gridKey = lineup(epg)[channel.key]?.text("gridKey") ?: return emptyList()
         val url = base.newBuilder().addPathSegments("$epg/grid").addQueryParameter("channelGridKey", gridKey)
-        val programmes = mutableListOf<Programme<PlexChannelId>>()
-        var date = day.start.atZone(UTC).toLocalDate()
-        while (date.atStartOfDay(UTC).toInstant() < day.end) {
+        val airings = mutableListOf<Pair<JsonObject, Programme<PlexChannelId>>>()
+        var date = from.atZone(UTC).toLocalDate()
+        while (date.atStartOfDay(UTC).toInstant() < until) {
             val grid = request(Request.Builder().url(url.setQueryParameter("date", date.toString()).build()))
             for (item in grid.rows("Metadata")) {
                 val title = item.text("title")?.takeIf(String::isNotBlank) ?: continue
@@ -99,14 +113,13 @@ class PlexLiveTv internal constructor(
                     val start = media.text("beginsAt")?.toLongOrNull() ?: continue
                     val end = media.text("endsAt")?.toLongOrNull() ?: continue
                     if (start >= end || start !in 0..MAX_EPOCH || end > MAX_EPOCH) continue
-                    val programme =
-                        Programme(channel, id, title, Instant.ofEpochSecond(start), Instant.ofEpochSecond(end))
-                    if (programme in day) programmes += programme
+                    airings +=
+                        item to Programme(channel, id, title, Instant.ofEpochSecond(start), Instant.ofEpochSecond(end))
                 }
             }
             date = date.plusDays(1)
         }
-        return programmes.distinctBy { it.id }.sortedBy { it.start }
+        return airings
     }
 
     fun tune(channel: PlexChannelId): PlexLiveStream {
@@ -158,22 +171,25 @@ class PlexLiveTv internal constructor(
             ready = true
             return stream
         } finally {
-            if (!ready) http.releaseTuner(stop)
+            if (!ready) http.delete(stop)
         }
     }
 
-    private fun request(builder: Request.Builder): JsonObject = http.newCall(builder.build()).container()
+    internal fun request(builder: Request.Builder): JsonObject = http.newCall(builder.build()).container()
+
+    internal fun delete(path: String) = http.delete(base.newBuilder().addPathSegments(path).build())
 }
 
 private val MAX_EPOCH = Instant.MAX.epochSecond
 private val SESSION = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 private val SEGMENT = Regex("[0-9]+\\.ts")
 
-private fun Call.Factory.releaseTuner(stop: HttpUrl) {
+/** Something already gone counts as deleted. */
+private fun Call.Factory.delete(url: HttpUrl) {
     newCall(
         Request
             .Builder()
-            .url(stop)
+            .url(url)
             .delete()
             .build(),
     ).execute().use {
@@ -229,6 +245,6 @@ class PlexLiveStream internal constructor(
     override fun close() {
         if (closed) return
         closed = true
-        http.releaseTuner(stop)
+        http.delete(stop)
     }
 }

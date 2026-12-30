@@ -2,6 +2,9 @@
 
 package com.sammykins.player.core.designsystem
 
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -15,83 +18,96 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 
-internal sealed interface GlassSource {
-    class Still(
-        val layer: GraphicsLayer,
-    ) : GlassSource {
-        var origin by mutableStateOf(Offset.Zero)
-    }
+internal sealed class GlassSource {
+    val state = HazeState()
 
-    class Live(
-        val state: HazeState,
-    ) : GlassSource
+    class Still : GlassSource()
+
+    class Live : GlassSource()
 }
 
 internal val LocalGlassSource = staticCompositionLocalOf<GlassSource?> { null }
-private val Radius = 12.dp
-private val LiveStyle =
-    HazeBlurStyle {
-        blurRadius(Radius)
-        noiseFactor(0f)
-    }
 
-/** A still has one blurred layer shared by every panel, regardless of the number of orbiters. */
+/** Share the sharp source. Each panel's outline determines its own sampling radius. */
 @Composable
-internal fun Modifier.artworkSource(): Modifier =
-    when (val source = LocalGlassSource.current) {
-        null -> {
-            this
-        }
+internal fun Modifier.artworkSource(): Modifier = LocalGlassSource.current?.let { hazeSource(it.state) } ?: this
 
-        is GlassSource.Live -> {
-            hazeSource(source.state)
-        }
-
-        is GlassSource.Still -> {
-            graphicsLayer()
-                .onGloballyPositioned { source.origin = it.positionInRoot() }
-                .drawWithContent {
-                    source.layer.renderEffect = BlurEffect(Radius.toPx(), Radius.toPx())
-                    source.layer.record { this@drawWithContent.drawContent() }
-                    drawContent()
+@Composable
+internal fun Modifier.sample(
+    source: GlassSource,
+    shape: Shape,
+): Modifier {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val style =
+        remember(shape, density, direction) {
+            val ramp = with(density) { 36.dp.toPx() }
+            val profile =
+                if (Build.VERSION.SDK_INT >= 33) {
+                    HazeProgressive.Brush(PanelRamp(shape, density, direction, ramp))
+                } else {
+                    // Android 12 supports multiple radii only for full-resolution linear gradients.
+                    HazeProgressive.verticalGradient(endY = ramp, easing = { smooth(it, 0f, 1f) })
                 }
-        }
-    }
-
-@Composable
-internal fun Modifier.sample(source: GlassSource): Modifier =
-    when (source) {
-        is GlassSource.Live -> {
-            hazeBlur(HazeInput.Sources(source.state), LiveStyle)
-        }
-
-        is GlassSource.Still -> {
-            var origin by remember { mutableStateOf(Offset.Zero) }
-            onGloballyPositioned { origin = it.positionInRoot() }.drawWithContent {
-                val offset = source.origin - origin
-                translate(offset.x, offset.y) { drawLayer(source.layer) }
-                drawContent()
+            HazeBlurStyle {
+                blurRadius(12.dp)
+                noiseFactor(0f)
+                progressive(profile)
             }
         }
+    val mode = if (Build.VERSION.SDK_INT >= 33) HazePerformanceMode.Balanced else HazePerformanceMode.Quality
+    return hazeBlur(HazeInput.Sources(source.state), style, performanceMode = mode)
+}
+
+@RequiresApi(33)
+private class PanelRamp(
+    private val shape: Shape,
+    private val density: Density,
+    private val direction: LayoutDirection,
+    private val ramp: Float,
+) : ShaderBrush() {
+    private val shader = RuntimeShader(PANEL_RAMP)
+
+    override fun createShader(size: Size): Shader {
+        val outline = shape.createOutline(size, direction, density) as? Outline.Rounded
+        shader.setFloatUniform("halfSize", size.width / 2, size.height / 2)
+        shader.setFloatUniform("corner", outline?.roundRect?.topLeftCornerRadius?.x ?: 0f)
+        shader.setFloatUniform("ramp", minOf(ramp, size.minDimension / 2))
+        return shader
     }
+}
+
+// Haze multiplies its Gaussian radius by this alpha in both passes, before drawing the panel content.
+private const val PANEL_RAMP = """
+    uniform float2 halfSize;
+    uniform float corner;
+    uniform float ramp;
+    half4 main(float2 p) {
+        float2 q = abs(p - halfSize) - halfSize + corner;
+        float inset = corner - length(max(q, float2(0.0))) - min(max(q.x, q.y), 0.0);
+        return half4(smoothstep(0.0, max(ramp, 1.0), inset));
+    }
+"""
 
 @Composable
 internal fun Modifier.litEdge(

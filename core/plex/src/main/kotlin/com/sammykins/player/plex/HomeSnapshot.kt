@@ -189,7 +189,10 @@ class HomeSnapshot private constructor(
                 "lastViewedAt",
             )
 
-        private fun cardFields(row: JsonObject): JsonObject = JsonObject(row.filterKeys { it in fields })
+        private fun cardFields(row: JsonObject): JsonObject {
+            val logo = row.logo()?.let { mapOf("Image" to JsonArray(listOf(it))) }.orEmpty()
+            return JsonObject(row.filterKeys { it in fields } + logo)
+        }
 
         /** Strip the part URL before either publishing the early shelf or persisting it. */
         internal fun resumeCard(
@@ -276,7 +279,8 @@ internal fun HttpUrl.artworkUrl(
         .addQueryParameter("url", artwork.path)
         .addQueryParameter("width", width.toString())
         .addQueryParameter("height", height.toString())
-        .addQueryParameter("minSize", "1")
+        // Pictures cover the size asked for and get cropped. A logo is shown whole, so it fits inside.
+        .addQueryParameter("minSize", if ("/clearLogo/" in artwork.path) "0" else "1")
         .addQueryParameter("upscale", "1")
         .build()
 }

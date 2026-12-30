@@ -121,7 +121,7 @@ internal fun PlexServer.sync(
     journal: PlaybackProgress,
     titleId: String,
     session: String,
-    throughMs: Long = Long.MAX_VALUE,
+    throughMs: Long? = null,
 ) {
     try {
         lateinit var title: Title

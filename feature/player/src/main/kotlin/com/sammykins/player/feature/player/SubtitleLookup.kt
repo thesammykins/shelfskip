@@ -41,13 +41,12 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.openInBrowser
 import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.SubtitleMatch
 import com.sammykins.player.model.SubtitleProvider
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.playback.LanguagePreferences
-import com.sammykins.player.plex.PlexServer
-import com.sammykins.player.plex.SubtitleMatch
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
@@ -79,6 +78,13 @@ private sealed interface Lookup {
     ) : Lookup
 }
 
+/** Where the player looks for subtitles. [saves] when choosing one keeps it on the server. */
+internal class SubtitleSearch(
+    val label: String,
+    val saves: Boolean,
+    val find: suspend (language: String) -> List<SubtitleMatch>,
+)
+
 private fun language(code: String) = Locale.forLanguageTag(code).displayLanguage
 
 private fun Title.caption(): String =
@@ -100,15 +106,17 @@ private fun Title.caption(): String =
 @Composable
 internal fun SubtitleLookup(
     title: Title,
-    server: PlexServer?,
-    provider: SubtitleProvider,
+    /** Null while the server is out of reach. */
+    search: SubtitleSearch?,
+    /** A site to offer beside the search. */
+    browser: SubtitleProvider?,
     preferred: String?,
     close: () -> Unit,
     apply: suspend (SubtitleSource) -> Unit,
 ) {
     val network = LocalContext.current.getSystemService(ConnectivityManager::class.java)
 
-    fun offline() = server == null || network?.activeNetwork == null
+    fun offline() = search == null || network?.activeNetwork == null
     var state by remember { mutableStateOf<Lookup>(if (offline()) Lookup.Offline else Lookup.Languages) }
     val page = state
     val back: () -> Unit = {
@@ -124,19 +132,13 @@ internal fun SubtitleLookup(
     val currentClose by rememberUpdatedState(close)
     LaunchedEffect(page) {
         if (page !is Lookup.Search && page !is Lookup.Download) return@LaunchedEffect
-        if (offline() || server == null) {
+        if (offline() || search == null) {
             state = Lookup.Offline
             return@LaunchedEffect
         }
         try {
             if (page is Lookup.Search) {
-                val matches =
-                    if (provider == SubtitleProvider.Stremio) {
-                        server.stremioSubtitles(title, page.code)
-                    } else {
-                        server.findSubtitles(title.id, page.code)
-                    }
-                state = Lookup.Results(page.code, matches)
+                state = Lookup.Results(page.code, search.find(page.code))
             } else if (page is Lookup.Download) {
                 currentApply(page.match.download())
                 currentClose()
@@ -152,19 +154,20 @@ internal fun SubtitleLookup(
                 }
         }
     }
-    LookupPanel(title, provider, preferred, page, back) { state = it }
+    LookupPanel(title, search?.label.orEmpty(), search?.saves == true, browser, preferred, page, back) { state = it }
 }
 
 @Composable
 private fun LookupPanel(
     title: Title,
-    configured: SubtitleProvider,
+    source: String,
+    saves: Boolean,
+    browser: SubtitleProvider?,
     preferred: String?,
     page: Lookup,
     back: () -> Unit,
     open: (Lookup) -> Unit,
 ) {
-    val provider = if (configured.browser) SubtitleProvider.Plex else configured
     val first = remember { FocusRequester() }
     val heading = if (page is Lookup.Results) "${language(page.code)} subtitles" else "Find subtitles"
     PlayerPanel(
@@ -198,8 +201,8 @@ private fun LookupPanel(
         key(page) {
             when (page) {
                 Lookup.Languages -> {
-                    if (configured.browser) BrowserSearch(configured, title)
-                    Note(provider.label)
+                    if (browser != null) BrowserSearch(browser, title)
+                    Note(source)
                     val codes =
                         remember(preferred) {
                             listOfNotNull(preferred, Locale.getDefault().language, "en", "fr", "ja", "es")
@@ -223,12 +226,12 @@ private fun LookupPanel(
                 }
 
                 is Lookup.Search, is Lookup.Download -> {
-                    Note(if (page is Lookup.Search) "Searching ${provider.label}…" else "Getting subtitles…")
+                    Note(if (page is Lookup.Search) "Searching $source…" else "Getting subtitles…")
                     Action("Cancel", click = back)
                 }
 
                 is Lookup.Failed -> {
-                    Note("Couldn’t search ${provider.label}.")
+                    Note("Couldn’t search $source.")
                     Action("Try again") { open(page.search) }
                     Action("Change language", false, click = back)
                 }
@@ -243,8 +246,8 @@ private fun LookupPanel(
                     if (page.matches.isEmpty()) {
                         Note("No matches in ${language(page.code)}.")
                     } else {
-                        val source = page.matches.first().provider ?: provider.label
-                        Note(if (provider == SubtitleProvider.Plex) "$source · Saved to Plex on selection" else source)
+                        val from = page.matches.first().provider ?: source
+                        Note(if (saves) "$from · Saved to $source on selection" else from)
                     }
                     page.matches.forEachIndexed { i, match ->
                         val track = match.track
@@ -255,7 +258,7 @@ private fun LookupPanel(
                                 "SDH".takeIf { track.sdh },
                                 "Forced".takeIf { track.forced },
                             )
-                        Action(track.label ?: "${provider.label} ${i + 1}", i == 0, detail.joinToString(" · ")) {
+                        Action(track.label ?: "$source ${i + 1}", i == 0, detail.joinToString(" · ")) {
                             open(Lookup.Download(page, match))
                         }
                     }
@@ -340,7 +343,7 @@ private fun LookupExample(
 ) = PlayerTheme(input = input) {
     Box(Modifier.padding(16.dp)) {
         val title = Title("example", "The crossing", 0, 0, TitleKind.Episode("Southern Passage", 1, 9))
-        LookupPanel(title, SubtitleProvider.SubtitleCat, "en", page, {}) {}
+        LookupPanel(title, "Plex", true, SubtitleProvider.SubtitleCat, "en", page, {}) {}
     }
 }
 

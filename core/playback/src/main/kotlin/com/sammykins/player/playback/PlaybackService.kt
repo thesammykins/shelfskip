@@ -124,7 +124,8 @@ private class SessionPlayer(
                 MediaMetadata
                     .Builder()
                     .setTitle(title.name)
-                    .setArtist((title.kind as? TitleKind.Episode)?.show)
+                    // Android reads a missing artist aloud as "Slack Water by null".
+                    .setArtist((title.kind as? TitleKind.Episode)?.show.orEmpty())
                     .build(),
             ).build()
 

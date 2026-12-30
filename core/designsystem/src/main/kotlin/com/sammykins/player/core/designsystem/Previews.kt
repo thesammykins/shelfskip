@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
@@ -313,34 +312,35 @@ private fun PanelFinishPreview(
         listOf("Material", "Glass", "Tinted", "Solid").forEach { finish ->
             val theme = if (finish == "Material") PanelTheme.Material else PanelTheme.Glass
             val over = if (finish == "Tinted" || finish == "Solid") PanelOver.Video else PanelOver.Artwork
-            PlayerTheme(
-                profile = profile,
-                panelTheme = theme,
-                reduceTransparency = finish == "Solid",
-            ) {
-                val layer = rememberGraphicsLayer()
-                val source = if (finish == "Glass") remember(layer) { GlassSource.Still(layer) } else null
-                CompositionLocalProvider(LocalGlassSource provides source) {
-                    Box(Modifier.weight(1f).fillMaxSize()) {
-                        Box(
-                            Modifier.fillMaxSize().artworkSource().background(
-                                Brush.linearGradient(
-                                    0f to Color(0xff203a58),
-                                    0.48f to Color(0xffebb087),
-                                    0.481f to Color(0xff294259),
-                                    0.55f to Color(0xff608898),
-                                    0.551f to Color(0xffc18d77),
-                                    1f to Color(0xff423756),
+            Box(Modifier.weight(1f)) {
+                PlayerTheme(
+                    profile = profile,
+                    panelTheme = theme,
+                    reduceTransparency = finish == "Solid",
+                ) {
+                    val source = if (finish == "Glass") remember { GlassSource.Still() } else null
+                    CompositionLocalProvider(LocalGlassSource provides source) {
+                        Box(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier.fillMaxSize().artworkSource().background(
+                                    Brush.linearGradient(
+                                        0f to Color(0xff203a58),
+                                        0.48f to Color(0xffebb087),
+                                        0.481f to Color(0xff294259),
+                                        0.55f to Color(0xff608898),
+                                        0.551f to Color(0xffc18d77),
+                                        1f to Color(0xff423756),
+                                    ),
                                 ),
-                            ),
-                        )
-                        Panel(
-                            Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 8.dp),
-                            over = over,
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                PlayerText(finish, style = PlayerTheme.type.title)
-                                PlayerText("Resume", style = PlayerTheme.type.body)
+                            )
+                            Panel(
+                                Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 8.dp),
+                                over = over,
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    PlayerText(finish, style = PlayerTheme.type.title)
+                                    PlayerText("Resume", style = PlayerTheme.type.body)
+                                }
                             }
                         }
                     }
@@ -636,7 +636,7 @@ private class RailProvider : PreviewParameterProvider<ShellScene> {
     override val values = ShellProvider().values.filter { it.layout != Layout.Backdrop }
 }
 
-/** The thin rail with focus in it: icons only, and the focused destination named beside the rail. */
+/** The rail with focus in it, open to show every name and a library the viewer pinned. */
 @Preview(device = TV)
 @Composable
 private fun RailFocusedPreview(
@@ -651,7 +651,10 @@ private fun RailFocusedPreview(
         PosterTheme(seed = PreviewSeeds[2]) {
             // Nothing else can take focus, so launch focus lands in the rail.
             ScreenShell(
-                destinations = PreviewDestinations,
+                destinations =
+                    PreviewDestinations.toMutableList().apply {
+                        add(3, NavDestination("Documentaries", PlayerIcons.Movies, library = "docs"))
+                    },
                 selected = 1,
                 onSelect = {},
                 content = { PlayerText("Library", style = PlayerTheme.type.hero) },

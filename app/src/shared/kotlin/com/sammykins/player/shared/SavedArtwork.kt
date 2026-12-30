@@ -81,6 +81,7 @@ private fun MediaApplication.SaveLibrary(
                     val all = titles()
                     return LibraryArtwork(
                         all.mapNotNull { it.poster }.map { url(it, 288, 432) },
+                        all.mapNotNull { it.logo }.map { url(it, 720, 224) },
                         all.mapNotNull { it.backdrop }.map { url(it, 1920, 1080) },
                     )
                 }

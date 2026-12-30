@@ -48,13 +48,14 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.catalogInsets
+import com.sammykins.player.core.designsystem.showsBack
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinRecording
-import com.sammykins.player.jellyfin.JellyfinTimer
-import com.sammykins.player.jellyfin.RecordingRule
 import com.sammykins.player.jellyfin.Tuners
 import com.sammykins.player.jellyfin.canDeleteRecording
+import com.sammykins.player.model.Booking
 import com.sammykins.player.model.LiveChannel
+import com.sammykins.player.model.RecordingRule
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.plex.PlexSource
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +128,6 @@ private fun LiveTv(
 ) {
     val page = model.page
     val prompt = model.question
-    val timers = model.timers
     val back = { model.back(onBack) }
     var asked by remember { mutableStateOf<Any?>(null) }
     BackHandler(enabled = prompt != null || page is TvPage.Watch || page is TvPage.Saved, onBack = back)
@@ -147,10 +147,11 @@ private fun LiveTv(
         }
         LaunchedEffect(station, today) { model.load(station, today) }
         val show = model.listings(station, today)?.firstOrNull { it.airing(now) }
+        val timers = model.timers(station)
         val record =
             if (show != null && timers != null) {
                 ButtonAction(
-                    if (timers.booking(show) != null) "Scheduled" else "Record",
+                    if (timers.records(show)) "Scheduled" else "Record",
                     { model.options(station, show) },
                 )
             } else {
@@ -161,7 +162,7 @@ private fun LiveTv(
     if (prompt != null) {
         RecordingQuestion(
             prompt,
-            timers,
+            (prompt as? Question.Options)?.let { model.timers(it.station) },
             back,
             model::confirm,
             model::record,
@@ -191,7 +192,9 @@ private fun LiveTv(
                     page.stations,
                     now,
                     model.place,
-                    timers,
+                    model.bookings.values
+                        .flatten()
+                        .takeIf { model.bookings.isNotEmpty() },
                     { station ->
                         model.listings(station, today)?.let { it + model.listings(station, tomorrow).orEmpty() }
                     },
@@ -209,8 +212,14 @@ private fun LiveTv(
 
         is TvPage.Saved -> {
             SavedRecordings(
-                timers.orEmpty(),
+                model.bookings.values.flatten(),
                 page.items,
+                { timer ->
+                    model.bookings.entries
+                        .firstOrNull { timer in it.value }
+                        ?.key
+                        ?.server
+                },
                 { item ->
                     withContext(
                         Dispatchers.IO,
@@ -254,7 +263,7 @@ private fun Back(
     back: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    PlayerButton(ButtonAction("Back", back, PlayerIcons.Back, iconOnly = true), modifier)
+    if (showsBack()) PlayerButton(ButtonAction("Back", back, PlayerIcons.Back, iconOnly = true), modifier)
 }
 
 @Composable
@@ -274,13 +283,16 @@ internal fun WaitForTv() =
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading() }
     }
 
-/** A series rule carries the ID of the episode it was made from, which can have a timer of its own. */
-private val JellyfinTimer.row get() = "$rule ${programme.id}"
+/** A series rule can carry the title and time of an episode, which can have a booking of its own. */
+private val Booking.row get() = "$rule $title $start"
 
 @Composable
 internal fun SavedRecordings(
-    timers: List<JellyfinTimer>,
-    items: List<JellyfinRecording>,
+    timers: List<Booking>,
+    /** Null when finished recordings are in the library instead. */
+    items: List<JellyfinRecording>?,
+    /** Names a booking's server when the guide covers several. */
+    server: (Booking) -> String?,
     canDelete: suspend (JellyfinRecording) -> Boolean,
     confirm: (Question) -> Unit,
     play: (String) -> Unit,
@@ -289,8 +301,9 @@ internal fun SavedRecordings(
     asked: Any? = null,
 ) = PlayerBackground {
     val focus = remember { FocusRequester() }
-    val rows = timers.map { it.row } + items.map { it.id }
+    val rows = timers.map { it.row } + items.orEmpty().map { it.id }
     val target = rows.indexOf(asked)
+    val focuses = target >= 0 || showsBack()
     val checkDelete by rememberUpdatedState(canDelete)
     Column(Modifier.fillMaxSize().catalogInsets(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -298,8 +311,8 @@ internal fun SavedRecordings(
             PlayerText("Recordings", style = PlayerTheme.type.headline)
         }
         if (rows.isEmpty()) {
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            CatalogStatus("No recordings", PlayerIcons.LiveTv)
+            LaunchedEffect(Unit) { if (focuses) focus.requestFocus() }
+            CatalogStatus(if (items == null) "Nothing scheduled" else "No recordings", PlayerIcons.LiveTv)
             return@Column
         }
         // Each heading is a row, and so is the message under an empty one.
@@ -309,7 +322,7 @@ internal fun SavedRecordings(
         fun row(id: String) = if (id == rows.getOrNull(target)) Modifier.focusRequester(focus) else Modifier
         LaunchedEffect(Unit) {
             withFrameNanos {}
-            focus.requestFocus()
+            if (focuses) focus.requestFocus()
         }
         LazyColumn(
             state = list,
@@ -319,14 +332,22 @@ internal fun SavedRecordings(
             item { PlayerText("Scheduled", style = PlayerTheme.type.shelf) }
             if (timers.isEmpty()) item { PlayerText("Nothing scheduled") }
             items(timers) { timer ->
-                val show = timer.programme
                 WideRow({ confirm(Question.Cancel(timer)) }, row(timer.row).fillMaxWidth()) {
                     Column {
-                        PlayerText(show.title + if (timer.rule == RecordingRule.Series) " · Series" else "")
-                        PlayerText(show.start.dateTime(), style = PlayerTheme.type.label)
+                        PlayerText(timer.title + if (timer.rule == RecordingRule.Series) " · Series" else "")
+                        val details =
+                            listOfNotNull(
+                                timer.start?.dateTime(),
+                                server(timer),
+                                if (timer.refused) "Won’t record" else null,
+                            )
+                        if (details.isNotEmpty()) {
+                            PlayerText(details.joinToString(" · "), style = PlayerTheme.type.label)
+                        }
                     }
                 }
             }
+            if (items == null) return@LazyColumn
             item { PlayerText("Recorded", style = PlayerTheme.type.shelf) }
             if (items.isEmpty()) item { PlayerText("No recordings") }
             items(items, key = { it.id }) { item ->
@@ -376,17 +397,18 @@ internal fun TvMessage(
             }
         }
     }
-    LaunchedEffect(title) { focus.requestFocus() }
+    val focuses = actions.isNotEmpty() || showsBack()
+    LaunchedEffect(title) { if (focuses) focus.requestFocus() }
 }
 
 @Composable
-private fun RecordingQuestion(
+internal fun RecordingQuestion(
     prompt: Question,
-    timers: List<JellyfinTimer>?,
+    timers: List<Booking>?,
     back: () -> Unit,
     confirm: (Question) -> Unit,
-    record: (Question.Options, RecordingRule, JellyfinTimer?) -> Unit,
-    cancel: (JellyfinTimer) -> Unit,
+    record: (Question.Options, RecordingRule, Booking?) -> Unit,
+    cancel: (Booking) -> Unit,
     delete: (JellyfinRecording) -> Unit,
     saved: () -> Unit,
 ) {
@@ -402,6 +424,15 @@ private fun RecordingQuestion(
                 "Live TV",
                 back,
                 listOf(ButtonAction("Check recordings", saved)),
+            )
+        }
+
+        is Question.NoTuner -> {
+            TvMessage(
+                "No tuner is free then",
+                "${prompt.show.title} wasn’t scheduled.",
+                back,
+                listOf(ButtonAction("Recordings", saved)),
             )
         }
 
@@ -423,7 +454,8 @@ private fun RecordingQuestion(
                 }
             TvMessage(
                 show.title,
-                "${prompt.station.label} · ${show.start.dateTime()} to ${show.end.clock()}",
+                "${prompt.station.label} · ${show.start.dateTime()} to ${show.end.clock()}" +
+                    if (timer?.refused == true) " · Won’t record" else "",
                 back,
                 actions,
             )
@@ -433,13 +465,13 @@ private fun RecordingQuestion(
             val show = prompt.options.show
             val other = prompt.clashes.singleOrNull()
             val title = if (other == null) "Several recordings overlap" else "Which recording should stay?"
-            val caption = "${show.title} overlaps ${prompt.clashes.joinToString { it.programme.title }}."
+            val caption = "${show.title} overlaps ${prompt.clashes.joinToString { it.title }}."
             val actions =
                 if (other == null) {
                     listOf(keep, ButtonAction("Recordings", saved))
                 } else {
                     listOf(
-                        ButtonAction("Keep ${other.programme.title}", back, primary = true),
+                        ButtonAction("Keep ${other.title}", back, primary = true),
                         ButtonAction("Record ${show.title} instead", { record(prompt.options, prompt.rule, other) }),
                     )
                 }
@@ -451,7 +483,7 @@ private fun RecordingQuestion(
             val title = if (series) "Cancel the series?" else "Cancel the recording?"
             TvMessage(
                 title,
-                prompt.timer.programme.title,
+                prompt.timer.title,
                 back,
                 listOf(
                     keep,

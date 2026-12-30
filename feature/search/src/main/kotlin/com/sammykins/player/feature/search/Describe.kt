@@ -37,6 +37,8 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PopoverActions
 import com.sammykins.player.core.designsystem.PosterGrid
+import com.sammykins.player.core.designsystem.holdMenu
+import com.sammykins.player.core.designsystem.showsBack
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Title
@@ -197,11 +199,14 @@ internal fun DescribeScreen(
         editing = false
         onFind()
     }
-    BackHandler(onBack = onClose)
     CatalogFrame(destinations, selected, onSelect, bitmap) {
+        // Inside the frame, so it comes before the frame's own Back.
+        BackHandler(onBack = onClose)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayerButton(ButtonAction("Back", onClose, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
+                if (showsBack()) {
+                    PlayerButton(ButtonAction("Back", onClose, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
+                }
                 CatalogQueryField(
                     query = text,
                     onQueryChange = onText,
@@ -253,6 +258,7 @@ internal fun DescribeScreen(
                             focus = restore ?: titles.first().cardId.takeIf { showsFocus() },
                             onPoster = { bitmap = it },
                             onOpen = onOpenTitle,
+                            onHold = { holdMenu(it) },
                             modifier = Modifier.weight(1f),
                             dimmed = { !it.available },
                         )

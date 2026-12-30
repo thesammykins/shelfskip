@@ -33,6 +33,8 @@ import com.sammykins.player.core.downloads.stereoHint
 import com.sammykins.player.core.downloads.subtitles
 import com.sammykins.player.core.downloads.titleAndPart
 import com.sammykins.player.core.downloads.trackRoles
+import com.sammykins.player.jellyfin.Jellyfin
+import com.sammykins.player.jellyfin.open
 import com.sammykins.player.model.Chapter
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.DynamicRange
@@ -52,7 +54,6 @@ import com.sammykins.player.playback.Original
 import com.sammykins.player.playback.PlaybackOutput
 import com.sammykins.player.playback.PlaybackProgress
 import com.sammykins.player.playback.PlaybackTrack
-import com.sammykins.player.plex.ExtraStream
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -696,12 +697,47 @@ fun OpenExtra(
     screenOff: ScreenOffPlayback? = null,
     cues: PlaybackCues = PlaybackCues(),
     trailers: PlayerQueue? = null,
+) = PlayExtra(server.identifier, extraId, onExit, output, pip, screenOff, cues, modifier, remote, trailers, server) {
+    val extra = server.extraStream(extraId)
+    extra.title to Original.Stream(extra.url, extra.calls)
+}
+
+/** The same for Jellyfin. The server hears nothing about it, so the extra never joins Continue Watching. */
+@Composable
+fun OpenExtra(
+    server: Jellyfin,
+    extraId: String,
+    onExit: () -> Unit,
+    output: PlaybackOutput,
+    pip: PlayerPictureInPicture?,
+    screenOff: ScreenOffPlayback,
+    cues: PlaybackCues,
+) = PlayExtra(server.storageId, extraId, onExit, output, pip, screenOff, cues) {
+    val details = server.details(extraId)
+    details.title to server.open(requireNotNull(details.onlyPart), 0).stream()
+}
+
+@Composable
+private fun PlayExtra(
+    serverId: String,
+    extraId: String,
+    onExit: () -> Unit,
+    output: PlaybackOutput,
+    pip: PlayerPictureInPicture?,
+    screenOff: ScreenOffPlayback?,
+    cues: PlaybackCues,
+    modifier: Modifier = Modifier,
+    remote: PlaybackRemote? = null,
+    trailers: PlayerQueue? = null,
+    server: PlexServer? = null,
+    load: () -> Pair<Title, Original.Stream>,
 ) {
-    var stream by remember(server, extraId) { mutableStateOf<ExtraStream?>(null) }
-    var failed by remember(server, extraId) { mutableStateOf(false) }
-    LaunchedEffect(server, extraId) {
+    var stream by remember(serverId, extraId) { mutableStateOf<Pair<Title, Original.Stream>?>(null) }
+    var failed by remember(serverId, extraId) { mutableStateOf(false) }
+    val read by rememberUpdatedState(load)
+    LaunchedEffect(serverId, extraId) {
         try {
-            stream = withContext(Dispatchers.IO) { server.extraStream(extraId) }
+            stream = withContext(Dispatchers.IO) { read() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -713,11 +749,12 @@ fun OpenExtra(
         val selected = stream
         when {
             selected != null -> {
+                val (title, original) = selected
                 PlayerRoute(
-                    Original.Stream(selected.url, selected.calls),
-                    selected.title,
+                    original,
+                    title,
                     0,
-                    server.identifier,
+                    serverId,
                     server,
                     extraId,
                     onExit,
@@ -732,7 +769,7 @@ fun OpenExtra(
                         if (trailers == null) {
                             emptyList()
                         } else {
-                            listOf(Marker.Trailer(selected.title.durationMs.coerceAtLeast(1)))
+                            listOf(Marker.Trailer(title.durationMs.coerceAtLeast(1)))
                         },
                 )
             }

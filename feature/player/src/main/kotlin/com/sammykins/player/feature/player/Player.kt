@@ -44,6 +44,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -72,6 +73,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -102,6 +104,7 @@ import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.Layout
 import com.sammykins.player.core.designsystem.Level
 import com.sammykins.player.core.designsystem.Loading
+import com.sammykins.player.core.designsystem.LogoPlace
 import com.sammykins.player.core.designsystem.MediaCard
 import com.sammykins.player.core.designsystem.MediaProgress
 import com.sammykins.player.core.designsystem.Panel
@@ -117,6 +120,7 @@ import com.sammykins.player.core.designsystem.PlayerTabs
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PlayerToolbar
+import com.sammykins.player.core.designsystem.PreviewLogos
 import com.sammykins.player.core.designsystem.PreviewScene
 import com.sammykins.player.core.designsystem.SCRUB_ACROSS_MS
 import com.sammykins.player.core.designsystem.SceneProvider
@@ -124,6 +128,7 @@ import com.sammykins.player.core.designsystem.ScrubPreview
 import com.sammykins.player.core.designsystem.SkipSignal
 import com.sammykins.player.core.designsystem.SkipTimeline
 import com.sammykins.player.core.designsystem.Timeline
+import com.sammykins.player.core.designsystem.TitleName
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.dockPinned
 import com.sammykins.player.core.designsystem.fadeInFocused
@@ -131,12 +136,16 @@ import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.popoverListWidth
 import com.sammykins.player.core.designsystem.rememberHeadset
+import com.sammykins.player.core.designsystem.rememberTitleLogo
 import com.sammykins.player.core.designsystem.requestAnnouncedFocus
 import com.sammykins.player.core.designsystem.scrubStep
 import com.sammykins.player.core.designsystem.time
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.SavedChapter
+import com.sammykins.player.jellyfin.canFindSubtitles
+import com.sammykins.player.jellyfin.findSubtitles
 import com.sammykins.player.jellyfin.skipMarkers
+import com.sammykins.player.jellyfin.trickplaySheet
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Chapter
 import com.sammykins.player.model.ConversionRule
@@ -148,6 +157,7 @@ import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.SkipLength
 import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.StreamLimit
+import com.sammykins.player.model.SubtitleProvider
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.Track
@@ -333,6 +343,44 @@ fun PlayerRoute(
             if (original is Original.Download) savedChapters.map { Chapter(it.startMs, it.name, null) } else chapters
         }
     val engine = model.engine
+    val file = replacement?.part ?: jellyfin?.part
+    val pictures =
+        remember(jellyfin, file) {
+            file?.trickplay?.let { layout ->
+                jellyfin?.let { SeekPictures(layout) { sheet -> it.server.trickplaySheet(file, sheet) } }
+            }
+        }
+    val provider = output.subtitleProvider
+    val searches by produceState(if (jellyfin == null) keepsPlace else findSubtitles, jellyfin) {
+        if (jellyfin != null && !value) {
+            value = withContext(Dispatchers.IO) { runCatching(jellyfin.server::canFindSubtitles).getOrDefault(false) }
+        }
+    }
+    val subtitleSearch =
+        when {
+            // Subtitle provider is a Plex setting. Jellyfin's own plugins decide where it looks.
+            jellyfin != null -> {
+                SubtitleSearch("Jellyfin", saves = false) { jellyfin.server.findSubtitles(file?.id ?: partId, it) }
+            }
+
+            server == null -> {
+                null
+            }
+
+            provider == SubtitleProvider.Stremio -> {
+                SubtitleSearch(provider.label, saves = false) { server.stremioSubtitles(title, it) }
+            }
+
+            else -> {
+                SubtitleSearch("Plex", saves = true) { server.findSubtitles(title.id, it) }
+            }
+        }
+
+    fun artwork(
+        art: Artwork,
+        width: Int,
+        height: Int,
+    ) = (server?.artworkUrl(art, width, height) ?: jellyfin?.server?.artworkUrl(art, width, height))?.toString()
 
     // A server gives no length for a file it hasn't analysed, so ask the file once it has loaded.
     fun lengthMs() = title.durationMs.takeIf { it > 0 } ?: engine.durationMs
@@ -413,7 +461,7 @@ fun PlayerRoute(
                         state == PlaybackState.Playing,
                         thumbnail =
                             savedChapters.firstNotNullOfOrNull { it.thumbnail?.absolutePath }
-                                ?: art?.let { server?.artworkUrl(it, 224, 126)?.toString() },
+                                ?: art?.let { artwork(it, 224, 126) },
                         remainingMs = { (lengthMs() ?: 0) - engine.positionMs },
                         audioSessionId = { engine.audioSessionId },
                         audioChannels = { engine.audioChannels },
@@ -768,18 +816,19 @@ fun PlayerRoute(
                 }
             },
             title = if (title.durationMs > 0) title else title.copy(durationMs = lengthMs() ?: 0),
+            logo = title.logo?.let { artwork(it, 720, 224) },
             position = position,
             rate = engine.speed.rate,
             tracks = tracks,
             searching = model.choosingSubtitles,
             lookup =
-                if (keepsPlace) {
+                if (searches) {
                     { back ->
                         key(engine, title.id) {
                             SubtitleLookup(
                                 title,
-                                server,
-                                output.subtitleProvider,
+                                subtitleSearch,
+                                provider.takeIf { it.browser && jellyfin == null },
                                 model.subtitleLanguage,
                                 { if (model.choosingSubtitles) leave(exit) else back() },
                             ) { source ->
@@ -846,13 +895,13 @@ fun PlayerRoute(
                             contentScale = ContentScale.Fit,
                         )
                     }
-                },
+                } ?: pictures?.let { { ms -> SeekPicture(it, ms) } },
             chapterImage = { index, chapter ->
                 val image: Any? =
                     if (original is Original.Download) {
                         savedChapters[index].thumbnail
                     } else {
-                        chapter.image?.let { server?.artworkUrl(it, 336, 189)?.toString() }
+                        chapter.image?.let { artwork(it, 336, 189) }
                     }
                 if (image != null) {
                     AsyncImage(
@@ -895,9 +944,8 @@ fun PlayerRoute(
             still =
                 if (server != null || jellyfin != null) {
                     { still ->
-                        val url = server?.artworkUrl(still, 448, 252) ?: jellyfin?.server?.artworkUrl(still, 448, 252)
                         AsyncImage(
-                            url?.toString(),
+                            artwork(still, 448, 252),
                             null,
                             Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -976,8 +1024,15 @@ private fun PlayerScreen(
     qualityNotice: QualityNotice? = null,
     conversionPending: Boolean = false,
     conversionFailure: String? = null,
+    /** The URL of the title's logo, or its show's. */
+    logo: String? = null,
     video: @Composable () -> Unit,
 ) {
+    val episode = title.kind as? TitleKind.Episode
+    val series = episode?.show?.takeIf(String::isNotBlank)
+    val name = series ?: title.name
+    // Loaded while the controls are hidden, so it is there when they show.
+    val titleLogo = rememberTitleLogo(name, logo.takeIf { episode == null || series != null }, LogoPlace.Player)
     val terminal = state is PlaybackState.Failed || state == PlaybackState.CannotShowHdrCorrectly
     val playing = state == PlaybackState.Playing
     val duration = title.durationMs.coerceAtLeast(1)
@@ -1312,20 +1367,36 @@ private fun PlayerScreen(
                             PlayerTheme.effects(),
                             label = "header",
                         )
-                        FlowRow(Modifier.alpha(header), itemVerticalAlignment = Alignment.Bottom) {
-                            PlayerText(
-                                title.name,
-                                Modifier.padding(end = 12.dp),
-                                style = PlayerTheme.type.headline,
-                                maxLines = 1,
-                            )
-                            chapters.name(chapter)?.let {
-                                PlayerText(
-                                    it,
-                                    Modifier.padding(bottom = 2.dp),
-                                    color = PlayerTheme.colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
+                        val heading =
+                            @Composable {
+                                TitleName(titleLogo, Modifier.padding(end = 12.dp)) {
+                                    PlayerText(name, style = PlayerTheme.type.headline, maxLines = 1)
+                                }
+                            }
+                        Column(Modifier.alpha(header), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            // A short window has no room for a second row under the close button.
+                            val row = !touch() || LocalWindowInfo.current.containerDpSize.height >= 360.dp
+                            if (series != null && row) heading()
+                            FlowRow(itemVerticalAlignment = Alignment.Bottom) {
+                                if (series == null) {
+                                    heading()
+                                } else {
+                                    PlayerText(
+                                        listOfNotNull(series.takeUnless { row }, title.number, title.name)
+                                            .joinToString(" · "),
+                                        Modifier.padding(end = 12.dp),
+                                        style = PlayerTheme.type.title,
+                                        maxLines = 1,
+                                    )
+                                }
+                                chapters.name(chapter)?.let {
+                                    PlayerText(
+                                        it,
+                                        Modifier.padding(bottom = 2.dp),
+                                        color = PlayerTheme.colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -2233,7 +2304,9 @@ private fun Example(
     subtitles: Boolean = true,
     chapters: Boolean = true,
     pip: Boolean = true,
-) = PlayerTheme(profile, layout, input = input) {
+    episode: Boolean = false,
+    logo: String? = null,
+) = PreviewLogos(profile, input, layout) {
     val scene = @Composable { hue: Float ->
         Box(
             Modifier.fillMaxSize().background(
@@ -2265,9 +2338,10 @@ private fun Example(
         title =
             Title(
                 "sample",
-                "Southern Passage",
+                if (episode) "The Ledger" else "Southern Passage",
                 6240000,
                 1927000,
+                kind = if (episode) TitleKind.Episode("Harbour Lights", 2, 2) else TitleKind.Other,
                 summary = "A ferry engineer takes the last night crossing south and finds the passage closed by fog.",
             ),
         position = 1927000,
@@ -2333,6 +2407,7 @@ private fun Example(
         still = { scene(30f) },
         videoOnly = videoOnly,
         touchLocked = touchLocked,
+        logo = logo,
         video = {
             scene(210f)
             if (stats != null) {
@@ -2407,6 +2482,28 @@ private fun UnknownStats() =
                 screen = null,
             ),
     )
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun LogoDock(
+    @PreviewParameter(SceneProvider::class) scene: PreviewScene,
+) = Example(PlaybackState.Playing, profile = scene.profile, layout = scene.layout, episode = true, logo = "tall")
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun LogoDockFilm() = Example(PlaybackState.Playing, logo = "wide")
+
+@Preview(device = "id:tv_1080p")
+@Preview(widthDp = 960, heightDp = 540, fontScale = 1.6f)
+@Composable
+private fun LogoDockMissing() = Example(PlaybackState.Playing, episode = true)
+
+@Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
+@Preview(widthDp = 640, heightDp = 320)
+@Preview(widthDp = 640, heightDp = 360, fontScale = 1.6f)
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun LogoDockTouch() = Example(PlaybackState.Playing, input = Input.Touch, episode = true, logo = "tall")
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

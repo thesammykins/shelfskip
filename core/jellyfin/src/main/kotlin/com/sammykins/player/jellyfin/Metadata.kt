@@ -3,6 +3,7 @@ package com.sammykins.player.jellyfin
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.AudioFormat
 import com.sammykins.player.model.Chapter
+import com.sammykins.player.model.Credit
 import com.sammykins.player.model.DynamicRange
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
@@ -14,6 +15,7 @@ import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
+import com.sammykins.player.model.Trickplay
 import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.model.isCommentary
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
+import kotlin.math.abs
 
 internal const val TICKS_PER_MS = 10_000L
 
@@ -98,6 +101,11 @@ internal fun JsonObject.title(): Title {
                 primary
             },
         still = primary.takeIf { episode },
+        logo =
+            (get("ImageTags") as? JsonObject)?.text("Logo")?.let { Artwork("$id/Logo/$it") }
+                ?: text("ParentLogoItemId")?.let { parent ->
+                    text("ParentLogoImageTag")?.let { Artwork("$parent/Logo/$it") }
+                },
         backdrop = backdrop?.let { Artwork("$id/Backdrop/$it") },
         watched = data?.text("Played") == "true",
         playCount = data?.number("PlayCount") ?: 0,
@@ -113,15 +121,41 @@ private fun JsonObject.score(
     best: Int,
 ) = text(key)?.toDoubleOrNull()?.takeIf { it > 0 && it <= best }?.let { it * 10 / best }
 
+private val jobs = mapOf("GuestStar" to Credit.Job.Actor) + Credit.Job.entries.associateBy { it.name }
+
+private fun JsonObject.credit(): Credit? {
+    val job = jobs[text("Type")] ?: return null
+    val id = required("Id")
+    val role = text("Role")?.takeIf(String::isNotBlank) ?: if (job == Credit.Job.Actor) "Cast" else job.name
+    val photo = text("PrimaryImageTag")?.let { Artwork("$id/Primary/$it") }
+    return Credit(text("Name")?.takeIf(String::isNotBlank) ?: return null, role, photo, job, id)
+}
+
+/** The pictures for one file, by width. The player shows them small, so the size nearest Jellyfin's default will do. */
+private fun JsonObject.trickplay(): Trickplay? {
+    val sheets = values.map { it.jsonObject }.minByOrNull { abs((it.number("Width") ?: 0) - 320) } ?: return null
+    val sizes =
+        listOf("Width", "Height", "TileWidth", "TileHeight", "ThumbnailCount", "Interval").map {
+            sheets.number(it)?.takeIf { size -> size > 0 } ?: return null
+        }
+    return Trickplay(sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5])
+}
+
 internal fun JsonObject.details(): TitleDetails {
     val title = title()
+    val trickplay = get("Trickplay") as? JsonObject
     val chapters =
         (get("Chapters") as? JsonArray)
             .orEmpty()
             .filterIsInstance<JsonObject>()
-            .mapNotNull { row ->
-                val start = row.positionMs("StartPositionTicks") ?: return@mapNotNull null
-                Chapter(start, (row["Name"] as? JsonPrimitive)?.contentOrNull, null)
+            .mapIndexedNotNull { index, row ->
+                val start = row.positionMs("StartPositionTicks") ?: return@mapIndexedNotNull null
+                val image = (row["ImageTag"] as? JsonPrimitive)?.contentOrNull
+                Chapter(
+                    start,
+                    (row["Name"] as? JsonPrimitive)?.contentOrNull,
+                    image?.let { Artwork("${title.id}/Chapter/$index/$it") },
+                )
             }.sortedBy { it.startMs }
     val originalLanguage = audioLanguage(text("OriginalLanguage"))
     val known3D = text("Video3DFormat") != null
@@ -129,7 +163,8 @@ internal fun JsonObject.details(): TitleDetails {
         title = title,
         versions =
             rows("MediaSources").mapIndexed { index, source ->
-                val parts = listOf(source.part(title.id, originalLanguage, known3D))
+                val pictures = (trickplay?.get(source.required("Id")) as? JsonObject)?.trickplay()
+                val parts = listOf(source.part(title.id, originalLanguage, known3D).copy(trickplay = pictures))
                 MediaVersion(index.toLong(), source.text("Container"), parts, chapters = chapters)
             },
         year = number("ProductionYear"),
@@ -141,6 +176,7 @@ internal fun JsonObject.details(): TitleDetails {
             ),
         genres = (get("Genres") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
         studios = rows("Studios").mapNotNull { it.text("Name") },
+        credits = rows("People").mapNotNull { it.credit() }.distinct(),
         split = (number("PartCount") ?: 1) > 1,
     )
 }

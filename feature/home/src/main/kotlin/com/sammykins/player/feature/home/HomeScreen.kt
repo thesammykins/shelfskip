@@ -92,6 +92,7 @@ import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
 import com.sammykins.player.core.designsystem.openingArtwork
 import com.sammykins.player.core.designsystem.posterWidth
 import com.sammykins.player.core.designsystem.rowBleed
@@ -105,6 +106,7 @@ import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
 import com.sammykins.player.model.destination
 import com.sammykins.player.model.duration
+import com.sammykins.player.model.seriesDestination
 import com.sammykins.player.plex.HomeSnapshot
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexShelf
@@ -245,6 +247,12 @@ fun HomeRoute(
                     onOpen(it)
                 }
             },
+            onSeries = { title, card ->
+                title.seriesDestination?.let {
+                    model.returnTo = card
+                    onOpen(it)
+                }
+            },
             onSeeAll = { hub, card ->
                 model.returnTo = card
                 onSeeAll(hub)
@@ -298,6 +306,10 @@ private fun serverHome(
     }
     val home by model.state.collectAsStateWithLifecycle()
     if (server == null) return home
+    // A title marked watched here, or a bookmark sent late, changes what Continue Watching holds.
+    LaunchedEffect(model, server) {
+        server.viewingProgressChanges.collect { model.load(server, source, save) }
+    }
     val suggested = suggestedModel(server.storageId)
     if (includeSuggested) {
         // The shelves come first. Suggestions follow once they are on screen.
@@ -369,13 +381,16 @@ internal fun HomeScreen(
     live: LiveShelf? = null,
     onWatch: (LiveChannel<*>, ShelfPosition) -> Unit = { _, _ -> },
     removal: Removal? = null,
+    onSeries: (Title, ShelfPosition) -> Unit = { _, _ -> },
+    /** See all opens over Home, so Back returns there. */
+    opened: Boolean = false,
 ) {
     val hubs = (state as? HomeState.Hubs)?.hubs.orEmpty()
     var poster by remember(hubs.isEmpty()) { mutableStateOf<ImageBitmap?>(null) }
     CompositionLocalProvider(
         LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties,
     ) {
-        CatalogFrame(destinations, selected, onSelect, poster, modifier, servers) {
+        CatalogFrame(destinations, selected, onSelect, poster, modifier, servers, opened) {
             when (state) {
                 HomeState.Loading -> {
                     CatalogLoading()
@@ -424,6 +439,7 @@ internal fun HomeScreen(
                                 focus = titles[restore?.indexIn(titles) ?: 0].cardId,
                                 onPoster = { poster = it },
                                 onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.cardId, titles.indexOf(it))) },
+                                onHold = { holdMenu(it) },
                                 onNearEnd = onNearEnd,
                             )
                         }
@@ -437,6 +453,7 @@ internal fun HomeScreen(
                             onCardDraw = onCardDraw,
                             onPoster = { poster = it },
                             onOpenTitle = onOpenTitle,
+                            onSeries = onSeries,
                             onResume = onResume,
                             onSeeAll = onSeeAll,
                             firstFrame = firstFrame,
@@ -505,6 +522,7 @@ private fun Rows(
     onCardDraw: () -> Unit,
     onPoster: (ImageBitmap?) -> Unit,
     onOpenTitle: (Title, ShelfPosition) -> Unit,
+    onSeries: (Title, ShelfPosition) -> Unit,
     onResume: (Title, ShelfPosition) -> Unit,
     onSeeAll: ((Hub, ShelfPosition) -> Unit)?,
     firstFrame: FirstFrame?,
@@ -606,6 +624,7 @@ private fun Rows(
                             artwork = artwork,
                             firstFrame = firstFrame,
                             onOpen = { onOpenTitle(it, ShelfPosition(hub.id, it.cardId, hub.titles.indexOf(it))) },
+                            onSeries = { onSeries(it, ShelfPosition(hub.id, it.cardId, hub.titles.indexOf(it))) },
                             onResume = { onResume(it, ShelfPosition(hub.id, it.cardId, hub.titles.indexOf(it))) },
                             onSelection = { id, image ->
                                 focused = ShelfPosition(hub.id, id, hub.titles.indexOfFirst { it.cardId == id })
@@ -866,19 +885,21 @@ private fun TitleCard(
     val heading = title.heading()
     val resumable = onResume != null
     val caption = remember(title, resumable) { if (resumable) title.remaining() ?: title.meta() else title.meta() }
+    val hold = holdMenu(title)
     val details = resumable && touch()
+    val more = if (hold == null) "Details for" else "More actions for"
     var focused by remember { mutableStateOf(false) }
     // The focus target is just the image.
     CardColumn(focused, wide, width, modifier) {
         Box {
             MediaCard(
                 onClick = onResume ?: onOpen,
-                onLongClick = if (onResume != null) onOpen else null,
+                onLongClick = hold,
                 modifier =
                     focusModifier
                         .fillMaxWidth()
                         .semantics {
-                            val action = if (onResume == null) "" else "Play, hold for Details, "
+                            val action = if (onResume == null) "" else "Play, "
                             contentDescription = "$action$heading, $caption"
                         }.onFocusChanged {
                             focused = it.isFocused
@@ -936,15 +957,15 @@ private fun TitleCard(
             }
             if (details && !wide) {
                 ToolbarButton(
-                    PlayerIcons.Info,
+                    if (hold == null) PlayerIcons.Info else PlayerIcons.More,
                     label = null,
-                    onClick = onOpen,
+                    onClick = hold ?: onOpen,
                     modifier =
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
                             .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                            .semantics { contentDescription = "Details for $heading, $caption" },
+                            .semantics { contentDescription = "$more $heading, $caption" },
                 )
             }
         }
@@ -967,12 +988,12 @@ private fun TitleCard(
             }
             if (details && wide) {
                 ToolbarButton(
-                    PlayerIcons.Info,
+                    if (hold == null) PlayerIcons.Info else PlayerIcons.More,
                     label = null,
-                    onClick = onOpen,
+                    onClick = hold ?: onOpen,
                     modifier =
                         Modifier.align(if (wide) Alignment.TopEnd else Alignment.BottomStart).semantics {
-                            contentDescription = "Details for $heading, $caption"
+                            contentDescription = "$more $heading, $caption"
                         },
                 )
             }

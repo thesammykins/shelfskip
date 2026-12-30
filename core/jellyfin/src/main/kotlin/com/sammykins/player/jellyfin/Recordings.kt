@@ -1,22 +1,30 @@
 package com.sammykins.player.jellyfin
 
+import com.sammykins.player.model.Booking
 import com.sammykins.player.model.Programme
+import com.sammykins.player.model.RecordingRule
 import kotlinx.serialization.json.JsonObject
 
-enum class RecordingRule(
-    internal val path: String,
-) {
-    Once("LiveTv/Timers"),
-    Series("LiveTv/SeriesTimers"),
-}
+private val RecordingRule.path get() =
+    when (this) {
+        RecordingRule.Once -> "LiveTv/Timers"
+        RecordingRule.Series -> "LiveTv/SeriesTimers"
+    }
 
 class JellyfinTimer internal constructor(
     internal val id: String,
-    val rule: RecordingRule,
+    override val rule: RecordingRule,
     val programme: Programme<JellyfinChannelId>,
     private val prePadding: Long,
     private val postPadding: Long,
-) {
+) : Booking {
+    override val title get() = programme.title
+    override val start get() = programme.start
+    override val refused get() = false
+
+    /** A series rule keeps the programme it was made from, even after that episode is cancelled. */
+    override fun covers(programme: Programme<*>) = rule == RecordingRule.Once && this.programme == programme
+
     /** A possible clash, not proof of one. The viewer cannot see the server's tuner capacity. */
     fun overlaps(other: Programme<JellyfinChannelId>): Boolean =
         rule == RecordingRule.Once && programme.channel.storageId == other.channel.storageId &&

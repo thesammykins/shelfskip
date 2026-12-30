@@ -104,11 +104,14 @@ fun PlayerTheme(
     input: Input = Input.Remote,
     playbackActive: Boolean = false,
     background: PosterBackground? = PosterBackground.Grain,
+    /** Set on a headset, whose system gives a page no way back. */
+    backButton: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val motion = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
     CompositionLocalProvider(
         LocalInput provides input,
+        LocalBackButton provides backButton,
         LocalPlaybackActive provides playbackActive,
         LocalFeedback provides rememberFeedback(input, playbackActive, motion),
         LocalMotion provides motion,

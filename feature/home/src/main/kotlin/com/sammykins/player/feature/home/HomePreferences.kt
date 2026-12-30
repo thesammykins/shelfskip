@@ -76,6 +76,8 @@ internal data class HomeLayout(
     val removed: Map<String, Long> = emptyMap(),
     /** Library views the viewer pinned, each a shelf under its [LibraryView.id]. */
     val views: List<LibraryView> = emptyList(),
+    /** Libraries the viewer keeps on the menu, in menu order. */
+    val libraries: List<LibrarySection> = emptyList(),
 ) {
     fun shelf(id: String) = shelves[id] ?: Shelf(id)
 
@@ -107,6 +109,18 @@ internal data class HomeLayout(
         return copy(views = views + view, order = placed(view.id))
     }
 
+    fun toggled(library: LibrarySection): HomeLayout {
+        val rest = libraries.filterNot { it.id == library.id }
+        return copy(libraries = if (rest.size < libraries.size) rest else rest + library)
+    }
+
+    /** Swaps a library on the menu with the one above it. */
+    fun raised(id: String): HomeLayout {
+        val index = libraries.indexOfFirst { it.id == id }
+        if (index < 1) return this
+        return copy(libraries = libraries.toMutableList().apply { add(index - 1, removeAt(index)) })
+    }
+
     // An order arranged before this shelf existed would put it last. A hidden shelf shows again.
     private fun placed(id: String) =
         if (order.isEmpty() || id in order) {
@@ -116,7 +130,14 @@ internal data class HomeLayout(
         }
 
     /** What the Home shelves editor resets to. Pins, channels and removed cards aren't the arrangement. */
-    fun cleared() = HomeLayout(livePinned = livePinned, channels = channels, removed = removed, views = views)
+    fun cleared() =
+        HomeLayout(
+            livePinned = livePinned,
+            channels = channels,
+            removed = removed,
+            views = views,
+            libraries = libraries,
+        )
 
     fun without(title: Title): HomeLayout {
         // The oldest go first. By then they have long left the server's own list.
@@ -161,6 +182,7 @@ internal data class HomeLayout(
             .put("channels", JSONArray(channels))
             .put("removed", JSONObject(removed))
             .put("views", JSONArray(views.map { it.encode() }))
+            .put("libraries", JSONArray(libraries.map { it.encode() }))
             .put(
                 "shelves",
                 JSONArray(
@@ -186,6 +208,7 @@ internal data class HomeLayout(
                 val channels = data.optJSONArray("channels") ?: JSONArray()
                 val removed = data.optJSONObject("removed") ?: JSONObject()
                 val views = data.optJSONArray("views") ?: JSONArray()
+                val libraries = data.optJSONArray("libraries") ?: JSONArray()
                 HomeLayout(
                     menu = data.getBoolean("menu"),
                     order = List(order.length(), order::getString).distinct(),
@@ -209,17 +232,28 @@ internal data class HomeLayout(
                         List(views.length()) { runCatching { readView(views.getJSONObject(it)) }.getOrNull() }
                             .filterNotNull()
                             .distinctBy { it.id },
+                    libraries =
+                        List(libraries.length()) {
+                            runCatching { readSection(libraries.getJSONObject(it)) }.getOrNull()
+                        }.filterNotNull().distinctBy { it.id },
                 )
             }.getOrDefault(HomeLayout())
         }
     }
 }
 
-private fun LibraryView.encode() =
+private fun LibrarySection.encode() =
     JSONObject()
-        .put("section", section.id)
-        .put("name", section.name)
-        .put("kind", section.kind.name)
+        .put("section", id)
+        .put("name", name)
+        .put("kind", kind.name)
+
+private fun readSection(row: JSONObject) =
+    LibrarySection(row.getString("section"), row.getString("name"), SectionKind.valueOf(row.getString("kind")))
+
+private fun LibraryView.encode() =
+    section
+        .encode()
         .put("sort", query.sort.name)
         .put("descending", query.descending)
         .put("unwatched", query.unwatched)
@@ -236,7 +270,7 @@ private fun LibraryView.encode() =
 private fun readView(row: JSONObject): LibraryView {
     val filters = row.getJSONObject("filters")
     return LibraryView(
-        LibrarySection(row.getString("section"), row.getString("name"), SectionKind.valueOf(row.getString("kind"))),
+        readSection(row),
         LibraryQuery(
             LibrarySort.valueOf(row.getString("sort")),
             row.getBoolean("descending"),
@@ -272,6 +306,15 @@ class HomePreferences internal constructor(
     fun isOnHome(view: LibraryView) = layout.views.any { it.id == view.id }
 
     fun toggleOnHome(view: LibraryView) = update(layout.toggled(view))
+
+    /** The libraries on the menu, between Home and Library. */
+    val libraries: List<LibrarySection> get() = layout.libraries
+
+    fun isOnMenu(library: LibrarySection) = libraries.any { it.id == library.id }
+
+    fun toggleOnMenu(library: LibrarySection) = update(layout.toggled(library))
+
+    fun moveUp(library: LibrarySection) = update(layout.raised(library.id))
 
     /** The cards taken off Continue Watching on this device. */
     val removed: Set<String> get() = layout.removed.keys

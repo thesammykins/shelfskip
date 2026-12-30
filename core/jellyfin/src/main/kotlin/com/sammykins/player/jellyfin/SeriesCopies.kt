@@ -7,8 +7,26 @@ import kotlinx.serialization.json.JsonObject
 
 private val providers = setOf("tvdb", "tmdb", "imdb")
 
+/**
+ * The episode a show's page offers, from all its episodes in order: the one viewed last while it is still in progress,
+ * else the first unwatched one from there on, else one skipped earlier. A show never started, or finished, offers its
+ * first. Specials come up only when one is in progress.
+ */
+fun List<Title>.upNext(): Title? {
+    // Marking a whole season can give its episodes one date, so the later of two counts.
+    fun List<Title>.latest() =
+        withIndex()
+            .filter { (_, it) -> it.watched || it.offsetMs > 0 || it.lastViewedAtMs != null }
+            .maxWithOrNull(compareBy({ it.value.lastViewedAtMs ?: 0L }, { it.index }))
+    latest()?.value?.takeIf { it.offsetMs in 1 until it.durationMs }?.let { return it }
+    val regular = filter { (it.kind as TitleKind.Episode).season != 0 }.ifEmpty { this }.withoutCoveredEpisodes()
+    return regular.drop(regular.latest()?.index ?: 0).firstOrNull { !it.watched }
+        ?: regular.firstOrNull { !it.watched }
+        ?: regular.firstOrNull()
+}
+
 /** Only for automatic selection within one show. Leave the separate files and their play counts alone. */
-fun List<Title>.withoutCoveredEpisodes(): List<Title> {
+private fun List<Title>.withoutCoveredEpisodes(): List<Title> {
     val finished =
         mapNotNull { title ->
             val file = title.kind as TitleKind.Episode

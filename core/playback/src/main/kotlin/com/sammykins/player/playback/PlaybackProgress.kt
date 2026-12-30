@@ -2,6 +2,7 @@ package com.sammykins.player.playback
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -288,9 +289,9 @@ class PlaybackProgress(
         }
     }
 
-    /** Keep the durable checkpoint, but don't poll an unavailable item until this viewer reconnects. */
+    /** Keep the durable checkpoint, but don't poll an unavailable item until this viewer is picked again. */
     fun defer(titleId: String) {
-        synchronized(LOCK) { deferred.add("$prefix$titleId") }
+        synchronized(LOCK) { deferred["$prefix$titleId"] = SystemClock.elapsedRealtime() }
     }
 
     /** Oldest viewing first. A live session reports its own progress. */
@@ -307,7 +308,8 @@ class PlaybackProgress(
     /**
      * Sends [titleId]'s unsent progress unless someone else reported viewing it later. Plex stamps each report,
      * so a stamp other than the one after this box's last send, and later than this box's progress, wins.
-     * A queued pause expires if playback has written a newer checkpoint than [throughMs]. An older unsent finish
+     * A queued pause expires if playback has written a newer checkpoint than [throughMs]. Draining the journal
+     * leaves that null, and skips a title another drain had refused while this one waited. An older unsent finish
      * of another copy goes first, because this title's later stamp would hide it.
      * [read] and [send] may throw; then the progress stays for the next sync. Returns whether it sent, or
      * null when there is no pending change or a write is still awaiting confirmation.
@@ -315,7 +317,7 @@ class PlaybackProgress(
     fun sync(
         titleId: String,
         read: () -> RemoteProgress,
-        throughMs: Long = Long.MAX_VALUE,
+        throughMs: Long? = null,
         countOnStart: Boolean = false,
         send: (Unsent) -> Unit,
     ): Boolean? =
@@ -323,11 +325,11 @@ class PlaybackProgress(
             val key = "$prefix$titleId"
             val checkpoint =
                 synchronized(LOCK) {
-                    if (key in reporting) return null
+                    if (key in reporting || (throughMs == null && key in deferred)) return null
                     pending(key)
                 } ?: return null
             val (since, at, saved, guid) = checkpoint
-            if (at > throughMs) return null
+            if (throughMs != null && at > throughMs) return null
             var remote = read()
             // A legacy checkpoint has no GUID. Keep it locally rather than guessing a new owner.
             if (guid != remote.guid) {
@@ -483,12 +485,21 @@ class PlaybackProgress(
         }
 
     companion object {
-        private val deferred = mutableSetOf<String>()
+        /** When the server refused each title, on the clock that counts from boot. */
+        private val deferred = mutableMapOf<String, Long>()
 
         private fun unavailable(key: String) = synchronized(LOCK) { key in reporting || key in deferred }
 
-        fun reconnect(serverId: String) {
-            synchronized(LOCK) { deferred.removeAll { it.startsWith("${serverId.length}:$serverId") } }
+        /**
+         * Gives what [serverId] refused another chance, unless it was refused after [since], when this viewer was
+         * picked or the app opened. That attempt was already this one's.
+         */
+        fun reconnect(
+            serverId: String,
+            since: Long = SystemClock.elapsedRealtime(),
+        ) {
+            val viewer = "${serverId.length}:$serverId"
+            synchronized(LOCK) { deferred.entries.removeAll { (key, at) -> key.startsWith(viewer) && at <= since } }
         }
 
         /** Read the same length-prefixed viewer keys used by the journal, even after file deletion. */

@@ -55,7 +55,9 @@ import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.catalogInsets
 import com.sammykins.player.core.designsystem.focusRoom
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
 import com.sammykins.player.core.designsystem.posterWidth
+import com.sammykins.player.core.designsystem.showsBack
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.SearchGroup
@@ -111,7 +113,7 @@ fun PersonRoute(
 ) {
     val model = viewModel { PersonModel { server.filmography(credit.job, credit.id, credit.name) } }
     val poster = { art: Artwork -> server.artworkUrl(art, 288, 432).toString() }
-    val holder = Holder(credit.name, credit.photo, credit.id?.toInt() ?: 0)
+    val holder = Holder(credit.name, credit.photo, credit.id?.toLongOrNull()?.toInt() ?: 0)
     PersonScreen(holder, "${credit.job.name} · $from", onBack, model.state, model.returnTo, model::load, poster) {
         model.returnTo = it.id
         onOpenTitle(it)
@@ -164,7 +166,9 @@ private fun PersonScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    PlayerButton(ButtonAction("Back", onBack, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
+                    if (showsBack()) {
+                        PlayerButton(ButtonAction("Back", onBack, PlayerIcons.Back, iconOnly = true, cue = Cue.Back))
+                    }
                     if (holder.variant != null && LocalDensity.current.fontScale < 1.6f) {
                         Box(Modifier.size(80.dp)) {
                             Avatar(holder.name.take(1), size = 80.dp, variant = holder.variant)
@@ -290,6 +294,7 @@ private fun Filmography(
                         },
                     url = title.poster?.let(poster),
                     onClick = { open(title) },
+                    onLongClick = holdMenu(title),
                     focusModifier =
                         start.onFocusChanged {
                             if (it.isFocused) {

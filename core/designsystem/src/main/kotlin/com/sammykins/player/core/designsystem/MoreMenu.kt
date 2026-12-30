@@ -6,7 +6,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -37,51 +37,58 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MoreMenu(
     destinations: List<NavDestination>,
     selected: Int,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
+) = SideMenu(onDismiss, if (touch()) Alignment.CenterStart else Alignment.CenterEnd) {
+    MoreRows(destinations, selected, onSelect)
+}
+
+/** A menu over the page: a panel down one side, or a sheet from the bottom of a phone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SideMenu(
+    onDismiss: () -> Unit,
+    side: Alignment = Alignment.CenterEnd,
+    content: @Composable () -> Unit,
 ) {
-    val isTouch = touch()
-    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        if (isTouch && useBottomBar(maxWidth, maxHeight)) {
-            ModalBottomSheet(
-                onDismissRequest = onDismiss,
-                sheetState =
-                    rememberBottomSheetState(
-                        initialValue = SheetValue.Hidden,
-                        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-                    ),
-            ) {
-                MoreRows(destinations, selected, onSelect)
-            }
-        } else {
-            val feedback = PlayerTheme.feedback
-            val dismiss = {
-                feedback.play(Cue.Back)
-                onDismiss()
-            }
-            Dialog(
-                onDismissRequest = dismiss,
-                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-            ) {
-                FeedbackWindow {
-                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { dismiss() } })
-                        val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-                        AnimatedVisibility(
-                            visibleState = visible,
-                            modifier = Modifier.align(if (isTouch) Alignment.CenterStart else Alignment.CenterEnd),
-                            enter = slideInHorizontally { if (isTouch) -it else it },
-                        ) {
-                            Panel(Modifier.width(380.dp).fillMaxHeight(), level = PanelLevel.High) {
-                                MoreRows(destinations, selected, onSelect)
-                            }
-                        }
-                    }
+    val window = LocalWindowInfo.current.containerDpSize
+    if (touch() && useBottomBar(window.width, window.height)) {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState =
+                rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+                ),
+        ) {
+            Box(Modifier.freshPresses()) { content() }
+        }
+        return
+    }
+    val feedback = PlayerTheme.feedback
+    val dismiss = {
+        feedback.play(Cue.Back)
+        onDismiss()
+    }
+    Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        FeedbackWindow {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { dismiss() } })
+                val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+                val from = if (side == Alignment.CenterStart) -1 else 1
+                AnimatedVisibility(
+                    visibleState = visible,
+                    modifier = Modifier.align(side),
+                    enter = slideInHorizontally { from * it },
+                ) {
+                    Panel(Modifier.width(380.dp).fillMaxHeight(), level = PanelLevel.High, content = content)
                 }
             }
         }

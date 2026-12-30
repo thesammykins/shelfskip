@@ -76,7 +76,7 @@ enum class LayoutSetting {
 
     fun resolve(profile: DisplayProfile): Layout =
         when (this) {
-            Automatic -> if (profile == DisplayProfile.Glasses) Layout.Floating else Layout.Backdrop
+            Automatic -> if (profile == DisplayProfile.Glasses) Layout.Floating else Layout.TonalRail
             Backdrop -> Layout.Backdrop
             TonalRail -> Layout.TonalRail
             Floating -> Layout.Floating

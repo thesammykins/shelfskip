@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -186,5 +187,8 @@ internal fun FeedbackWindow(content: @Composable () -> Unit) {
             if (focus.moveFocus(direction)) feedback.move(event)
             true
         }
-    Box(keys, propagateMinConstraints = true) { content() }
+    // Glass can't blur what is in another window, so a dialog's panels are solid.
+    CompositionLocalProvider(LocalGlassSource provides null) {
+        Box(Modifier.freshPresses().then(keys), propagateMinConstraints = true) { content() }
+    }
 }

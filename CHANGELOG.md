@@ -1,5 +1,43 @@
 # Shelfskip changes
 
+## Unreleased
+
+These changes are in the source but not in a download yet. The latest Android release is [0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557).
+
+**Jellyfin**
+
+- Home, Library and a title’s page now show what you watched on other devices when you come back to Shelfskip. Before, **Continue Watching** and **Next Up** could stay as they were until you played something.
+- **Play** on a show carries on from the episode you watched last. Before, it could offer season 1 when you’d started at season 2.
+- Titles list their cast and crew, extras and similar titles.
+- The timeline and chapter list show pictures if your server has them.
+- Find subtitles searches the subtitle plugins on your server. You need permission to edit subtitles there.
+
+**Finding your way around**
+
+- On TV, the menu is now a sidebar. It shows names when you move to it. If you chose a layout yourself, you keep it. To go back to the bar along the top, choose **Backdrop** in **Settings → Appearance → Layout**. The sidebar is solid in the Glass theme.
+- Pin a library to the menu on TV, tablets and open foldables.
+- Continue Watching cards have a **Series** button that opens the show on that episode. The cross has moved: choose **…**, then **Remove from Continue Watching**.
+- Hold a title anywhere to mark it watched, download it or start it over. Holding no longer plays it or opens its page.
+- On an open foldable or a tablet, a show lists its episodes beside the one you’ve chosen.
+- Phones, foldables and tablets use Android’s own Back in place of the arrow on most pages.
+- On TV, Back from a page in the menu goes to the menu first, then Home.
+- Films and shows display their logo in Details and the player if your server has one.
+
+**Live TV**
+
+- On Plex, schedule a recording from the guide if the server has Plex Pass and lets you record. **We haven’t tested this on a real Plex DVR.**
+
+**Fixes**
+
+- On TV, letting go of **OK** after holding a title no longer chooses the first thing in its menu. Before, that could mark a title in Library watched.
+- On TV, a show opened from an episode always scrolls to that episode. Before, the page could stay at the top with nothing highlighted. It also stays on the episode while the page updates.
+- You can cast a file whose audio has no language label. Before, casting stopped at **Can’t match the audio track**.
+- A download that loses its sign-in says **Couldn’t sign in** instead of **Server refused**.
+- Android’s media controls no longer say “by null” after a film’s title.
+- If your server refuses to mark a title finished, Shelfskip asks once when it opens instead of twice.
+- In the Glass theme, menus and dialogs are solid, so their text stays easy to read. Before, some let the page show through.
+- Frosted poster backgrounds are softer.
+
 ## [0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557) (Android)
 
 **A tidier app**

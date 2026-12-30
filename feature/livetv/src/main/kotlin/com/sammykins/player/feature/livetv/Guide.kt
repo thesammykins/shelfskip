@@ -77,7 +77,7 @@ import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.showsFocus
 import com.sammykins.player.core.designsystem.touch
-import com.sammykins.player.jellyfin.JellyfinTimer
+import com.sammykins.player.model.Booking
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
 import kotlinx.coroutines.isActive
@@ -118,7 +118,8 @@ internal fun TvGuide(
     stations: List<Station>,
     now: Instant,
     place: GuidePlace,
-    timers: List<JellyfinTimer>?,
+    /** Null when the viewer can't record. */
+    timers: List<Booking>?,
     listings: (Station) -> List<Programme<*>>?,
     /** Reads a station's listings for today, and for tomorrow when that is true. */
     load: suspend (Station, Boolean) -> Unit,
@@ -322,7 +323,7 @@ internal fun TvGuide(
                                         place,
                                         minute,
                                         perMinute,
-                                        block.show != null && timers.orEmpty().booking(block.show) != null,
+                                        block.show != null && timers.orEmpty().records(block.show),
                                         open,
                                         focus.guideFocus(place, block == target) { place.stand(index, block, minute) },
                                     ) {

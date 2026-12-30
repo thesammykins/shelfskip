@@ -10,14 +10,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.HomeArrival
+import com.sammykins.player.core.designsystem.KeepFresh
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.OpeningHome
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.LibraryListing
 import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.Title
+import com.sammykins.player.model.seriesDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,6 +28,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.minutes
 
 private class JellyfinHomeModel : ViewModel() {
     var state by mutableStateOf<HomeState>(HomeState.Loading)
@@ -34,15 +38,25 @@ private class JellyfinHomeModel : ViewModel() {
     var shelves by mutableStateOf(emptyList<Hub>())
         private set
 
+    /** [keepOrder] leaves the cards on screen where they are, for a read the viewer didn't ask for. */
     suspend fun refresh(
         server: Jellyfin,
         layout: HomeLayout,
+        keepOrder: Boolean,
     ) {
         repeat(2) { attempt ->
             if (attempt > 0) delay(15_000)
             val previous = shelves
             val (next, read, retry) = withContext(Dispatchers.IO) { server.loadHome(previous, layout) }
-            state = next
+            val shown = (state as? HomeState.Hubs)?.hubs
+            state =
+                if (keepOrder && shown != null &&
+                    next is HomeState.Hubs
+                ) {
+                    HomeState.Hubs(next.hubs.keepingOrder(shown))
+                } else {
+                    next
+                }
             shelves = read
             if (!retry) return
         }
@@ -129,6 +143,7 @@ fun JellyfinHome(
     preferences: HomePreferences,
     playbackRevision: Int,
     onSeeAll: (Hub) -> Unit,
+    onSeries: (Destination.Details) -> Unit,
     arrival: HomeArrival? = null,
     live: HomeLive? = null,
     onResume: (Title) -> Unit,
@@ -136,7 +151,12 @@ fun JellyfinHome(
     val model = viewModel(key = server.storageId) { JellyfinHomeModel() }
     var retry by remember { mutableStateOf(false) }
     val layout = preferences.layout
-    LaunchedEffect(server, retry, playbackRevision) { model.refresh(server, layout) }
+    KeepFresh(
+        server,
+        retry,
+        playbackRevision,
+        every = 2.minutes,
+    ) { again -> model.refresh(server, layout, keepOrder = again) }
     val shelves = model.shelves
     val suggested = suggestedModel(server.storageId)
     val includeSuggested = layout.shelf(SUGGESTED).visible
@@ -215,6 +235,12 @@ fun JellyfinHome(
                 channels?.onWatch?.invoke(channel)
             },
             removal = removal,
+            onSeries = { title, card ->
+                title.seriesDestination?.let {
+                    model.returnTo = card
+                    onSeries(it)
+                }
+            },
         )
     }
 }

@@ -176,6 +176,7 @@ open class LibraryActivity : ComponentActivity() {
                 panelTheme = settings.theme,
                 background = null,
                 playbackActive = video != null || (back.last() == PartyPage && party?.watching == true),
+                backButton = true,
             ) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     if (cinema != null && browsing) BrowseGrip(cinema, "top")

@@ -45,7 +45,7 @@ fun Panel(
         modifier =
             if (glass) {
                 val clipped = modifier.clip(outline)
-                val backdrop = if (source == null) clipped else clipped.sample(source)
+                val backdrop = if (source == null) clipped else clipped.sample(source, outline)
                 backdrop.litEdge(colors.onSurface.copy(alpha = profile.edgeAlpha), outline)
             } else {
                 modifier

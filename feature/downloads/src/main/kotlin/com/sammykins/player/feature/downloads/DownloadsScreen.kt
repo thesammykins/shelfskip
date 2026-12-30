@@ -79,7 +79,6 @@ internal fun DownloadsScreen(
     onPause: (Set<Int>, Boolean) -> Unit = { _, _ -> },
     actions: DeleteActions = remember(onDeleteClick) { DeleteActions { onDeleteClick(it, false) } },
 ) {
-    BackHandler(enabled = actions.revealed != null) { actions.close() }
     var focused by remember { mutableStateOf<Int?>(null) }
     val rows = (state as? DownloadsState.Ready)?.rows.orEmpty()
     val (ready, transfers) = rows.partition { it.status == RowStatus.Ready }
@@ -89,6 +88,8 @@ internal fun DownloadsScreen(
     var held by remember { mutableStateOf<Int?>(null) }
     val finished by rememberUpdatedState(ready.mapTo(mutableSetOf()) { it.id })
     CatalogFrame(destinations, selected, onSelect, art) {
+        // Inside the frame, so it comes before the frame's own Back.
+        BackHandler(enabled = actions.revealed != null) { actions.close() }
         val page = state as? DownloadsState.Ready
         val storage = page?.storage.orEmpty()
         Column(Modifier.widthIn(max = 1140.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -462,7 +463,8 @@ private fun failureText(reason: DownloadFailure) =
         DownloadFailure.Interrupted, DownloadFailure.Network -> "Interrupted · Retry"
         DownloadFailure.NotEnoughSpace -> "Not enough space · Retry"
         DownloadFailure.OverLimit -> "Over your limit · Retry"
-        DownloadFailure.ServerRejected, DownloadFailure.SignInRequired -> "Server refused · Retry"
+        DownloadFailure.ServerRejected -> "Server refused · Retry"
+        DownloadFailure.SignInRequired -> "Couldn’t sign in · Retry"
         DownloadFailure.ConversionRefused -> "Couldn’t convert · Retry"
         DownloadFailure.InvalidResponse -> "Unexpected reply · Retry"
         DownloadFailure.Storage -> "Couldn't save · Retry"

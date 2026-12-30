@@ -1,3 +1,5 @@
+@file:Suppress("ktlint:compose:compositionlocal-allowlist")
+
 package com.sammykins.player.core.designsystem
 
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,11 +26,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -40,6 +44,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -47,6 +56,8 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sammykins.player.model.Title
+import com.sammykins.player.model.TitleKind
 import kotlin.math.roundToInt
 
 /** Measure against the available window, including when it shrinks for the keyboard. */
@@ -178,6 +189,128 @@ fun DialogPanel(
     }
 }
 
+/** What a title, a season or a menu item offers. Choosing one closes the menu first. */
+@Composable
+fun ActionMenu(
+    title: String,
+    choices: List<ButtonAction>,
+    detail: String? = null,
+    close: () -> Unit,
+) = SideMenu(close) { ActionRows(title, choices, detail = detail, close = close) }
+
+/** The contents of an [ActionMenu]. */
+@Composable
+fun ActionRows(
+    title: String,
+    choices: List<ButtonAction>,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    close: () -> Unit,
+) = CompositionLocalProvider(LocalPopover provides true) {
+    val first = remember { FocusRequester() }
+    val profile = LocalDisplayProfile.current
+    val isTouch = touch()
+    val window = LocalWindowInfo.current.containerDpSize
+    val vertical =
+        when {
+            !isTouch -> profile.safeVertical
+            useBottomBar(window.width, window.height) -> 12.dp
+            else -> 24.dp
+        }
+    Column(
+        modifier
+            .semantics { paneTitle = title }
+            .panelScroll()
+            .padding(
+                start = if (isTouch) 16.dp else 24.dp,
+                end = if (isTouch) 16.dp else profile.safeHorizontal,
+                top = vertical,
+                bottom = vertical,
+            ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            PlayerText(title, style = if (isTouch) PlayerTheme.type.title else PlayerTheme.type.shelf, maxLines = 2)
+            if (detail != null) {
+                PlayerText(detail, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
+            }
+        }
+        choices.forEachIndexed { index, choice ->
+            ActionRow(choice, close, if (index == 0) Modifier.focusRequester(first) else Modifier)
+        }
+    }
+    // In touch mode a forced focus leaves a ripple under the first label without the keyboard highlight.
+    val focusOnOpen = showsFocus()
+    LaunchedEffect(Unit) { if (focusOnOpen) first.requestFocus() }
+}
+
+@Composable
+private fun ActionRow(
+    action: ButtonAction,
+    close: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    ClickSurface(
+        onClick = {
+            close()
+            action.onClick()
+        },
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { role = Role.Button },
+        cue = action.cue,
+        shape = clickShape(MenuDefaults.selectedItemShape),
+        colors = clickColors(containerColor = Color.Transparent, contentColor = colors.onSurface),
+        scale = clickScale(FocusScale.ROW),
+        glow = clickGlow(focusGlow()),
+    ) {
+        Bridged {
+            Row(
+                Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                action.icon?.let { Icon(it, null, Modifier.size(22.dp)) } ?: Spacer(Modifier.size(22.dp))
+                PlayerText(action.label, style = PlayerTheme.type.label)
+            }
+        }
+    }
+}
+
+/** A title the viewer is holding, or whose More button they pressed. */
+@Immutable
+class TitleHold(
+    val title: Title,
+    /** Whether Series or Details already has a button beside this one. */
+    val linked: Boolean = false,
+    /** Plays an episode held on its own series page, where Go to series would lead nowhere. */
+    val play: (() -> Unit)? = null,
+    /** Takes the title off Continue Watching. */
+    val remove: (() -> Unit)? = null,
+    /** The colour of the page it is held on. [CatalogTheme] fills it in. */
+    internal val seed: Color? = null,
+) {
+    internal fun on(seed: Color?) = TitleHold(title, linked, play, remove, seed)
+}
+
+/** Colours what [hold] opens like the page behind it, because the app draws it outside that page. */
+@Composable
+fun HoldTheme(
+    hold: TitleHold,
+    content: @Composable () -> Unit,
+) = PosterTheme(hold.seed, content)
+
+/** Opens the menu for a held title. The app provides it, because its actions need a server and the back stack. */
+val LocalTitleMenu = staticCompositionLocalOf<((TitleHold) -> Unit)?> { null }
+
+/** What holding [title] does, or null where the app has no menu for it. */
+@Composable
+fun holdMenu(title: Title): (() -> Unit)? {
+    val menu = LocalTitleMenu.current ?: return null
+    val playable = title.kind is TitleKind.Movie || title.kind is TitleKind.Episode
+    if (!title.available || (!playable && title.kind !is TitleKind.Show)) return null
+    return { menu(TitleHold(title)) }
+}
+
 /** A picker keeps its title and any actions in place while the list scrolls. */
 @Composable
 fun MenuPanel(
@@ -231,7 +364,7 @@ fun <T> ChoiceMenu(
                 )
             }
         }
-        LaunchedEffect(Unit) { if (choices.isNotEmpty()) focus.requestFocus() }
+        LaunchedEffect(Unit) { if (choices.isNotEmpty()) focus.requestAnnouncedFocus() }
     }
 }
 

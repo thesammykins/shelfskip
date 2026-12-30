@@ -113,3 +113,10 @@ private fun String.isSubtitleScript(): Boolean {
     }
     return timed
 }
+
+/** An online result. Download only on explicit selection. */
+class SubtitleMatch(
+    val track: Sidecar,
+    val provider: String?,
+    val download: suspend () -> SubtitleSource,
+)

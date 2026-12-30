@@ -7,25 +7,19 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sammykins.player.jellyfin.Jellyfin
-import com.sammykins.player.jellyfin.JellyfinChannelId
 import com.sammykins.player.jellyfin.JellyfinRecording
-import com.sammykins.player.jellyfin.JellyfinTimer
-import com.sammykins.player.jellyfin.RecordingRule
 import com.sammykins.player.jellyfin.Tuners
-import com.sammykins.player.jellyfin.canManageRecordings
-import com.sammykins.player.jellyfin.canRecordSeries
-import com.sammykins.player.jellyfin.cancel
 import com.sammykins.player.jellyfin.deleteRecording
 import com.sammykins.player.jellyfin.liveChannels
 import com.sammykins.player.jellyfin.programmes
-import com.sammykins.player.jellyfin.record
-import com.sammykins.player.jellyfin.recordings
-import com.sammykins.player.jellyfin.timers
 import com.sammykins.player.jellyfin.tune
+import com.sammykins.player.model.Booking
 import com.sammykins.player.model.GuideDay
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
+import com.sammykins.player.model.RecordingRule
 import com.sammykins.player.plex.PlexSource
+import com.sammykins.player.plex.PlexTunerBusy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +37,7 @@ internal class Station(
     val listings: (GuideDay) -> List<Programme<*>>,
     /** Names the server when the guide covers several. */
     val server: String? = null,
+    val dvr: Dvr? = null,
     val tune: () -> Broadcast,
 ) {
     val label = listOf(channel.number, channel.name).filter { it.isNotBlank() }.distinct().joinToString(" ")
@@ -64,8 +59,9 @@ internal sealed interface TvPage {
         val station: Station,
     ) : TvPage
 
+    /** [items] is null when finished recordings are in the library instead. */
     data class Saved(
-        val items: List<JellyfinRecording>,
+        val items: List<JellyfinRecording>?,
     ) : TvPage
 }
 
@@ -79,11 +75,11 @@ internal sealed interface Question {
     data class Overlap(
         val options: Options,
         val rule: RecordingRule,
-        val clashes: List<JellyfinTimer>,
+        val clashes: List<Booking>,
     ) : Question
 
     data class Cancel(
-        val timer: JellyfinTimer,
+        val timer: Booking,
     ) : Question
 
     data class Delete(
@@ -92,23 +88,30 @@ internal sealed interface Question {
 
     data object Busy : Question
 
+    /** Every tuner is taken, by a recording this viewer may not be able to see. */
+    data class NoTuner(
+        val show: Programme<*>,
+    ) : Question
+
     data object Failed : Question
 }
 
-/** A series rule keeps the programme it was made from, even after that episode is cancelled. */
-internal fun List<JellyfinTimer>.booking(show: Programme<*>): JellyfinTimer? =
-    firstOrNull { it.rule == RecordingRule.Once && it.programme == show }
+internal fun List<Booking>.booking(show: Programme<*>): Booking? = firstOrNull { it.covers(show) }
+
+/** Whether [show] will be recorded. The server may have refused its booking. */
+internal fun List<Booking>.records(show: Programme<*>) = booking(show)?.refused == false
 
 private fun PlexSource.stations(): List<Station> {
     val tv = server.liveTv
+    val dvr = PlexDvr(this, name)
     return tv.channels().map { channel ->
-        Station(channel, { tv.programmes(channel.id, it) }, name) { Broadcast(tv.tune(channel.id)) }
+        Station(channel, { tv.programmes(channel.id, it) }, name, dvr) { Broadcast(tv.tune(channel.id)) }
     }
 }
 
 /** Opens on the guide, or straight on the [start] channel. */
 internal class LiveTvModel private constructor(
-    private val dvr: Jellyfin?,
+    private val jellyfin: Jellyfin?,
     private var start: LiveChannel<*>?,
     private val stations: () -> List<Station>,
 ) : ViewModel() {
@@ -120,8 +123,11 @@ internal class LiveTvModel private constructor(
     })
 
     constructor(server: Jellyfin, tuners: Tuners, start: LiveChannel<*>? = null) : this(server, start, {
+        val dvr = JellyfinDvr(server)
         server.liveChannels().map { channel ->
-            Station(channel, { server.programmes(channel.id, it) }) { Broadcast(server.tune(channel.id, tuners)) }
+            Station(channel, { server.programmes(channel.id, it) }, dvr = dvr) {
+                Broadcast(server.tune(channel.id, tuners))
+            }
         }
     })
 
@@ -129,7 +135,9 @@ internal class LiveTvModel private constructor(
         private set
     var question by mutableStateOf<Question?>(null)
         private set
-    var timers by mutableStateOf<List<JellyfinTimer>?>(null)
+
+    /** Only the servers this viewer can record on, once they have answered. */
+    var bookings by mutableStateOf<Map<Dvr, List<Booking>>>(emptyMap())
         private set
     val place = GuidePlace(Instant.now())
     val tuner = Mutex()
@@ -152,7 +160,7 @@ internal class LiveTvModel private constructor(
     fun refresh() {
         request?.cancel()
         page = TvPage.Loading
-        timers = null
+        bookings = emptyMap()
         listings.clear()
         answered = false
         request =
@@ -169,20 +177,16 @@ internal class LiveTvModel private constructor(
                 val row = if (first < 0) place.station.coerceIn(channels.indices) else first
                 if (row != place.station) place.across(row, emptyList(), Instant.now())
                 page = if (first < 0) guide else TvPage.Watch(channels[first])
-                if (dvr != null) {
-                    timers =
+                keep(withContext(Dispatchers.IO) { dvrs.read() })
+                // A programme chosen before now couldn't offer its series.
+                val asked = question as? Question.Options
+                val dvr = asked?.station?.dvr
+                if (asked != null && dvr in bookings) {
+                    val series =
                         withContext(Dispatchers.IO) {
-                            runCatching { if (dvr.canManageRecordings()) dvr.bookings() else null }.getOrNull()
+                            runCatching { dvr?.canRecordSeries(asked.show) == true }.getOrDefault(false)
                         }
-                    // A programme chosen before now couldn't offer its series.
-                    val asked = question as? Question.Options
-                    if (asked != null && timers != null) {
-                        val series =
-                            withContext(Dispatchers.IO) {
-                                runCatching { dvr.canRecordSeries(asked.show.recordable()) }.getOrDefault(false)
-                            }
-                        if (question === asked) question = asked.copy(series = series)
-                    }
+                    if (question === asked) question = asked.copy(series = series)
                 }
             }
     }
@@ -228,19 +232,33 @@ internal class LiveTvModel private constructor(
         }
     }
 
-    private fun Jellyfin.bookings() = timers(RecordingRule.Series) + timers(RecordingRule.Once)
+    /** What the viewer can record from [station] is booked for, or null when they can't record from it. */
+    fun timers(station: Station): List<Booking>? = bookings[station.dvr]
 
-    // The station came from this viewer's Jellyfin lineup. The client rechecks it before every write.
-    private fun Programme<*>.recordable() = Programme(channel as JellyfinChannelId, id, title, start, end)
+    private val dvrs get() = guide.stations.mapNotNull { it.dvr }.distinct()
+
+    private fun List<Dvr>.read() = associateWith { runCatching { it.bookings() } }
+
+    /** A server that didn't answer keeps what it last said. One that refuses this viewer loses its bookings. */
+    private fun keep(answers: Map<Dvr, Result<List<Booking>?>>) {
+        bookings =
+            buildMap {
+                putAll(bookings)
+                answers.forEach { (dvr, answer) ->
+                    answer.onSuccess { if (it == null) remove(dvr) else put(dvr, it) }
+                }
+            }
+    }
 
     fun options(
         station: Station,
         show: Programme<*>,
     ) {
-        if (timers == null) {
+        val dvr = station.dvr
+        if (dvr == null || dvr !in bookings) {
             question = Question.Options(station, show, false)
         } else {
-            recording { Question.Options(station, show, canRecordSeries(show.recordable())) }
+            recording(dvr) { Question.Options(station, show, dvr.canRecordSeries(show)) }
         }
     }
 
@@ -251,40 +269,53 @@ internal class LiveTvModel private constructor(
     fun record(
         options: Question.Options,
         rule: RecordingRule,
-        replace: JellyfinTimer? = null,
+        replace: Booking? = null,
     ) {
-        recording {
-            val conflicts = record(options.show.recordable(), rule, replace)
-            if (conflicts.isEmpty()) null else Question.Overlap(options, rule, conflicts)
+        val dvr = options.station.dvr ?: return
+        recording(dvr) {
+            try {
+                val conflicts = dvr.record(options.show, rule, replace)
+                if (conflicts.isEmpty()) null else Question.Overlap(options, rule, conflicts)
+            } catch (_: PlexTunerBusy) {
+                Question.NoTuner(options.show)
+            }
         }
     }
 
-    fun cancel(timer: JellyfinTimer) =
-        recording {
-            this.cancel(timer)
+    fun cancel(timer: Booking) {
+        val dvr = bookings.entries.firstOrNull { timer in it.value }?.key ?: return
+        recording(dvr) {
+            dvr.cancel(timer)
             null
         }
+    }
 
     fun delete(item: JellyfinRecording) =
         recording {
-            deleteRecording(item)
+            jellyfin?.deleteRecording(item)
             null
         }
 
     fun saved() = recording(openSaved = true) { null }
 
+    /** Runs [action] on [dvr], then reads its bookings again. Without one, reads every server's. */
     private fun recording(
+        dvr: Dvr? = null,
         openSaved: Boolean = page is TvPage.Saved,
-        action: Jellyfin.() -> Question?,
+        action: () -> Question?,
     ) {
-        if (dvr == null || question == Question.Busy) return
+        if (question == Question.Busy) return
         question = Question.Busy
         request =
             viewModelScope.launch {
                 try {
-                    val result = withContext(Dispatchers.IO) { dvr.action() }
-                    timers = withContext(Dispatchers.IO) { dvr.bookings() }
-                    if (openSaved) page = TvPage.Saved(withContext(Dispatchers.IO) { dvr.recordings() })
+                    val result = withContext(Dispatchers.IO) { action() }
+                    val answers = withContext(Dispatchers.IO) { (if (dvr == null) dvrs else listOf(dvr)).read() }
+                    if (answers.values.all { it.isFailure }) answers.values.firstOrNull()?.getOrThrow()
+                    keep(answers)
+                    if (openSaved) {
+                        page = TvPage.Saved(withContext(Dispatchers.IO) { bookings.keys.firstOrNull()?.recordings() })
+                    }
                     question = result
                 } catch (e: CancellationException) {
                     throw e

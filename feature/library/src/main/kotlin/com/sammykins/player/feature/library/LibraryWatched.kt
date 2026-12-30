@@ -34,8 +34,10 @@ import com.sammykins.player.model.TitleKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Marks a title watched. A show can be marked whole or by season. */
+@Suppress("ktlint:compose:modifier-missing-check")
 @Composable
-internal fun LibraryWatched(
+fun LibraryWatched(
     loadSeasons: (Title) -> List<Title>,
     title: Title,
     onChange: suspend (Title, Boolean) -> Unit,

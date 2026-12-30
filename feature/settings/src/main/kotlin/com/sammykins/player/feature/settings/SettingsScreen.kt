@@ -67,6 +67,7 @@ import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.panelScroll
+import com.sammykins.player.core.designsystem.showsBack
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
@@ -363,7 +364,7 @@ internal fun SettingsPanes(
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!split && editing) {
+                if (!split && editing && showsBack()) {
                     PlayerButton(
                         ButtonAction("Back", { onEdit(false) }, PlayerIcons.Back, iconOnly = true, cue = Cue.Back),
                     )

@@ -18,10 +18,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.HeroArtwork
+import com.sammykins.player.core.designsystem.KeepFresh
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.SaveDialog
 import com.sammykins.player.core.designsystem.rememberPosterImage
+import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.core.downloads.DownloadState
 import com.sammykins.player.core.downloads.Downloads
 import com.sammykins.player.core.downloads.SaveSource
@@ -29,8 +31,10 @@ import com.sammykins.player.core.downloads.TitleSaver
 import com.sammykins.player.core.downloads.saved
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
+import com.sammykins.player.jellyfin.canFindSubtitles
 import com.sammykins.player.jellyfin.seasons
-import com.sammykins.player.jellyfin.withoutCoveredEpisodes
+import com.sammykins.player.jellyfin.upNext
+import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.MediaPart
@@ -46,12 +50,15 @@ import com.sammykins.player.playback.screenOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.minutes
 
 private class JellyfinDetailsModel(
     private val server: Jellyfin,
     downloads: Downloads,
     private val saves: SaveSource,
     private val progress: PlaybackProgress,
+    /** The episode whose series link opened this page. */
+    episode: String?,
 ) : ViewModel() {
     var state by mutableStateOf<DetailsState>(DetailsState.Loading)
     var originals by mutableStateOf(emptyList<MediaPart>())
@@ -60,7 +67,12 @@ private class JellyfinDetailsModel(
     /** What this viewer may save. */
     var qualities by mutableStateOf(emptyList<DownloadQuality>())
     private var groups = emptyList<List<Title>>()
-    var returnTo: String? = null
+    var returnTo: String? = episode
+    var returnCredit: Credit? = null
+    var returnExtra: String? = null
+
+    /** Whether the server lets this viewer search for subtitles. */
+    var findsSubtitles by mutableStateOf(false)
 
     fun select(index: Int) {
         returnTo = null
@@ -127,14 +139,12 @@ private class JellyfinDetailsModel(
                 return
             }
         qualities = withContext(Dispatchers.IO) { runCatching(saves::qualities).getOrDefault(emptyList()) }
+        findsSubtitles = withContext(Dispatchers.IO) { runCatching(server::canFindSubtitles).getOrDefault(false) }
         originals = sources
         val grouped = episodes.groupBy { (it.kind as TitleKind.Episode).season ?: 0 }
         groups = grouped.values.toList()
         val seasons = grouped.seasons(details.title)
-        val regular = episodes.filter { (it.kind as TitleKind.Episode).season != 0 }.ifEmpty { episodes }
-        val next =
-            episodes.filter { it.offsetMs in 1 until it.durationMs }.maxByOrNull { it.lastViewedAtMs ?: 0L }
-                ?: regular.withoutCoveredEpisodes().firstOrNull { !it.watched } ?: regular.firstOrNull()
+        val next = episodes.upNext()
         val previous = (state as? DetailsState.Ready)?.let { it.seasons.getOrNull(it.season)?.id }
         val selected =
             seasons.selectedSeason(previous, season)
@@ -156,8 +166,13 @@ fun JellyfinDetails(
     openDownloads: () -> Unit,
     playbackRevision: Int,
     season: Int?,
+    episode: String?,
     onOpenShow: (Destination.Details) -> Unit,
     onShuffle: (Title) -> Unit,
+    onOpenPerson: (Credit) -> Unit,
+    onPlayExtra: (extraId: String) -> Unit,
+    /** Opens the player paused on its subtitle search. */
+    onFindSubtitles: (titleId: String, partId: String, startMs: Long) -> Unit,
     onWatchChange: suspend (Title, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -174,6 +189,7 @@ fun JellyfinDetails(
                 downloads,
                 saves,
                 PlaybackProgress(context.applicationContext, server.storageId),
+                episode,
             )
         }
     val rows by downloads.all.collectAsStateWithLifecycle(emptyList())
@@ -194,11 +210,28 @@ fun JellyfinDetails(
     }
     var retry by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
-    val reload = { retry = !retry }
-    LaunchedEffect(retry, playbackRevision) { model.load(id, season) }
+    val more =
+        viewModel(key = "more:${server.storageId}") { MoreModel({ server.extras(id) }, { server.similar(id) }) }
+    val reload = {
+        retry = !retry
+        (model.state as? DetailsState.Ready)?.let { more.load(it.details.title.kind, force = true) }
+        Unit
+    }
+    KeepFresh(retry, playbackRevision, every = 2.minutes) { model.load(id, season) }
     LifecycleResumeEffect(model) {
         val job = lifecycleScope.launch { downloads.refreshPlaces() }
         onPauseOrDispose { job.cancel() }
+    }
+    val remote = !touch()
+    val restore = remember(model) { model.returnCredit }
+    var restoreExtra by remember(model) { mutableStateOf(model.returnExtra) }
+    LaunchedEffect(model) {
+        model.returnCredit = null
+        model.returnExtra = null
+    }
+    val extraIndex = more.extras.indexOfFirst { it.id == restoreExtra }
+    (model.state as? DetailsState.Ready)?.let { ready ->
+        LaunchedEffect(more) { more.load(ready.details.title.kind) }
     }
     // Same colours as the Plex page: from the card's poster while the details load.
     val loaded = (model.state as? DetailsState.Ready)?.details?.title
@@ -242,6 +275,7 @@ fun JellyfinDetails(
                     },
                     still = { title -> title.still?.let { server.artworkUrl(it, 480, 270).toString() } },
                     returnTo = model.returnTo,
+                    start = episode,
                     mark = { marking = it },
                     save = { model.checkSeason(quality, output) }.takeIf { model.qualities.isNotEmpty() },
                     // A Jellyfin episode's backdrop is its own, so the show's page waits for the real one.
@@ -251,6 +285,8 @@ fun JellyfinDetails(
                 onBack = onBack,
                 refresh = ButtonAction("Refresh title", reload, PlayerIcons.Refresh, iconOnly = true),
                 onMark = { marking = it },
+                onFindSubtitles =
+                    if (model.findsSubtitles) ({ part, offset -> onFindSubtitles(id, part.id, offset) }) else null,
                 onLibraries = onLibraries,
                 groups = server.groupEditor,
                 preview = preview,
@@ -260,6 +296,27 @@ fun JellyfinDetails(
                 onStorage = downloads::choosePlace,
                 options = look.options,
                 onOption = look::toggle,
+                restoringExtra = extraIndex >= 0,
+                rows = {
+                    TitleRows(
+                        (model.state as? DetailsState.Ready)?.details?.credits.orEmpty(),
+                        more,
+                        { art, w, h -> server.artworkUrl(art, w, h).toString() },
+                        restore,
+                        extraIndex,
+                        { restoreExtra = null },
+                        {
+                            model.returnCredit = it
+                            onOpenPerson(it)
+                        },
+                        {
+                            if (remote) model.returnExtra = it.id
+                            onPlayExtra(it.id)
+                        },
+                        open,
+                    )
+                },
+                logo = { art -> server.artworkUrl(art, 720, 224).toString() },
             ) { title ->
                 HeroArtwork(title.heroArt?.let { server.artworkUrl(it, 1920, 1080).toString() }, posterImage)
             }

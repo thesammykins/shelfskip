@@ -6,6 +6,8 @@ private val isoLanguages by lazy {
     buildMap {
         for (code in Locale.getISOLanguages()) {
             val locale = Locale.forLanguageTag(code)
+            // Android lists "und". An undetermined language must match a server that sends none.
+            if (locale.language.isEmpty()) continue
             put(code, locale.language)
             put(locale.isO3Language, locale.language)
         }

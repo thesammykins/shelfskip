@@ -98,11 +98,16 @@ internal class PosterField(
                 val sy = (top + (i / width + 0.5) * scale).toInt()
                 sample.pixels[sy * sample.width + sx]
             }
-        val radius = (min(width, height) / 24.0).roundToInt().coerceAtLeast(1)
+        // Keep the stand-in soft even at the top. Both passes use the original screen row.
+        val base = (min(width, height) / 24.0).coerceAtLeast(1.0)
+        val radii =
+            DoubleArray(height) { row ->
+                base * (0.78 + 0.72 * smooth((row + 0.5f) / height, 0.12f, 0.95f))
+            }
         val scratch = IntArray(pixels.size)
         repeat(3) {
-            blur(pixels, scratch, width, radius)
-            blur(scratch, pixels, height, radius)
+            blur(pixels, scratch, width, radii, vertical = false)
+            blur(scratch, pixels, height, radii, vertical = true)
         }
         return pixels
     }
@@ -160,26 +165,44 @@ private fun blur(
     input: IntArray,
     output: IntArray,
     width: Int,
-    radius: Int,
+    radii: DoubleArray,
+    vertical: Boolean,
 ) {
     val height = input.size / width
-    val count = (2 * radius + 1).toDouble()
     for (row in 0 until height) {
         val start = row * width
+        var left = -radii[if (vertical) 0 else row].toInt()
+        var right = left
         var red = 0
         var green = 0
         var blue = 0
-        for (i in -radius until width + radius) {
-            val add = input[start + i.coerceIn(0, width - 1)]
-            red += add.red
-            green += add.green
-            blue += add.blue
-            if (i < radius) continue
-            output[(i - radius) * height + row] = rgb(red / count, green / count, blue / count)
-            val drop = input[start + (i - 2 * radius).coerceAtLeast(0)]
-            red -= drop.red
-            green -= drop.green
-            blue -= drop.blue
+        for (i in 0 until width) {
+            val radius = radii[if (vertical) i else row]
+            val whole = radius.toInt()
+            // The radius grows by less than one pixel per row, so both ends only advance.
+            while (right <= i + whole) {
+                val add = input[start + right++.coerceIn(0, width - 1)]
+                red += add.red
+                green += add.green
+                blue += add.blue
+            }
+            while (left < i - whole) {
+                val drop = input[start + left++.coerceAtLeast(0)]
+                red -= drop.red
+                green -= drop.green
+                blue -= drop.blue
+            }
+            // Fractional end samples avoid bands when a small crop is enlarged to TV size.
+            val a = input[start + (left - 1).coerceAtLeast(0)]
+            val b = input[start + right.coerceAtMost(width - 1)]
+            val fraction = radius - whole
+            val count = 2 * radius + 1
+            output[i * height + row] =
+                rgb(
+                    (red + fraction * (a.red + b.red)) / count,
+                    (green + fraction * (a.green + b.green)) / count,
+                    (blue + fraction * (a.blue + b.blue)) / count,
+                )
         }
     }
 }

@@ -6,17 +6,27 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -24,9 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -96,11 +116,24 @@ fun showsFocus(): Boolean =
 @ReadOnlyComposable
 fun touch(): Boolean = LocalInput.current == Input.Touch
 
+/**
+ * True on a headset, whose system gives a page no way back. A phone or tablet has Android's own Back, so its pages
+ * show no button for it.
+ */
+internal val LocalBackButton = staticCompositionLocalOf { false }
+
+/** Whether a page draws its own Back button. */
+@Composable
+@ReadOnlyComposable
+fun showsBack(): Boolean = !touch() || LocalBackButton.current
+
 @Composable
 internal fun ClickSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** What a screen reader says holding does. */
+    holdLabel: String = "More actions",
     cue: Cue = Cue.Tap,
     shape: ClickableSurfaceShape = ClickableSurfaceDefaults.shape(),
     colors: ClickableSurfaceColors = ClickableSurfaceDefaults.colors(),
@@ -120,9 +153,10 @@ internal fun ClickSurface(
                 action()
             }
         }
+    val named = if (hold == null) modifier else modifier.semantics { onLongClick(holdLabel, null) }
     Surface(
         onClick = click,
-        modifier = if (takesTouch) modifier.touchInput(interactionSource, click, hold) else modifier,
+        modifier = if (takesTouch) named.touchInput(interactionSource, click, hold) else named,
         onLongClick = hold,
         shape = shape,
         colors = colors,
@@ -141,6 +175,7 @@ internal fun SelectSurface(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     cue: Cue = Cue.Tap,
     shape: SelectableSurfaceShape = SelectableSurfaceDefaults.shape(),
     colors: SelectableSurfaceColors = SelectableSurfaceDefaults.colors(),
@@ -150,11 +185,21 @@ internal fun SelectSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val click = PlayerTheme.feedback.action(cue, onClick)
+    val feedback = PlayerTheme.feedback
+    val click = feedback.action(cue, onClick)
+    val hold =
+        onLongClick?.let { action ->
+            {
+                feedback.longPress()
+                action()
+            }
+        }
+    val named = if (hold == null) modifier else modifier.semantics { onLongClick("More actions", null) }
     Surface(
         selected = selected,
         onClick = click,
-        modifier = modifier.touchInput(interaction, click, null),
+        modifier = named.touchInput(interaction, click, hold),
+        onLongClick = hold,
         shape = shape,
         colors = colors,
         scale = scale,
@@ -164,6 +209,22 @@ internal fun SelectSurface(
     ) {
         TouchRipple(interaction)
         content()
+    }
+}
+
+private val KeyEvent.isOk get() = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
+
+/**
+ * Ignores OK until it goes down in this window. A menu opened by holding OK takes focus before the release, and a
+ * `tv-material` surface clicks on any release it gets.
+ */
+@Composable
+internal fun Modifier.freshPresses(): Modifier {
+    val pressed = remember { booleanArrayOf(false) }
+    return onPreviewKeyEvent {
+        if (!it.isOk) return@onPreviewKeyEvent false
+        if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) pressed[0] = true
+        !pressed[0]
     }
 }
 
@@ -192,11 +253,80 @@ internal fun Modifier.touchInput(
     }
 }
 
-/** Material's ripple, clipped by the surface it sits in. */
+/** A picture whose buttons sit on top of it answers a finger's hold too. The buttons say so to a screen reader. */
+@Composable
+fun Modifier.holdable(onHold: (() -> Unit)?): Modifier {
+    if (onHold == null || !touch()) return this
+    val feedback = PlayerTheme.feedback
+    val hold by rememberUpdatedState(onHold)
+    return pointerInput(Unit) {
+        detectTapGestures(
+            onLongPress = {
+                feedback.longPress()
+                hold()
+            },
+        )
+    }
+}
+
+/** Holding a Material control that only knows taps. It sees the finger first, so the tap doesn't follow the hold. */
+@Composable
+internal fun Modifier.holdFirst(onHold: (() -> Unit)?): Modifier {
+    if (onHold == null) return this
+    val feedback = PlayerTheme.feedback
+    val hold by rememberUpdatedState {
+        feedback.longPress()
+        onHold()
+    }
+    return semantics {
+        onLongClick("More actions") {
+            hold()
+            true
+        }
+    }.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            try {
+                withTimeout(
+                    viewConfiguration.longPressTimeoutMillis,
+                ) { waitForUpOrCancellation(PointerEventPass.Initial) }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                hold()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
+}
+
+/**
+ * Material's ripple, clipped by the surface it sits in. Code can focus a control that a finger pressed, such as a
+ * menu's button when the menu closes, and that must not leave a fill behind.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BoxScope.TouchRipple(interaction: MutableInteractionSource) {
-    if (touch()) Box(Modifier.matchParentSize().indication(interaction, ripple()))
+    if (!touch()) return
+    val focus = showsFocus()
+    val config = if (focus) LocalRippleConfiguration.current else RippleConfiguration(rippleAlpha = Unfocused)
+    CompositionLocalProvider(LocalRippleConfiguration provides config) {
+        // A ripple keeps the fill it drew for focus, even after a finger takes over from a keyboard.
+        key(focus) { Box(Modifier.matchParentSize().indication(interaction, ripple())) }
+    }
 }
+
+// Material's own values, but for focus.
+private val Unfocused =
+    RippleDefaults.RippleAlpha.run {
+        RippleAlpha(
+            draggedAlpha = draggedAlpha,
+            focusedAlpha = 0f,
+            hoveredAlpha = hoveredAlpha,
+            pressedAlpha = pressedAlpha,
+        )
+    }
 
 /*
  * Styles. Each takes what the component draws under a remote and returns it unchanged there. On a

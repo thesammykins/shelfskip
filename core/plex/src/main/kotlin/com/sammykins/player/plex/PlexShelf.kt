@@ -58,6 +58,7 @@ data class PlexSource internal constructor(
             poster = title.poster?.copy(sourceId = source.storageId),
             backdrop = title.backdrop?.copy(sourceId = source.storageId),
             still = title.still?.copy(sourceId = source.storageId),
+            logo = title.logo?.copy(sourceId = source.storageId),
         )
     }
 

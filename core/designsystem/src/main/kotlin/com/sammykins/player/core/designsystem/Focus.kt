@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -182,11 +184,15 @@ class ButtonAction(
     val icon: ImageVector? = null,
     val primary: Boolean = false,
     val onLongClick: (() -> Unit)? = null,
+    val holdLabel: String = "More actions",
     val iconOnly: Boolean = false,
     val progress: Float? = null,
     val cue: Cue = Cue.Tap,
     val revealLabelOnFocus: Boolean = false,
-)
+) {
+    /** A … button has no fill, so it blends into the page or picture behind it. */
+    internal val filled get() = !iconOnly || icon != PlayerIcons.More
+}
 
 /**
  * Material's connected button group: 2 dp gaps, fully round outer ends and small inner corners.
@@ -196,26 +202,33 @@ class ButtonAction(
 fun ButtonGroup(
     actions: List<ButtonAction>,
     modifier: Modifier = Modifier,
+    /** Less space around the labels, for a narrow card. */
+    tight: Boolean = false,
     actionModifier: (Int) -> Modifier = { Modifier },
 ) {
     // Scrollable rows also bring focused actions into view on TV at larger font scales.
     val room = focusRoom
+    // Large text can still overflow. The primary action stays in view, which is last on a touch screen.
+    val scroll = rememberScrollState(if (actions.lastOrNull()?.primary == true) Int.MAX_VALUE else 0)
     Row(
-        modifier.bleed(room).actionScroll().padding(horizontal = room),
+        modifier.bleed(room).actionScroll(scroll).padding(horizontal = room),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
+        val first = actions.indexOfFirst { it.filled }
+        val last = actions.indexOfLast { it.filled }
         actions.forEachIndexed { index, action ->
             val shape =
                 when {
-                    actions.size == 1 -> Pill
-                    index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShape
-                    index == actions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShape
+                    first == last || !action.filled -> Pill
+                    index == first -> ButtonGroupDefaults.connectedLeadingButtonShape
+                    index == last -> ButtonGroupDefaults.connectedTrailingButtonShape
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes().shape
                 }
             PlayerButton(
                 action = action,
                 shape = shape,
                 focusedScale = 1f,
+                padding = if (tight) 16.dp else 24.dp,
                 modifier = actionModifier(index),
             )
         }
@@ -261,6 +274,7 @@ private fun PlayerButton(
     shape: Shape,
     focusedScale: Float,
     modifier: Modifier = Modifier,
+    padding: Dp = 24.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
@@ -277,14 +291,25 @@ private fun PlayerButton(
     ClickSurface(
         onClick = action.onClick,
         onLongClick = action.onLongClick,
+        holdLabel = action.holdLabel,
         cue = action.cue,
         interactionSource = interactions,
         modifier = size,
         shape = clickShape(shape = shape, focusedShape = Pill, pressedShape = MaterialTheme.shapes.medium),
         colors =
             clickColors(
-                containerColor = if (action.primary) colors.primary else colors.secondaryContainer,
-                contentColor = if (action.primary) colors.onPrimary else colors.onSecondaryContainer,
+                containerColor =
+                    when {
+                        action.primary -> colors.primary
+                        action.filled -> colors.secondaryContainer
+                        else -> Color.Transparent
+                    },
+                contentColor =
+                    when {
+                        action.primary -> colors.onPrimary
+                        action.filled -> colors.onSecondaryContainer
+                        else -> colors.onSurface
+                    },
             ),
         scale = clickScale(focusedScale = focusedScale),
         glow = clickGlow(focusedGlow = focusGlow()),
@@ -318,7 +343,7 @@ private fun PlayerButton(
                 }
             } else {
                 Row(
-                    Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                    Modifier.align(Alignment.Center).padding(horizontal = padding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -483,6 +508,7 @@ fun MediaCard(
     modifier: Modifier = Modifier,
     aspectRatio: Float = 2f / 3f,
     onLongClick: (() -> Unit)? = null,
+    holdLabel: String = "More actions",
     shape: Shape? = null,
     cue: Cue = Cue.Open,
     image: @Composable () -> Unit,
@@ -492,6 +518,7 @@ fun MediaCard(
     ClickSurface(
         onClick = onClick,
         onLongClick = onLongClick,
+        holdLabel = holdLabel,
         cue = cue,
         modifier = modifier.aspectRatio(aspectRatio),
         shape = clickShape(shape = shape ?: shapes.medium, focusedShape = focused),
@@ -532,9 +559,12 @@ fun WideRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    holdLabel: String = "More actions",
     verticalPadding: Dp = 14.dp,
     horizontalPadding: Dp = 20.dp,
     cue: Cue = Cue.Tap,
+    /** The row whose details show beside the list. */
+    current: Boolean = false,
     shape: Shape = LocalRowShape.current ?: MaterialTheme.shapes.large,
     content: @Composable () -> Unit,
 ) {
@@ -542,14 +572,15 @@ fun WideRow(
     ClickSurface(
         onClick = onClick,
         onLongClick = onLongClick,
+        holdLabel = holdLabel,
         cue = cue,
-        modifier = modifier,
+        modifier = if (current) modifier.semantics { selected = true } else modifier,
         shape =
             clickShape(shape, focusedShape = if (LocalRowShape.current == null) shape else MaterialTheme.shapes.large),
         colors =
             clickColors(
-                containerColor = colors.surfaceContainer,
-                contentColor = colors.onSurface,
+                containerColor = if (current) colors.secondaryContainer else colors.surfaceContainer,
+                contentColor = if (current) colors.onSecondaryContainer else colors.onSurface,
             ),
         scale = clickScale(focusedScale = FocusScale.ROW),
         glow = clickGlow(focusedGlow = focusGlow()),
@@ -739,7 +770,8 @@ private fun RevealingLabel(
 
 /**
  * One destination in the navigation. The first three are on the bar and the rest are in More. One with [onPin] has a
- * pin beside it in More, and joins the bar while [pinned]. On TV, Back from one with [backToMore] opens More again.
+ * pin beside it in More, and joins the bar while [pinned]. One with a [library] opens that library. It sits between
+ * Home and Library on a TV and a wide touch screen, and nowhere on a phone. Holding it offers its [actions].
  */
 @Immutable
 class NavDestination(
@@ -747,8 +779,12 @@ class NavDestination(
     val icon: ImageVector,
     val pinned: Boolean = false,
     val onPin: (() -> Unit)? = null,
-    val backToMore: Boolean = false,
-)
+    val library: String? = null,
+    val actions: List<ButtonAction> = emptyList(),
+) {
+    /** Two servers can each have a library called Films. */
+    internal val key get() = library?.let { "library:$it" } ?: label
+}
 
 /** A navigation item: icon beside its label when [labelled], otherwise a round icon button. */
 @Composable
@@ -758,13 +794,16 @@ fun NavItem(
     onClick: () -> Unit,
     labelled: Boolean,
     modifier: Modifier = Modifier,
+    onHold: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     SelectSurface(
         selected = selected,
         onClick = onClick,
+        onLongClick = onHold,
         cue = Cue.Open,
-        modifier = if (labelled) modifier.heightIn(min = ButtonHeight) else modifier.size(ButtonHeight),
+        // The same modifiers either way, so an item keeps its focus as the rail opens around it.
+        modifier = modifier.heightIn(min = ButtonHeight).widthIn(min = ButtonHeight),
         shape = SelectableSurfaceDefaults.shape(shape = Pill),
         colors =
             selectColors(

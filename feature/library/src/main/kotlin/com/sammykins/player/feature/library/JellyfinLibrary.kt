@@ -3,7 +3,6 @@ package com.sammykins.player.feature.library
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,6 +12,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.KeepFresh
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.refreshAction
 import com.sammykins.player.feature.library.LibraryState.Browse
@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
 internal fun Context.libraryPreferences(server: Jellyfin): SharedPreferences =
@@ -92,6 +93,11 @@ internal class JellyfinLibraryModel(
                     }
                 }
             }.also { request = it }
+    }
+
+    /** Follows what other devices watch. A read already under way, such as the next page, comes first. */
+    fun check() {
+        if (request?.isActive != true) refresh()
     }
 
     fun showAsList(on: Boolean) {
@@ -236,13 +242,19 @@ fun JellyfinLibrary(
     playbackRevision: Int,
     playTitles: PlayTitles? = null,
     pins: LibraryPins? = null,
+    /** The library opened from the menu. */
+    library: String? = null,
     onWatchChange: suspend (Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val model = viewModel(key = server.storageId) { JellyfinLibraryModel(server, context) }
-    LaunchedEffect(model, playbackRevision) {
-        model.follow()
-        model.refresh()
+    KeepFresh(model, playbackRevision, every = 5.minutes) { again ->
+        if (again) {
+            model.check()
+        } else {
+            model.follow()
+            model.refresh()
+        }
     }
     val restore = remember(model) { model.restore }
     var held by remember(model) { mutableStateOf<Title?>(null) }
@@ -267,6 +279,7 @@ fun JellyfinLibrary(
         list = model.list,
         onList = model::showAsList,
         pins = pins,
+        library = library,
         choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
     ) { title ->
         title.destination?.let {

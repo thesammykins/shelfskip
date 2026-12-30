@@ -21,6 +21,7 @@ import com.sammykins.player.model.SectionKind
 import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.StreamLimit
 import com.sammykins.player.model.StreamProfile
+import com.sammykins.player.model.SubtitleMatch
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
@@ -64,13 +65,6 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.SocketFactory
-
-/** Download only on explicit selection. Plex saves its downloads for the current account. */
-class SubtitleMatch(
-    val track: Sidecar,
-    val provider: String?,
-    val download: suspend () -> SubtitleSource,
-)
 
 /** Where a saved part's file is on Plex now, from [PlexServer.locate]. */
 sealed interface Located {
@@ -429,7 +423,7 @@ enum class PlayState { PLAYING, PAUSED, STOPPED }
 private const val COLLECTIONS = "collections"
 private const val PLAYLISTS = "playlists"
 private const val LIBRARY_EXCLUDES =
-    "Genre,Collection,Director,Writer,Role,Image,UltraBlurColors,Country,Rating,Label,Producer"
+    "Genre,Collection,Director,Writer,Role,UltraBlurColors,Country,Rating,Label,Producer"
 
 private fun HttpUrl.Builder.titleFields(includeMedia: Boolean = false) =
     addQueryParameter("includeGuids", "1")
@@ -685,7 +679,7 @@ class PlexServer internal constructor(
     /** Plex indexes guest appearances and episode directors separately from series credits. */
     suspend fun filmography(
         job: Credit.Job,
-        id: Long?,
+        id: String?,
         name: String,
     ): List<Title> = titles(SearchGroup(name, SearchGroup.Kind.Person, listOf("${job.name.lowercase()}=${id ?: name}")))
 
@@ -808,6 +802,7 @@ class PlexServer internal constructor(
             StremioSubtitles.search(imdb, kind, language)
         }
 
+    /** Plex saves what is downloaded from these for the current account. */
     suspend fun findSubtitles(
         titleId: String,
         language: String,

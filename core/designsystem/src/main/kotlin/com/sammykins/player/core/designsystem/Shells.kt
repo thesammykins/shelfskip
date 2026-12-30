@@ -1,15 +1,12 @@
 package com.sammykins.player.core.designsystem
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.ScrollableState
@@ -19,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -77,18 +75,17 @@ import androidx.compose.ui.graphics.CompositeShader
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
@@ -103,7 +100,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -112,6 +108,9 @@ import kotlin.math.roundToInt
 // original indices for routing.
 private const val MORE_INDEX = 3
 private val More = NavDestination("More", PlayerIcons.More)
+
+/** Named favourites that fit the top bar at 960 dp. The rest stay in Library. */
+private const val TOP_BAR_LIBRARIES = 2
 
 @Composable
 fun ScreenShell(
@@ -122,40 +121,48 @@ fun ScreenShell(
     selectedFocus: FocusRequester = remember { FocusRequester() },
     /** Sits beside the name in the Backdrop layout's bar. */
     leading: (@Composable () -> Unit)? = null,
+    /** A page opened from another, such as See all. Back from it returns there instead of going to the menu. */
+    opened: Boolean = false,
+    /** What Back on a TV does from the menu on Home, before the app closes. */
+    onLeave: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    // Back from there goes Home.
-    var leaving by rememberSaveable { mutableStateOf(false) }
-    val bar = remember(destinations) { destinations.indices.filter { it < MORE_INDEX || destinations[it].pinned } }
-    val tabs =
+    var held by remember { mutableStateOf<NavDestination?>(null) }
+    val topBar = !touch() && LocalLayout.current == Layout.Backdrop
+    val bar =
+        remember(destinations, topBar) {
+            val libraries = destinations.indices.filter { destinations[it].library != null }
+            val shown = if (topBar) libraries.take(TOP_BAR_LIBRARIES) else libraries
+            val rest = destinations.indices - libraries.toSet()
+            rest.take(1) + shown + rest.drop(1).filter { it < MORE_INDEX || destinations[it].pinned }
+        }
+    val hidden =
         remember(destinations) {
-            bar.map(destinations::get) + listOfNotNull(More.takeIf { destinations.size > MORE_INDEX })
+            destinations.indices.filter { it >= MORE_INDEX && destinations[it].library == null }
         }
-    val current = bar.indexOf(selected).takeIf { it >= 0 } ?: tabs.lastIndex
-    BackHandler(enabled = !touch() && destinations.getOrNull(selected)?.backToMore == true) {
-        leaving = true
-        expanded = true
-    }
+    val tabs =
+        remember(destinations, bar) {
+            bar.map(destinations::get) + listOfNotNull(More.takeIf { hidden.isNotEmpty() })
+        }
+    val current =
+        bar.indexOf(selected).takeIf { it >= 0 }
+            // A favourite with no room of its own is still part of Library.
+            ?: if (selected in hidden) tabs.lastIndex else bar.indexOf(1).coerceAtLeast(0)
     NavigationShell(tabs, current, { index ->
-        if (index in bar.indices) {
-            onSelect(bar[index])
-        } else {
-            leaving = false
-            expanded = true
-        }
-    }, selectedFocus, modifier, leading, content)
-    if (expanded && destinations.size > MORE_INDEX) {
+        if (index in bar.indices) onSelect(bar[index]) else expanded = true
+    }, { held = it }, selectedFocus, modifier, leading, opened, onLeave, content)
+    held?.let { destination ->
+        ActionMenu(destination.label, destination.actions) { held = null }
+    }
+    if (expanded && hidden.isNotEmpty()) {
         MoreMenu(
-            destinations.drop(MORE_INDEX),
-            selected - MORE_INDEX,
-            onDismiss = {
-                expanded = false
-                if (leaving) onSelect(0)
-            },
+            hidden.map(destinations::get),
+            hidden.indexOf(selected),
+            onDismiss = { expanded = false },
             onSelect = {
                 expanded = false
-                onSelect(it + MORE_INDEX)
+                onSelect(hidden[it])
             },
         )
     }
@@ -166,13 +173,16 @@ private fun NavigationShell(
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    onHold: (NavDestination) -> Unit,
     selectedFocus: FocusRequester,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
+    opened: Boolean = false,
+    onLeave: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     if (touch()) {
-        PlayerBackground(modifier) { TouchScreenShell(destinations, selected, onSelect, content = content) }
+        PlayerBackground(modifier) { TouchScreenShell(destinations, selected, onSelect, onHold, content = content) }
         return
     }
     // Focus entering the navigation lands on the current tab. A page opened from a tab with nothing of its
@@ -186,14 +196,30 @@ private fun NavigationShell(
         snapshotFlow { navFocused }.first { it }
         if (!currentFocused) selectedFocus.requestFocus()
     }
-    // The rail names the focused destination beside itself, so it tracks which one that is and where it sits.
-    var focusedNav by remember { mutableStateOf<String?>(null) }
-    val navPlaces = remember { mutableMapOf<String, LayoutCoordinates>() }
-    val nav: @Composable (Boolean) -> Unit = { labelled ->
+    // Back goes from the page to the menu, then Home, and only then leaves. Registered before the page, so anything
+    // the page itself closes on Back comes first.
+    val feedback = PlayerTheme.feedback
+    BackHandler(!opened && destinations.isNotEmpty() && (!navFocused || selected != 0 || onLeave != null)) {
+        feedback.play(Cue.Back)
+        when {
+            !navFocused && selectedFocus.requestFocus() -> Unit
+            selected != 0 -> onSelect(0)
+            else -> onLeave?.invoke()
+        }
+    }
+    // Taking a library off the menu takes its item, and the remote with it.
+    val keys = destinations.map { it.key }
+    var shown by remember { mutableStateOf(keys) }
+    var lastFocused by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(keys) {
+        val lost = lastFocused in shown && lastFocused !in keys
+        shown = keys
+        if (lost) selectedFocus.requestFocus()
+    }
+    val nav: @Composable (Boolean, Modifier) -> Unit = { labelled, itemModifier ->
         destinations.forEachIndexed { index, destination ->
-            val label = destination.label
             // Pinning adds an item before More. More keeps the focus it had.
-            key(label) {
+            key(destination.key) {
                 NavItem(
                     destination,
                     selected = index == selected,
@@ -206,46 +232,24 @@ private fun NavigationShell(
                             } else {
                                 Modifier
                             }
-                        ).onFocusChanged {
-                            if (it.isFocused) {
-                                focusedNav = label
-                            } else if (focusedNav == label) {
-                                focusedNav = null
-                            }
-                        }.onPlaced { navPlaces[label] = it },
+                        ).onFocusChanged { if (it.isFocused) lastFocused = destination.key }.then(itemModifier),
+                    onHold = if (destination.actions.isEmpty()) null else ({ onHold(destination) }),
                 )
             }
         }
     }
     val rail: @Composable () -> Unit = {
-        NavRail(
-            focused =
-                focusedNav?.let { label -> navPlaces[label]?.let { label to it } },
-            modifier = navModifier,
-        ) { nav(false) }
+        NavRail(navFocused, navModifier) { nav(navFocused, Modifier.fillMaxWidth()) }
     }
     // Preserve scroll and selection when Settings changes layout in place.
     val currentPage by rememberUpdatedState(content)
     val page = remember { movableContentOf { currentPage() } }
     val source =
         when {
-            !LocalGlass.current -> {
-                null
-            }
-
-            LocalLayout.current == Layout.TonalRail -> {
-                if (LocalLiveBlur.current) {
-                    val state = rememberHazeState()
-                    remember(state) { GlassSource.Live(state) }
-                } else {
-                    null
-                }
-            }
-
-            else -> {
-                val layer = rememberGraphicsLayer()
-                remember(layer) { GlassSource.Still(layer) }
-            }
+            !LocalGlass.current -> null
+            LocalLayout.current != Layout.TonalRail -> remember { GlassSource.Still() }
+            LocalLiveBlur.current -> remember { GlassSource.Live() }
+            else -> null
         }
     CompositionLocalProvider(LocalGlassSource provides source) {
         PlayerBackground(modifier) {
@@ -255,7 +259,7 @@ private fun NavigationShell(
                         Row(
                             navModifier.actionScroll().padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) { nav(labelled) }
+                        ) { nav(labelled, Modifier) }
                     }
                 }
 
@@ -479,11 +483,16 @@ fun DetailHero(
     artwork: @Composable () -> Unit,
     top: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /** Beside something else, so it is as narrow as on a phone and only tall enough to name the title. */
+    half: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val profile = LocalDisplayProfile.current
-    val compact = touch() && compactWidth()
-    val border = heroBorder
+    val compact = touch() && (half || compactWidth())
+    // Beside something else it lines up with it, and with the list below.
+    val border = if (half) 0.dp else heroBorder
+    // A phone has no width to spare, so the border comes out of this and the words keep their lines.
+    val sides = if (compact) 22.dp - border else 22.dp
     val edges = LocalHeroEdges.current ?: remember { HeroEdges() }
     val whole = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -512,9 +521,14 @@ fun DetailHero(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = heroHeight)
-                // A phone has no width to spare, so the border comes out of this and the words keep their lines.
-                .padding(horizontal = if (compact) 22.dp - border else 22.dp, vertical = 20.dp),
+                .heightIn(min = if (half) 168.dp else heroHeight)
+                .padding(
+                    start = sides,
+                    top = 20.dp,
+                    // The short picture's button lines up with the ones below it.
+                    end = if (half) 0.dp else sides,
+                    bottom = if (half) 10.dp else 20.dp,
+                ),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             top()
@@ -535,8 +549,7 @@ fun DetailShell(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val layer = rememberGraphicsLayer()
-    val source = if (LocalGlass.current) remember(layer) { GlassSource.Still(layer) } else null
+    val source = if (LocalGlass.current) remember { GlassSource.Still() } else null
     val edges = remember { HeroEdges() }
     CompositionLocalProvider(
         LocalGlassSource provides source,
@@ -620,72 +633,32 @@ private fun RailShell(
 }
 
 /**
- * The Tonal rail and Floating navigation: Material's vertical floating toolbar of round icon buttons,
- * thin whatever has focus. The [focused] destination's name shows in a pill beside the toolbar,
- * level with its button, over whatever is to the right, and goes when focus leaves the rail.
+ * The Tonal rail and Floating navigation: Material's vertical floating toolbar. It is as thin as its icons until it
+ * has focus. Then every name shows, over whatever is to the right, so two libraries with one icon read apart.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NavRail(
-    focused: Pair<String, LayoutCoordinates>?,
+    open: Boolean,
     modifier: Modifier = Modifier,
     items: @Composable () -> Unit,
 ) {
-    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val fade = PlayerTheme.effects<Float>()
-    Box(modifier.onPlaced { place = it }) {
-        Panel(level = PanelLevel.High, shape = PanelShape.Pill) {
-            VerticalFloatingToolbar(
-                expanded = true,
-                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(Color.Transparent),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { items() }
-            }
-        }
-        AnimatedContent(
-            targetState = focused,
-            // Placement follows the current button. Keeping the outgoing caption paints it on the new row.
-            transitionSpec = { fadeIn(fade) togetherWith ExitTransition.None },
-            contentKey = { it?.first },
-            modifier =
-                Modifier.layout { measurable, constraints ->
-                    // Takes no room, so the rail stays as thin as its toolbar.
-                    val label = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
-                    layout(0, 0) {
-                        val anchor = focused?.second?.takeIf { it.isAttached }
-                        val rail = place?.takeIf { it.isAttached }
-                        if (anchor != null && rail != null) {
-                            val top = rail.localBoundingBoxOf(anchor)
-                            label.place(
-                                rail.size.width + RailLabelGap.roundToPx(),
-                                (top.center.y - label.height / 2f).roundToInt(),
-                            )
-                        }
-                    }
-                },
-        ) { target ->
-            if (target != null) {
-                val colors = MaterialTheme.colorScheme
-                Box(
-                    Modifier
-                        .height(48.dp)
-                        .background(colors.inverseSurface, Pill)
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlayerText(
-                        target.first,
-                        style = PlayerTheme.type.label,
-                        color = colors.inverseOnSurface,
-                        maxLines = 1,
-                    )
-                }
-            }
+    // A pill as wide as the names would round off the first and last of them.
+    Panel(modifier, level = PanelLevel.High, shape = if (open) PanelShape.Default else PanelShape.Pill) {
+        VerticalFloatingToolbar(
+            expanded = true,
+            // The panel has the shape. The toolbar's own would cut into the first and last names.
+            shape = RectangleShape,
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(Color.Transparent),
+        ) {
+            Column(
+                // Room for the focused item to lift, which scrolling would otherwise cut.
+                Modifier.width(IntrinsicSize.Max).panelScroll().padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { items() }
         }
     }
 }
-
-private val RailLabelGap = 12.dp
 
 /** Add this to the row's content padding and pass it to [bleed] to scroll to the window edge. */
 val rowBleed: Dp
@@ -722,10 +695,8 @@ fun Modifier.remoteScroll(page: ScrollState): Modifier {
 }
 
 @Composable
-internal fun Modifier.actionScroll(): Modifier {
-    val state = rememberScrollState()
-    return frostedEdges(state).horizontalScroll(state)
-}
+internal fun Modifier.actionScroll(state: ScrollState = rememberScrollState()): Modifier =
+    frostedEdges(state).horizontalScroll(state)
 
 /** Use [overPoster] only for shelves directly on the page background, never over a panel or video. */
 @Composable

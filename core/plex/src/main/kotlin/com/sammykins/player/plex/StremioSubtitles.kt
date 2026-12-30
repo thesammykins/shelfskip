@@ -1,6 +1,7 @@
 package com.sammykins.player.plex
 
 import com.sammykins.player.model.Sidecar
+import com.sammykins.player.model.SubtitleMatch
 import com.sammykins.player.model.SubtitleSource
 import com.sammykins.player.model.TitleKind
 import kotlinx.coroutines.Dispatchers

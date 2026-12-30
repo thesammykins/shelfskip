@@ -51,13 +51,24 @@ fun CatalogFrame(
     poster: ImageBitmap?,
     modifier: Modifier = Modifier,
     servers: ServerFilter? = null,
+    /** A page opened from another, such as See all, rather than from the menu. */
+    opened: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     CatalogTheme(poster) {
         // The top bar has room beside the name. Elsewhere the picker leads the page.
         val inBar = !touch() && LocalLayout.current == Layout.Backdrop
         val picker: (@Composable () -> Unit)? = if (inBar && servers != null) ({ ServerMenu(servers) }) else null
-        ScreenShell(destinations, selected, onSelect, modifier, leading = picker) {
+        val showAll = servers?.takeIf { it.selected != null }?.let { filter -> { filter.onSelect(null) } }
+        ScreenShell(
+            destinations,
+            selected,
+            onSelect,
+            modifier,
+            leading = picker,
+            opened = opened,
+            onLeave = showAll,
+        ) {
             Column(Modifier.fillMaxSize()) {
                 if (servers != null) ServerPicker(servers, menu = !inBar)
                 if (servers == null || servers.hasResults) {

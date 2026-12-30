@@ -175,8 +175,16 @@ fun CatalogTheme(
                 }?.also { palettes.put(key, it) }
             }
     }
+    val menu = LocalTitleMenu.current
+    // Reads the colour when a title is held, so a new poster doesn't redraw everything that can be held.
+    val hold: ((TitleHold) -> Unit)? =
+        remember(menu, mode, projector) { if (menu == null) null else ({ menu(it.on(current?.seed)) }) }
     PosterTheme(current?.seed) {
-        CompositionLocalProvider(LocalField provides current?.image, content = content)
+        CompositionLocalProvider(
+            LocalField provides current?.image,
+            LocalTitleMenu provides hold,
+            content = content,
+        )
     }
 }
 

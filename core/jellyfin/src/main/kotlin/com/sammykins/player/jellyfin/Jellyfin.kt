@@ -1,6 +1,8 @@
 package com.sammykins.player.jellyfin
 
 import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.Extra
+import com.sammykins.player.model.ExtraKind
 import com.sammykins.player.model.GroupEditor
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.MediaPart
@@ -19,6 +21,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -213,7 +216,12 @@ private class Connection(
     fun request(
         request: Request,
         calls: Call.Factory = this.calls,
-    ): JsonObject =
+    ): JsonObject = json(request, calls).jsonObject
+
+    fun json(
+        request: Request,
+        calls: Call.Factory = this.calls,
+    ): JsonElement =
         calls.newCall(request).execute().use {
             if (!it.isSuccessful) {
                 throw JellyfinError(
@@ -221,7 +229,7 @@ private class Connection(
                     request.url.encodedPath.endsWith("/Users/AuthenticateByName"),
                 )
             }
-            if (it.code == 204) JsonObject(emptyMap()) else Json.parseToJsonElement(it.body.string()).jsonObject
+            if (it.code == 204) JsonObject(emptyMap()) else Json.parseToJsonElement(it.body.string())
         }
 }
 
@@ -379,6 +387,15 @@ class Jellyfin private constructor(
         path: String,
         vararg query: Pair<String, String?>,
     ) = connection.request(url(path, "userId" to user, *query))
+
+    /** For the few answers that are a bare list. */
+    internal fun list(
+        path: String,
+        calls: Call.Factory = this.calls,
+    ): List<JsonObject> {
+        val request = Request.Builder().url(url(path, "userId" to user)).build()
+        return connection.json(request, calls).jsonArray.map { it.jsonObject }
+    }
 
     internal fun send(
         method: String,
@@ -589,6 +606,17 @@ class Jellyfin private constructor(
     fun similar(id: String): List<Title> =
         groupedTitles(get("Items/$id/Similar", "limit" to "20", "fields" to "Overview,ProviderIds").rows("Items"))
             .filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Show }
+
+    /** The trailers and other short videos beside title [id]. */
+    fun extras(id: String): List<Extra> =
+        listOf("LocalTrailers", "SpecialFeatures")
+            .flatMap { list("Items/$id/$it") }
+            .distinctBy { it.required("Id") }
+            .map { row ->
+                val video = row.title()
+                val kind = ExtraKind.entries.find { it.name == row.text("ExtraType") } ?: ExtraKind.Other
+                Extra(video.id, video.name, kind, video.durationMs, video.poster)
+            }.sortedBy { it.kind }
 
     /**
      * The next episode of each show this viewer has started. Leaves out shows in [resuming], which can still be
@@ -916,14 +944,15 @@ class Jellyfin private constructor(
         if (!ownsArtwork(url)) return null
         val width = url.queryParameter("maxWidth")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
         val height = url.queryParameter("maxHeight")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        // Cover the crop. A maximum would fit a 4:3 still inside a wide card and leave it short. A logo is shown whole.
+        val bound = if (url.pathSegments.last() == "Logo") "max" else "fill"
         return SizedArtwork(width, height) { size ->
             url
                 .newBuilder()
                 .removeAllQueryParameters("maxWidth")
                 .removeAllQueryParameters("maxHeight")
-                // Cover the crop. A maximum would fit a 4:3 still inside a wide card and leave it short.
-                .addQueryParameter("fillWidth", size.toString())
-                .addQueryParameter("fillHeight", (size * height / width).toString())
+                .addQueryParameter("${bound}Width", size.toString())
+                .addQueryParameter("${bound}Height", (size * height / width).toString())
                 .addQueryParameter("format", "Webp")
                 .addQueryParameter("quality", "80")
                 .build()
@@ -942,7 +971,10 @@ class Jellyfin private constructor(
         width: Int,
         height: Int,
     ): HttpUrl {
-        val (id, type, tag) = artwork.path.split('/', limit = 3)
+        // A chapter's picture has its number in the type.
+        val id = artwork.path.substringBefore('/')
+        val tag = artwork.path.substringAfterLast('/')
+        val type = artwork.path.substring(id.length + 1, artwork.path.length - tag.length - 1)
         return url(
             "Items/$id/Images/$type",
             "tag" to tag,

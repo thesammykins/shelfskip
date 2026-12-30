@@ -114,7 +114,7 @@ private fun CreditCard(
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(focused) { if (focused) reveal.bringIntoView() }
     val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.65f)
-    val variant = credit.id?.toInt() ?: 0
+    val variant = credit.id?.let { it.toLongOrNull()?.toInt() ?: it.hashCode() } ?: 0
     Column(modifier.width(96.dp * scale).bringIntoViewRequester(reveal).padding(bottom = 6.dp)) {
         MediaCard(
             onClick = open,
@@ -167,12 +167,12 @@ private fun CreditCard(
 
 internal val exampleCredits =
     listOf(
-        Credit("Alex Chen", "Mara", null, Credit.Job.Actor, 1),
-        Credit("Nina Bell", "Jo", null, Credit.Job.Actor, 2),
-        Credit("Theo Calder", "The guide", null, Credit.Job.Actor, 3),
-        Credit("Mia Park", "Dr Lee", null, Credit.Job.Actor, 4),
-        Credit("Eva Williams", "Director", null, Credit.Job.Director, 5),
-        Credit("Jules Rossi", "Writer", null, Credit.Job.Writer, 6),
+        Credit("Alex Chen", "Mara", null, Credit.Job.Actor, "1"),
+        Credit("Nina Bell", "Jo", null, Credit.Job.Actor, "2"),
+        Credit("Theo Calder", "The guide", null, Credit.Job.Actor, "3"),
+        Credit("Mia Park", "Dr Lee", null, Credit.Job.Actor, "4"),
+        Credit("Eva Williams", "Director", null, Credit.Job.Director, "5"),
+        Credit("Jules Rossi", "Writer", null, Credit.Job.Writer, "6"),
     )
 
 @Preview(widthDp = 720, heightDp = 240)

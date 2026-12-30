@@ -50,7 +50,8 @@ fun Jellyfin.open(
         info.rows("MediaSources").firstOrNull {
             it.text("Id") == part.id && it.text("SupportsDirectPlay") == "true" && it.text("RequiresOpening") != "true"
         } ?: throw SourceRefused("Jellyfin cannot play this original")
-    return JellyfinPlayback(this, source.part(item, part.originalLanguage, part.is3D), info.required("PlaySessionId"))
+    val current = source.part(item, part.originalLanguage, part.is3D).copy(trickplay = part.trickplay)
+    return JellyfinPlayback(this, current, info.required("PlaySessionId"))
 }
 
 /** PlaybackInfo negotiates only. Opening the returned playlist starts the conversion. */
@@ -158,6 +159,19 @@ fun Jellyfin.convert(
             }.build()
     val tracks = JellyfinTracks(audio, subtitle ?: JellyfinTracks.SUBTITLES_OFF)
     return JellyfinPlayback(this, part, session, stream, direct != null, tracks)
+}
+
+/** Sheet [index] of [part]'s [MediaPart.trickplay] pictures, as a JPEG. */
+fun Jellyfin.trickplaySheet(
+    part: MediaPart,
+    index: Int,
+): ByteArray {
+    val width = requireNotNull(part.trickplay).width
+    val sheet = url("Videos/${requireNotNull(part.titleId)}/Trickplay/$width/$index.jpg", "mediaSourceId" to part.id)
+    return calls.newCall(Request.Builder().url(sheet).build()).execute().use {
+        if (!it.isSuccessful) throw JellyfinError(it.code, false)
+        it.body.bytes()
+    }
 }
 
 fun Jellyfin.subtitles(part: MediaPart): List<SubtitleSource> {

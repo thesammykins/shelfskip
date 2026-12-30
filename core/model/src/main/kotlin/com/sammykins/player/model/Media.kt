@@ -11,6 +11,8 @@ data class Title(
     val backdrop: Artwork? = null,
     /** An episode's own frame; movies and shows have none. */
     val still: Artwork? = null,
+    /** The name as drawn for a movie or show, on a clear background. An episode has its show's. */
+    val logo: Artwork? = null,
     val watched: Boolean = false,
     val lastViewedAtMs: Long? = null,
     val guid: String? = null,
@@ -94,13 +96,14 @@ sealed interface Destination {
 
     /**
      * [season] is the season number to open a show on, when a season card was chosen. [preview] is the
-     * card that was chosen, so Details can show its artwork before the server answers.
+     * card that was chosen, so Details can show its artwork before the server answers. A show opens on [episode].
      */
     data class Details(
         val titleId: String,
         val season: Int? = null,
         override val sourceId: String? = null,
         val preview: Title? = null,
+        val episode: String? = null,
     ) : Destination
 
     data class Group(
@@ -108,6 +111,27 @@ sealed interface Destination {
         override val sourceId: String? = null,
     ) : Destination
 }
+
+/** An episode's series, opened on that episode. Null for anything else, or without a series to open. */
+val Title.seriesDestination: Destination.Details?
+    get() {
+        val episode = kind as? TitleKind.Episode ?: return null
+        val showId = episode.showTitleId ?: return null
+        if (!available) return null
+        // What the episode knows about its series. Without a series poster, Jellyfin falls back to the episode's still.
+        val series =
+            Title(
+                showId,
+                episode.show,
+                0,
+                0,
+                TitleKind.Show(null),
+                poster = poster.takeIf { it != still },
+                backdrop = backdrop,
+                logo = logo,
+            ).takeIf { episode.show.isNotBlank() }
+        return Destination.Details(showId, episode.season, source?.storageId, series, id)
+    }
 
 /** Where selecting this title goes. A season opens its show; a title of an unknown kind opens nothing. */
 val Title.destination: Destination?
@@ -160,7 +184,7 @@ data class TitleGroup(
     val playable: List<Title> get() = entries.filter { it.kind is TitleKind.Movie || it.kind is TitleKind.Episode }
 }
 
-/** An image on the server. Only `core:plex` turns it into a URL. */
+/** An image on the server. Only that server’s own module turns it into a URL. */
 data class Artwork(
     val path: String,
     val sourceId: String? = null,
@@ -185,7 +209,7 @@ data class Hub(
     val more: Boolean = false,
 )
 
-/** A trailer or other short video Plex keeps with a title. It always plays from the start and keeps no place. */
+/** A trailer or other short video a server keeps with a title. It always plays from the start and keeps no place. */
 data class Extra(
     val id: String,
     val name: String,
@@ -383,6 +407,8 @@ data class MediaPart(
      * several episodes, each with its own part [id]. Null when the server doesn't give enough to be sure.
      */
     val wholeFile: String? = null,
+    /** Jellyfin's pictures for scrubbing this file. Null when it has made none. */
+    val trickplay: Trickplay? = null,
     /** The files after this one when a film is split across several. They play as one, [durationMs] long together. */
     val rest: List<MediaPart> = emptyList(),
 ) {
@@ -479,6 +505,16 @@ sealed interface Marker {
     }
 }
 
+/** Small pictures of a file, one every [intervalMs], laid out in rows on sheets of [columns] by [rows]. */
+data class Trickplay(
+    val width: Int,
+    val height: Int,
+    val columns: Int,
+    val rows: Int,
+    val count: Int,
+    val intervalMs: Int,
+)
+
 /** A chapter of a file: where it starts, its name when the file gives one, and a frame from it. */
 data class Chapter(
     val startMs: Long,
@@ -570,7 +606,7 @@ data class Credit(
     val role: String,
     val photo: Artwork?,
     val job: Job,
-    val id: Long?,
+    val id: String?,
 ) {
     enum class Job { Actor, Director, Writer, Producer }
 }

@@ -46,6 +46,9 @@ private fun JsonObject.artwork(vararg names: String) =
             text(name)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
         }?.let(::Artwork)
 
+/** Plex gives an episode its show's logo here. */
+internal fun JsonObject.logo() = rows("Image").firstOrNull { it.text("type") == "clearLogo" }
+
 internal fun JsonObject.title(): Title {
     val episode = text("type") == "episode"
     val leaves = number("leafCount") ?: 0
@@ -104,6 +107,7 @@ internal fun JsonObject.title(): Title {
         poster = if (episode) artwork("grandparentThumb", "parentThumb") else artwork("thumb", "composite"),
         backdrop = if (episode) artwork("grandparentArt", "art") else artwork("art"),
         still = if (episode) artwork("thumb") else null,
+        logo = logo()?.artwork("url"),
         watched = if (leaves > 0) number("viewedLeafCount") == leaves else (number("viewCount") ?: 0) > 0,
         playCount = number("viewCount") ?: 0,
         lastViewedAtMs = text("lastViewedAt")?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000),
@@ -155,7 +159,7 @@ internal fun JsonObject.details(
                         val remotePhoto = person.text("thumb")?.takeIf { it.startsWith("https://") }
                         val photo = person.artwork("thumb") ?: remotePhoto?.let(::Artwork)
                         val role = person.text("role")?.takeIf(String::isNotBlank) ?: if (actor) "Cast" else job.name
-                        Credit(name, role, photo, job, person.text("id")?.toLongOrNull()?.takeIf { it > 0 })
+                        Credit(name, role, photo, job, person.text("id")?.takeIf { (it.toLongOrNull() ?: 0) > 0 })
                     }
                 }
             },

@@ -90,6 +90,14 @@ private fun <T : Any, K> List<T>.inDisplayedOrder(
     return placed
 }
 
+/** These shelves, with those already [shown] and their cards left where they are. */
+internal fun List<Hub>.keepingOrder(shown: List<Hub>): List<Hub> {
+    val old = shown.associateBy { it.id }
+    return inDisplayedOrder(shown, Hub::id).map { hub ->
+        hub.copy(titles = hub.titles.inDisplayedOrder(old[hub.id]?.titles.orEmpty()) { it.id })
+    }
+}
+
 internal class HomeViewModel(
     cached: HomeSnapshot?,
 ) : ViewModel() {
@@ -180,12 +188,7 @@ internal class HomeViewModel(
 
     private fun display(fresh: List<Hub>) {
         latest = fresh
-        val shown = (mutableState.value as? HomeState.Hubs)?.hubs.orEmpty()
-        val old = shown.associateBy { it.id }
-        val rows =
-            fresh.inDisplayedOrder(shown, Hub::id).map { hub ->
-                hub.copy(titles = hub.titles.inDisplayedOrder(old[hub.id]?.titles.orEmpty()) { it.id })
-            }
+        val rows = fresh.keepingOrder((mutableState.value as? HomeState.Hubs)?.hubs.orEmpty())
         mutableState.value = if (rows.isEmpty()) HomeState.Empty else HomeState.Hubs(rows)
     }
 }

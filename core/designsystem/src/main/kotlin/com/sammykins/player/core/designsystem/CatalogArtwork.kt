@@ -529,6 +529,7 @@ fun <T> PosterGrid(
     onPoster: (ImageBitmap?) -> Unit,
     onOpen: (T) -> Unit,
     modifier: Modifier = Modifier,
+    onHold: @Composable (T) -> (() -> Unit)? = { null },
     dimmed: (T) -> Boolean = { false },
     onNearEnd: (() -> Unit)? = null,
 ) {
@@ -558,6 +559,7 @@ fun <T> PosterGrid(
                 asRow = rows,
                 dimmed = dimmed(item),
                 onClick = { onOpen(item) },
+                onLongClick = onHold(item),
                 focusModifier =
                     start.onFocusChanged {
                         if (index == target) followTarget = it.isFocused

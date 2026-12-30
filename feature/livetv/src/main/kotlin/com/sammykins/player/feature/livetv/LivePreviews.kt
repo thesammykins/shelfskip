@@ -24,8 +24,11 @@ import com.sammykins.player.core.designsystem.PlayerShell
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PreviewScene
 import com.sammykins.player.core.designsystem.SceneProvider
+import com.sammykins.player.model.Booking
 import com.sammykins.player.model.LiveChannel
 import com.sammykins.player.model.Programme
+import com.sammykins.player.model.RecordingRule
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -150,7 +153,39 @@ private fun Unavailable() =
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
-private fun Recordings() = PlayerTheme { SavedRecordings(emptyList(), emptyList(), { false }, {}, {}, {}) }
+private fun Recordings() = PlayerTheme { SavedRecordings(emptyList(), emptyList(), { null }, { false }, {}, {}, {}) }
+
+private class Scheduled(
+    override val title: String,
+    override val rule: RecordingRule = RecordingRule.Once,
+    override val start: Instant? = null,
+    override val refused: Boolean = false,
+) : Booking {
+    override fun covers(programme: Programme<*>) = false
+}
+
+/** Plex keeps finished recordings in the library. */
+@Preview(widthDp = 960, heightDp = 540)
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PlexRecordings() =
+    PlayerTheme {
+        val bookings =
+            listOf(
+                Scheduled("Night Trains", RecordingRule.Series),
+                Scheduled("Night Trains · The Long Tunnel", start = start),
+                Scheduled("Estuary", start = start, refused = true),
+            )
+        SavedRecordings(bookings, null, { if (it.refused) "Den" else "Lounge" }, { false }, {}, {}, {})
+    }
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun NoTuner() =
+    PlayerTheme(input = Input.Touch) {
+        val show = Programme("71", "1", "Estuary", start, start.plusSeconds(3600))
+        RecordingQuestion(Question.NoTuner(show), null, {}, {}, { _, _, _ -> }, {}, {}, {})
+    }
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable

@@ -70,6 +70,17 @@ private class JellyfinSource(
     }
 }
 
+internal fun JellyfinPlayback.stream() =
+    Original.Stream(
+        url,
+        calls,
+        part.roles,
+        subtitles,
+        part.fileVideo,
+        part.originalLanguage,
+        hasAudio = part.hasAudio,
+    )
+
 @Composable
 fun JellyfinPlayer(
     server: Jellyfin,
@@ -90,6 +101,7 @@ fun JellyfinPlayer(
     queue: PlayerQueue? = null,
     /** What is left of a split film, or null when its first file is opening. */
     laterParts: List<Title>? = null,
+    findSubtitles: Boolean = false,
     onPart: (Title, startMs: Long, rest: List<Title>) -> Unit = { _, _, _ -> },
     exit: () -> Unit,
 ) {
@@ -142,15 +154,7 @@ fun JellyfinPlayer(
                             current.hasAudio,
                         )
                     } else {
-                        Original.Stream(
-                            session.url,
-                            session.calls,
-                            current.roles,
-                            session.subtitles,
-                            video,
-                            current.originalLanguage,
-                            hasAudio = current.hasAudio,
-                        )
+                        session.stream()
                     }
                 val parts = laterParts ?: if (details.split) server.laterParts(owner.id) else emptyList()
                 val chapters = ready?.chapters().orEmpty()
@@ -229,6 +233,7 @@ fun JellyfinPlayer(
                     onOtherVersion = onOtherVersion.takeIf { state.details.versions.size > 1 },
                     jellyfin = source,
                     cast = cast,
+                    findSubtitles = findSubtitles,
                 )
             }
         }

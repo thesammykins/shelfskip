@@ -252,9 +252,10 @@ val HomeArtwork = Extras.Key(false)
 /** Set on requests nobody is looking at yet. They are pointless when the file won't be saved. */
 val AheadOfTime = Extras.Key(false)
 
-/** Every poster and backdrop URL in a library. */
+/** Every poster, logo and backdrop URL in a library. */
 class LibraryArtwork(
     val posters: List<String>,
+    val logos: List<String>,
     val backdrops: List<String>,
 )
 
@@ -281,10 +282,12 @@ fun SaveLibraryArtwork(library: ArtworkLibrary) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val poster = with(LocalDensity.current) { posterWidth.roundToPx() }
+    val logo = LogoPlace.Details.pixels()
     val hero = heroPixels()
-    LaunchedEffect(library, lifecycle, poster, hero) {
+    LaunchedEffect(library, lifecycle, poster, logo, hero) {
+        val sizes = arrayOf(cardSize(poster), Size(logo.width, logo.height), Size(hero.width, hero.height))
         val pass =
-            LibraryPass(library, cardSize(poster), Size(hero.width, hero.height)) { url, size ->
+            LibraryPass(library, sizes[0], sizes[1], sizes[2]) { url, size ->
                 val result = save(context, url, size, false)
                 // A picture the server says it doesn't have isn't a sign that the server has gone.
                 result is SuccessResult || ((result as ErrorResult).throwable as? HttpException)?.response?.code == 404
@@ -307,10 +310,11 @@ fun SaveLibraryArtwork(library: ArtworkLibrary) {
 internal class LibraryPass(
     private val library: ArtworkLibrary,
     private val poster: Size,
+    private val logo: Size,
     private val hero: Size,
     private val save: suspend (url: String, size: Size) -> Boolean,
 ) {
-    private val sizes = "${poster.width}-${hero.width}x${hero.height}"
+    private val sizes = "${poster.width}-${logo.width}x${logo.height}-${hero.width}x${hero.height}"
     private var files: List<Pair<String, Size>>? = null
     private val next = AtomicInteger()
     private val failures = AtomicInteger()
@@ -327,7 +331,9 @@ internal class LibraryPass(
         val all =
             files ?: try {
                 val artwork = library.list()
-                artwork.posters.distinct().map { it to poster } + artwork.backdrops.distinct().map { it to hero }
+                // Backdrops are the largest by far, so a cache that fills up has everything else.
+                artwork.posters.distinct().map { it to poster } + artwork.logos.distinct().map { it to logo } +
+                    artwork.backdrops.distinct().map { it to hero }
             } catch (_: IOException) {
                 return // Try again when the viewer comes back.
             } catch (_: IllegalArgumentException) {

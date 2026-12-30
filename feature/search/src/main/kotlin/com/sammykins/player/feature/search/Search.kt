@@ -55,6 +55,7 @@ import com.sammykins.player.core.designsystem.PosterGrid
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.model.Artwork
 import com.sammykins.player.model.SearchGroup
@@ -539,6 +540,7 @@ internal fun SearchScreen(
                             onEditing(false)
                             onOpenTitle(it)
                         },
+                        onHold = { holdMenu(it) },
                     )
                 }
             }

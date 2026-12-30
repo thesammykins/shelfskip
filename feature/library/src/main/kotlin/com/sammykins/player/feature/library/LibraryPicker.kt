@@ -27,11 +27,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** The views on Home, which belongs to another feature. */
+/** The views on Home and the libraries on the menu, which belong to another feature. */
 class LibraryPins(
     val isOnHome: (LibraryView) -> Boolean,
     val toggle: (LibraryView) -> Unit,
+    val isOnMenu: (LibrarySection) -> Boolean,
+    val toggleMenu: (LibrarySection) -> Unit,
 )
+
+/** Library opens on this one next, as if the viewer had picked it there. */
+fun Context.openLibraryOn(
+    shelf: PlexShelf,
+    id: String,
+) = libraryPreferences(shelf).edit { putString("lastSection", id) }
+
+fun Context.openLibraryOn(
+    server: Jellyfin,
+    id: String,
+) = libraryPreferences(server).edit { putString("lastSection", id) }
 
 internal fun Context.libraryPreferences(shelf: PlexShelf): SharedPreferences {
     // Keep existing single-server preferences. A list of machine IDs can exceed the filename limit.

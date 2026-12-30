@@ -41,11 +41,13 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.detailInset
 import com.sammykins.player.core.designsystem.frostedEdges
+import com.sammykins.player.core.designsystem.holdMenu
+import com.sammykins.player.model.Artwork
+import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.ExtraKind
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleKind
-import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,8 +55,8 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /** Extras and related titles, which Details asks for only once the title itself is on screen. */
 internal class MoreModel(
-    private val server: PlexServer,
-    private val id: String,
+    private val readExtras: () -> List<Extra>,
+    private val readRelated: () -> List<Title>,
 ) : ViewModel() {
     var extras by mutableStateOf(emptyList<Extra>())
         private set
@@ -69,10 +71,10 @@ internal class MoreModel(
     ) {
         if (started && !force) return
         started = true
-        viewModelScope.launch { extras = quietly("extras") { server.extras(id) } }
-        // Plex relates movies and shows; an episode's related hubs only repeat its own show.
+        viewModelScope.launch { extras = quietly("extras", readExtras) }
+        // Servers relate movies and shows; an episode's related hubs only repeat its own show.
         if (kind is TitleKind.Movie || kind is TitleKind.Show) {
-            viewModelScope.launch { related = quietly("related titles") { server.related(id) } }
+            viewModelScope.launch { related = quietly("related titles", readRelated) }
         }
     }
 
@@ -111,7 +113,36 @@ internal val Title.year
             else -> null
         }
 
-/** The Extras row, then More like this. Each appears only when Plex has something for it. */
+/** The full-width rows under a title: its people, then what [more] has. */
+@Composable
+internal fun TitleRows(
+    credits: List<Credit>,
+    more: MoreModel,
+    artwork: (Artwork, Int, Int) -> String,
+    /** The credit and the place in the extras to give focus back to. */
+    credit: Credit?,
+    extra: Int,
+    onRestore: () -> Unit,
+    onOpenPerson: (Credit) -> Unit,
+    onPlayExtra: (Extra) -> Unit,
+    onOpenTitle: (Title) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        CastAndCrew(credits, credit, { artwork(it, 160, 160) }, restoringExtra = extra >= 0, open = onOpenPerson)
+        MoreRows(
+            more.extras,
+            more.related,
+            { video -> video.thumb?.let { artwork(it, 448, 252) } },
+            { title -> title.poster?.let { artwork(it, 288, 432) } },
+            onPlayExtra,
+            onOpenTitle,
+            restoreIndex = extra,
+            onRestore = onRestore,
+        )
+    }
+}
+
+/** The Extras row, then More like this. Each appears only when the server has something for it. */
 @Composable
 internal fun MoreRows(
     extras: List<Extra>,
@@ -161,6 +192,7 @@ internal fun MoreRows(
                     PosterWidth,
                     2f / 3f,
                     { onOpenTitle(title) },
+                    onHold = holdMenu(title),
                 )
             }
         }
@@ -208,12 +240,14 @@ private fun Card(
     aspectRatio: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onHold: (() -> Unit)? = null,
 ) {
     // A name too long for the card scrolls round while the card has focus, as on episode cards.
     var focused by remember { mutableStateOf(false) }
     Column(modifier.width(width)) {
         MediaCard(
             onClick = onClick,
+            onLongClick = onHold,
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             aspectRatio = aspectRatio,
         ) {

@@ -66,10 +66,31 @@ internal fun compactWidth(): Boolean = LocalWindowInfo.current.containerDpSize.w
 
 private val RailItemSpace = 96.dp
 
+/** A rail item with its name, and the gap before the next. */
+private val RailItemHeight = 72.dp
+private val RailMargin = 48.dp
+
 internal fun useBottomBar(
     width: Dp,
     height: Dp,
 ) = width < MEDIUM_WIDTH_DP.dp || height < 480.dp
+
+/** Whether this layout's menu has room for the viewer's libraries. A phone's bar doesn't. */
+@Composable
+fun menuHoldsLibraries(): Boolean {
+    val window = LocalWindowInfo.current.containerDpSize
+    return !touch() || !useBottomBar(window.width, window.height)
+}
+
+/** Whether a list and what it chooses fit side by side, as on an open fold. Large text needs the whole width. */
+@Composable
+fun showsPanes(): Boolean {
+    val window = LocalWindowInfo.current.containerDpSize
+    return touch() && !useBottomBar(window.width, window.height) &&
+        window.width >= PANES_WIDTH_DP.dp * LocalDensity.current.fontScale
+}
+
+private const val PANES_WIDTH_DP = 700
 
 private val TouchGutter = 16.dp
 
@@ -78,6 +99,7 @@ internal fun TouchScreenShell(
     destinations: List<NavDestination>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    onHold: (NavDestination) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -113,6 +135,13 @@ internal fun TouchScreenShell(
         BoxWithConstraints(frame) {
             // A taskbar or Quest's Now Playing strip can leave less room than the window reports.
             val compact = useBottomBar(maxWidth, maxHeight)
+            // A phone's bar has no room for the viewer's libraries, and a short rail only for the first of them.
+            val others = destinations.count { it.library == null }
+            val room = if (compact) 0 else ((maxHeight - RailMargin) / RailItemHeight).toInt() - others
+            var libraries = 0
+            val shown = destinations.indices.filter { destinations[it].library == null || libraries++ < room }
+            // Library comes straight after them, and stands for one that isn't shown.
+            val current = shown.firstOrNull { it >= selected } ?: selected
             val requesters = remember { mutableMapOf<String, FocusRequester>() }
             var focused by remember { mutableStateOf<String?>(null) }
             // Capture focus before the old bar or rail leaves composition. The page keeps its own focus.
@@ -129,9 +158,9 @@ internal fun TouchScreenShell(
                 }
             val style = MaterialTheme.typography.labelMedium
             val measurer = rememberTextMeasurer()
-            val slot = if (compact) maxWidth / destinations.size else RailItemSpace
+            val slot = if (compact) maxWidth / shown.size else RailItemSpace
             val textWidth = with(LocalDensity.current) { (slot - 16.dp).roundToPx() }
-            val iconsOnly = destinations.any { measurer.measure(it.label, style).size.width > textWidth }
+            val iconsOnly = shown.any { measurer.measure(destinations[it].label, style).size.width > textWidth }
 
             fun label(text: String): (@Composable () -> Unit)? =
                 if (iconsOnly) null else ({ PlayerText(text, style = style, maxLines = 1) })
@@ -140,11 +169,12 @@ internal fun TouchScreenShell(
                 Column(Modifier.fillMaxSize()) {
                     page(Modifier.weight(1f).fillMaxWidth())
                     ShortNavigationBar(containerColor = Color.Transparent) {
-                        destinations.forEachIndexed { index, destination ->
-                            key(destination.label) {
+                        shown.forEach { index ->
+                            val destination = destinations[index]
+                            key(destination.key) {
                                 ShortNavigationBarItem(
-                                    modifier = navigationFocus(destination.label),
-                                    selected = index == selected,
+                                    modifier = navigationFocus(destination.key),
+                                    selected = index == current,
                                     onClick = { select(index) },
                                     icon = {
                                         Icon(
@@ -161,11 +191,13 @@ internal fun TouchScreenShell(
             } else {
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(colors = WideNavigationRailDefaults.colors(containerColor = Color.Transparent)) {
-                        destinations.forEachIndexed { index, destination ->
-                            key(destination.label) {
+                        shown.forEach { index ->
+                            val destination = destinations[index]
+                            key(destination.key) {
+                                val hold = { onHold(destination) }.takeIf { destination.actions.isNotEmpty() }
                                 WideNavigationRailItem(
-                                    modifier = navigationFocus(destination.label),
-                                    selected = index == selected,
+                                    modifier = navigationFocus(destination.key).holdFirst(hold),
+                                    selected = index == current,
                                     onClick = { select(index) },
                                     icon = { Icon(destination.icon, if (iconsOnly) destination.label else null) },
                                     label = label(destination.label),
@@ -209,7 +241,7 @@ internal fun TouchDetailShell(
             .asPaddingValues()
     Column(modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Vertical))) {
         val scroll = rememberLazyListState()
-        Box(Modifier.weight(1f).fillMaxWidth().frostedEdges(scroll, vertical = true)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             content(scroll, padding)
         }
         val fade by fadeWhenReady(actions.isNotEmpty())
@@ -256,6 +288,7 @@ private fun DetailActions(
                                 action.onClick,
                                 action.icon,
                                 onLongClick = action.onLongClick,
+                                holdLabel = action.holdLabel,
                                 iconOnly = true,
                                 progress = action.progress,
                                 cue = action.cue,
