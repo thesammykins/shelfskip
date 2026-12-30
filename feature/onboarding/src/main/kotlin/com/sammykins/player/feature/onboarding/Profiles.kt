@@ -156,6 +156,19 @@ class Profiles internal constructor(
     var generation by mutableIntStateOf(0)
         private set
     private var added: Jellyfin? = null
+    val jellyfinAccounts get() = accounts
+    private var pairing = false
+    var linkedForPairing by mutableStateOf<Jellyfin?>(null)
+        private set
+
+    fun addPairedJellyfin() {
+        pairing = true
+        linkedForPairing = null
+        nearby = null
+        show(Page.Nearby)
+    }
+
+    fun takePairedJellyfin(): Jellyfin? = linkedForPairing.also { linkedForPairing = null }
 
     /** The welcome for a login this device has just gained, or one that hasn't seen the poster wall. */
     fun takeArrival(): HomeArrival? {
@@ -187,6 +200,7 @@ class Profiles internal constructor(
     val showCatalog get() = ready && !choosing
 
     fun open() {
+        pairing = false
         show(Page.Accounts)
         viewModelScope.launch { loadPlex() }
     }
@@ -349,7 +363,14 @@ class Profiles internal constructor(
                     user = ""
                     address = ""
                     signIn = null
-                    select(server)
+                    if (!pairing) {
+                        select(server)
+                    } else {
+                        pairing = false
+                        added = null
+                        show(null)
+                        linkedForPairing = server
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -454,11 +475,32 @@ class Profiles internal constructor(
         fun back() =
             show(
                 when (current) {
-                    Page.Password, is Page.Code, is Page.Warning -> entry
-                    Page.Ip, Page.Address -> Page.Nearby
-                    Page.Remove -> Page.Accounts
-                    Page.Nearby -> if (choosing && accounts.isEmpty() && !hasPlex) Page.Choose else Page.Accounts
-                    Page.Choose, Page.Accounts -> null
+                    Page.Password, is Page.Code, is Page.Warning -> {
+                        entry
+                    }
+
+                    Page.Ip, Page.Address -> {
+                        Page.Nearby
+                    }
+
+                    Page.Remove -> {
+                        Page.Accounts
+                    }
+
+                    Page.Nearby -> {
+                        if (pairing) {
+                            pairing = false
+                            null
+                        } else if (choosing && accounts.isEmpty() && !hasPlex) {
+                            Page.Choose
+                        } else {
+                            Page.Accounts
+                        }
+                    }
+
+                    Page.Choose, Page.Accounts -> {
+                        null
+                    }
                 },
             )
         val body: @Composable () -> Unit = {

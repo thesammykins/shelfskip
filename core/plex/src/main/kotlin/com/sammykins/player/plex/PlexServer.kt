@@ -518,6 +518,15 @@ class PlexServer internal constructor(
     // A cold seek into a converted film can take longer than a normal metadata request.
     val convertedCalls: Call.Factory by lazy { http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build() }
 
+    // Give an automatic finish time to respond. Only the journal can check the count before retrying.
+    private val finishCalls: Call.Factory by lazy {
+        http
+            .newBuilder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     val liveTv by lazy { PlexLiveTv(base, storageId, convertedCalls) }
 
     /** Preview JPEG from the original's BIF index, when the server generated one. */
@@ -1226,7 +1235,8 @@ class PlexServer internal constructor(
     internal fun send(
         method: String,
         url: HttpUrl,
-    ) = http
+        calls: Call.Factory = http,
+    ) = calls
         .newCall(
             Request
                 .Builder()
@@ -2103,7 +2113,7 @@ class PlexServer internal constructor(
                     .addQueryParameter("identifier", "com.plexapp.plugins.library")
                     .addQueryParameter("key", key)
                     .build()
-            send("PUT", url)
+            send("PUT", url, if (watched && !everyCut) finishCalls else http)
         }
         timelineChanges.tryEmit(Unit)
         return affected

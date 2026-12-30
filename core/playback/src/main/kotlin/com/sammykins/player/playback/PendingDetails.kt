@@ -1,14 +1,11 @@
-package com.sammykins.player.feature.details
+package com.sammykins.player.playback
 
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.mergedTitle
-import com.sammykins.player.playback.PlaybackProgress
-import com.sammykins.player.playback.RemoteProgress
-import com.sammykins.player.playback.Unsent
 
-/** Details sends an explicit start to the player. Resolve it before offering Resume or Start over. */
-internal fun PlaybackProgress.withPlexProgress(details: TitleDetails): TitleDetails {
+/** A screen that sends an explicit start to the player resolve it before offering Resume. */
+fun PlaybackProgress.withPendingProgress(details: TitleDetails): TitleDetails {
     fun resolve(copy: Title): Title {
         val cut = details.cut(copy.id).title
         val remote = RemoteProgress(cut.offsetMs, cut.lastViewedAtMs, copy.guid, playCount = copy.playCount)

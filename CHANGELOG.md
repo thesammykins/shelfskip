@@ -2,6 +2,8 @@
 
 ## Unreleased (Android)
 
+- On a phone or TV, [watch together with Jellyfin SyncPlay](docs/android.md#jellyfin-syncplay-unreleased). We’ve tested the group controls, but not video staying in step between two devices.
+- [Pair a Plex library with a Jellyfin library](docs/android.md#paired-libraries-unreleased) to see both in one list and pick which server to play from.
 - Home brings **Continue Watching** into view if it arrives late, unless you’ve already moved.
 - [Turn a Plex server off](docs/android.md#turn-a-plex-server-off-unreleased) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.
 - A library pinned while you’re looking at one Plex server now remembers that server. If an old pin opens the wrong library, remove it and pin it again.
@@ -9,7 +11,7 @@
 - Seasons and episodes can show their series logo in Details and the player when Plex or Jellyfin only lists the artwork on the show.
 - Questions and lists of choices open in the bottom corner, or in a sheet on a phone. Text entry and QR codes stay in the centre. Opening a pop-up over video keeps the system bars hidden. A drag ending outside a pop-up no longer closes it.
 - On Plex, **Resume** on a film’s page now uses your pause on this device while it waits to sync. **Start over** still plays from the beginning.
-- If Plex records a finish before the request times out but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch. A finish recorded after the timeout can still restart the film.
+- If Plex records a finish before the request times out but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch. Shelfskip now waits up to 30 seconds for Plex to answer. A finish recorded after that can still restart the film.
 - Look for the new Shelfskip icon on your home screen and the new banner on TV.
 
 ## Unreleased (Android and Quest)

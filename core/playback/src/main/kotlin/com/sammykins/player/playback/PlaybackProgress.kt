@@ -142,8 +142,14 @@ class PlaybackProgress(
         key: String,
         remote: RemoteProgress,
         target: Long,
-    ) = remote.offsetMs != 0L || remote.playCount.toLong() != target ||
-        (remote.lastViewedAtMs ?: 0) > store.getLong("$key$ATTEMPT", -1)
+    ): Boolean {
+        if (remote.offsetMs != 0L || remote.playCount.toLong() != target) return true
+        val stamp = remote.lastViewedAtMs ?: return false
+        if (stamp <= store.getLong("$key$ATTEMPT", -1)) return false
+        // A parallel Resume can read the write before the sender gets its reply. Plex stamps in seconds.
+        val started = synchronized(LOCK) { sendingFinish[key] } ?: return true
+        return stamp !in started..System.currentTimeMillis()
+    }
 
     private fun newer(
         key: String,
@@ -398,12 +404,22 @@ class PlaybackProgress(
                 // Jellyfin can count a session at start, before it receives the finish.
                 if (remote.playCount < target || (countOnStart && !remote.watched)) {
                     if (newer) break
+                    if (!jellyfin) {
+                        synchronized(
+                            LOCK,
+                        ) { sendingFinish[key] = System.currentTimeMillis() / 1_000 * 1_000 }
+                    }
                     try {
                         send(Unsent.Watched(at, maxOf(target, remote.playCount.toLong())))
                     } finally {
-                        // A Plex stamp after this request ended cannot be its missing reply.
-                        if (!jellyfin && !store.edit().putLong("$key$ATTEMPT", System.currentTimeMillis()).commit()) {
-                            Log.w("Bookmarks", "Could not persist finish attempt")
+                        if (!jellyfin) {
+                            synchronized(LOCK) {
+                                // A Plex stamp after this request ended cannot be its missing reply.
+                                if (!store.edit().putLong("$key$ATTEMPT", System.currentTimeMillis()).commit()) {
+                                    Log.w("Bookmarks", "Could not persist finish attempt")
+                                }
+                                sendingFinish.remove(key)
+                            }
                         }
                     }
                     remote = read()
@@ -528,6 +544,7 @@ class PlaybackProgress(
         /** One journal file, written by the player and by whoever drains it on connect. */
         private val LOCK = Any()
         private val reporting = mutableMapOf<String, PlaybackProgress>()
+        private val sendingFinish = mutableMapOf<String, Long>()
         private val syncLocks = ConcurrentHashMap<String, Any>()
         private const val LATEST = ":latest"
         private const val ENDED = ":ended"

@@ -290,6 +290,8 @@ fun PlayerRoute(
     cast: ((CastMedia) -> CastPlayback?)? = null,
     conversion: ConversionControls? = null,
     findSubtitles: Boolean = false,
+    syncPlay: SyncPlayModel? = null,
+    groupItem: com.sammykins.player.jellyfin.SyncPlayItem? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -303,7 +305,13 @@ fun PlayerRoute(
                 serverId,
                 title,
                 server,
-                output,
+                if (syncPlay ==
+                    null
+                ) {
+                    output
+                } else {
+                    output.copy(speed = com.sammykins.player.playback.PlaybackSpeed.Normal)
+                },
                 keepsPlace,
                 streamPart,
                 jellyfin,
@@ -311,6 +319,7 @@ fun PlayerRoute(
                 streamDetails,
                 conversion?.settings,
                 remoteControlled = remote != null,
+                syncPlay = syncPlay,
                 findSubtitles = findSubtitles,
             )
         }
@@ -398,8 +407,13 @@ fun PlayerRoute(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val window by lifecycle.currentStateFlow.collectAsState()
     val visible = window.isAtLeast(Lifecycle.State.STARTED)
+    if (syncPlay != null && groupItem != null) {
+        LaunchedEffect(syncPlay, groupItem, engine, visible) {
+            if (visible) syncPlay.follow(groupItem, engine)
+        }
+    }
     val rest by rememberUpdatedState(queue)
-    SideEffect { engine.rewindMs = cues.rewind.seconds * 1_000L }
+    SideEffect { engine.rewindMs = if (syncPlay == null) cues.rewind.seconds * 1_000L else 0L }
     val exit by rememberUpdatedState(onExit)
     var leaving by remember(engine) { mutableStateOf(false) }
     val videoOnly = pip?.videoOnly == true
@@ -545,7 +559,7 @@ fun PlayerRoute(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    if (activity != null && remote == null) {
+    if (activity != null && remote == null && syncPlay == null) {
         LaunchedEffect(activity, lifecycle, engine, title, pip, cues) {
             fun enabled() =
                 !leaving && !activity.isFinishing && model.controlsLocal() &&
@@ -623,7 +637,7 @@ fun PlayerRoute(
             if (markers.isEmpty()) return@LaunchedEffect
             val automatic =
                 markers.firstOrNull {
-                    it.isActive(ms, title.durationMs) &&
+                    syncPlay == null && it.isActive(ms, title.durationMs) &&
                         cues.skipMode(it) == MarkerSkip.Automatic && it !in model.skippedMarkers
                 }
             if (automatic != null) {
@@ -695,7 +709,7 @@ fun PlayerRoute(
     // Keep the PiP window on the film instead of replacing it with Details or an autoplay transition.
     LaunchedEffect(ended, findingNext, offerNext, videoOnly, visible) {
         if (!ended) queueWaits = false
-        if (!ended || findingNext || leaving || videoOnly || !visible) return@LaunchedEffect
+        if (syncPlay != null || !ended || findingNext || leaving || videoOnly || !visible) return@LaunchedEffect
         val follow = rest?.takeIf { !model.finalCreditsSkipped && model.sleepTimer.value == SleepTimer.Off }
         when {
             offerNext -> {
@@ -769,21 +783,15 @@ fun PlayerRoute(
                 mobileBack?.cancel()
                 when (key) {
                     Key.MediaPause -> {
-                        engine.pause()
+                        model.play(false)
                     }
 
                     Key.MediaPlay -> {
-                        if (engine.state.value == PlaybackState.Paused) engine.play()
+                        if (engine.state.value == PlaybackState.Paused) model.play(true)
                     }
 
                     Key.MediaPlayPause -> {
-                        if (engine.state.value ==
-                            PlaybackState.Paused
-                        ) {
-                            engine.play()
-                        } else {
-                            engine.pause()
-                        }
+                        model.play(engine.state.value == PlaybackState.Paused)
                     }
                 }
             }
@@ -846,7 +854,15 @@ fun PlayerRoute(
                 },
             options = { close ->
                 Box(Modifier.onGloballyPositioned { panelLeft = it.positionInWindow().x.toInt() }) {
-                    OptionsRoute(model, tracks, title.kind is TitleKind.Episode, mobileBack != null, close)
+                    OptionsRoute(
+                        model,
+                        tracks,
+                        title.kind is TitleKind.Episode,
+                        mobileBack != null,
+                        close,
+                        grouped =
+                            syncPlay != null,
+                    )
                 }
             },
             chapters = shelfChapters,
@@ -866,7 +882,7 @@ fun PlayerRoute(
             },
             toggle = {
                 mobileBack?.cancel()
-                if (state == PlaybackState.Playing) engine.pause() else engine.play()
+                model.play(state != PlaybackState.Playing)
             },
             seek = {
                 mobileBack?.cancel()
@@ -881,7 +897,7 @@ fun PlayerRoute(
                 if (it == null) engine.subtitlesOff() else engine.select(it)
                 tracks = engine.tracks
             },
-            exit = { leave(exit) },
+            exit = { if (syncPlay != null) exit() else leave(exit) },
             retry = engine::retryOriginal,
             otherVersion = onOtherVersion?.let { version -> { leave(version) } },
             // Without preview frames on the server, scrubbing shows only the chapter.
@@ -920,7 +936,7 @@ fun PlayerRoute(
             onTouchLockChange = { model.touchLocked = it },
             next = if (queueWaits) queue?.next?.firstOrNull() else next?.title,
             queue = queue?.next.orEmpty(),
-            pick = { title -> leave { queue?.play(title) } },
+            pick = { title -> if (syncPlay != null) queue?.play(title) else leave { queue?.play(title) } },
             countdown = countdown,
             skip = {
                 model.seek(it.endMs)

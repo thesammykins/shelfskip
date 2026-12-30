@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +26,8 @@ import com.sammykins.player.core.downloads.chapters
 import com.sammykins.player.core.downloads.stereoHint
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinPlayback
+import com.sammykins.player.jellyfin.SyncPlayItem
+import com.sammykins.player.jellyfin.SyncPlayState
 import com.sammykins.player.jellyfin.open
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
@@ -102,10 +106,13 @@ fun JellyfinPlayer(
     /** What is left of a split film, or null when its first file is opening. */
     laterParts: List<Title>? = null,
     findSubtitles: Boolean = false,
+    syncPlay: SyncPlayModel? = null,
+    groupEntryId: String? = null,
     onPart: (Title, startMs: Long, rest: List<Title>) -> Unit = { _, _, _ -> },
     exit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
+    val groupItem = groupEntryId?.let { SyncPlayItem(id, it) }
 
     fun resumePosition(title: Title): Long {
         val remote = RemoteProgress(title.offsetMs, title.lastViewedAtMs, title.guid)
@@ -125,7 +132,9 @@ fun JellyfinPlayer(
                     }
                 val owner = details.owner(requireNotNull(part))
                 val start =
-                    if (partId != null &&
+                    if (groupItem != null) {
+                        offset
+                    } else if (partId != null &&
                         offset == 0L
                     ) {
                         0L
@@ -156,7 +165,8 @@ fun JellyfinPlayer(
                     } else {
                         session.stream()
                     }
-                val parts = laterParts ?: if (details.split) server.laterParts(owner.id) else emptyList()
+                val parts =
+                    laterParts ?: if (groupItem == null && details.split) server.laterParts(owner.id) else emptyList()
                 val chapters = ready?.chapters().orEmpty()
                 SourceState.Ready(details.copy(title = owner), session, start, original, parts, chapters)
             }
@@ -181,8 +191,50 @@ fun JellyfinPlayer(
                 val part = source.part
                 val version = state.details.versions.first { it.parts.singleOrNull()?.id == part.id }
                 val parts = state.laterParts
+                val groupQueue =
+                    if (syncPlay != null && groupItem != null) {
+                        val group by syncPlay.state.collectAsState()
+                        val entries = (group as? SyncPlayState.InGroup)?.queue.orEmpty()
+                        val remaining =
+                            entries.drop(
+                                entries.indexOf(groupItem).let {
+                                    if (it <
+                                        0
+                                    ) {
+                                        entries.size
+                                    } else {
+                                        it + 1
+                                    }
+                                },
+                            )
+                        val rows by produceState(emptyList<Title>(), remaining) {
+                            value =
+                                withContext(Dispatchers.IO) {
+                                    val titles =
+                                        remaining.map { it.itemId }.distinct().associateWith { id ->
+                                            try {
+                                                server.progressTitle(id)
+                                            } catch (_: java.io.IOException) {
+                                                null
+                                            }
+                                        }
+                                    remaining.mapNotNull { entry -> titles[entry.itemId]?.copy(id = entry.entryId) }
+                                }
+                        }
+                        PlayerQueue(rows.filter { row -> remaining.any { it.entryId == row.id } }) { title ->
+                            if (title == null) {
+                                syncPlay.next(groupItem)
+                            } else {
+                                remaining.find { it.entryId == title.id }?.let(syncPlay::select)
+                            }
+                        }
+                    } else {
+                        null
+                    }
                 val following =
-                    if (parts.isEmpty()) {
+                    if (groupQueue != null) {
+                        groupQueue
+                    } else if (parts.isEmpty()) {
                         queue
                     } else {
                         PlayerQueue(parts + queue?.next.orEmpty()) { picked ->
@@ -207,7 +259,7 @@ fun JellyfinPlayer(
                     queue = following,
                     output = output,
                     pip = pip,
-                    screenOff = screenOff,
+                    screenOff = screenOff.takeIf { groupItem == null },
                     chapters = version.chapters,
                     savedChapters = state.savedChapters,
                     facts = state.details.facts(part),
@@ -229,11 +281,13 @@ fun JellyfinPlayer(
                     keepsPlace = false,
                     streamPart = part.takeIf { state.original is Original.Stream },
                     streamDetails = state.details.takeIf { state.original is Original.Stream },
-                    conversion = conversion.takeIf { state.original is Original.Stream },
-                    onOtherVersion = onOtherVersion.takeIf { state.details.versions.size > 1 },
+                    conversion = conversion.takeIf { state.original is Original.Stream && groupItem == null },
+                    onOtherVersion = onOtherVersion.takeIf { state.details.versions.size > 1 && groupItem == null },
                     jellyfin = source,
                     cast = cast,
                     findSubtitles = findSubtitles,
+                    syncPlay = syncPlay,
+                    groupItem = groupItem,
                 )
             }
         }

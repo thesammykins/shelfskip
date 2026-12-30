@@ -171,6 +171,7 @@ import com.sammykins.player.playback.SeriesAudio
 import com.sammykins.player.playback.ShowTrackPreferences
 import com.sammykins.player.playback.ThemeMusic
 import com.sammykins.player.playback.screenOutput
+import com.sammykins.player.playback.withPendingProgress
 import com.sammykins.player.plex.PlexServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -281,7 +282,7 @@ internal class DetailsModel(
         val ready = state as? DetailsState.Ready ?: return
         val season = ready.seasons.getOrNull(ready.season)
         try {
-            val details = withContext(Dispatchers.IO) { progress.withPlexProgress(server.details(id)) }
+            val details = withContext(Dispatchers.IO) { progress.withPendingProgress(server.details(id)) }
             val fresh = season?.let { withContext(Dispatchers.IO) { server.children(id).associateBy(Title::id) } }
             val seasons = ready.seasons.map { fresh?.get(it.id) ?: it }
             val next = if (season == null) null else upNext(details.title, seasons)
@@ -345,7 +346,7 @@ internal class DetailsModel(
                 val loaded =
                     try {
                         DetailsState.Ready(
-                            withContext(Dispatchers.IO) { progress.withPlexProgress(server.details(id)) },
+                            withContext(Dispatchers.IO) { progress.withPendingProgress(server.details(id)) },
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -448,7 +449,7 @@ internal class DetailsModel(
             val details =
                 try {
                     withContext(Dispatchers.IO) {
-                        progress.withPlexProgress(server.resolveTitle(episode.id, episode.guid))
+                        progress.withPendingProgress(server.resolveTitle(episode.id, episode.guid))
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -555,6 +556,8 @@ fun DetailsRoute(
     onLibraries: (() -> Unit)? = null,
     /** The card that opened this page. Its artwork shows while the details load. */
     preview: Title? = null,
+    /** Cast, extras and related titles. Off where there is nowhere to open them. */
+    showRows: Boolean = true,
 ) {
     val serverId = server.storageId
     val app = LocalContext.current.applicationContext
@@ -690,7 +693,8 @@ fun DetailsRoute(
                 options = look.options,
                 onOption = look::toggle,
                 restoringExtra = extraIndex >= 0,
-                rows = {
+                rows = rows@{
+                    if (!showRows) return@rows
                     val ready = model.state as? DetailsState.Ready
                     TitleRows(
                         ready?.details?.credits.orEmpty(),

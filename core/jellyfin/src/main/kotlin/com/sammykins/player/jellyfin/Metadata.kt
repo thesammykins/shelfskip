@@ -12,6 +12,7 @@ import com.sammykins.player.model.Sidecar
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.TitleProviderId
 import com.sammykins.player.model.TitleRating
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
@@ -126,6 +127,7 @@ internal fun JsonObject.title(): Title {
         lastViewedAtMs = data?.text("LastPlayedDate")?.let { Instant.parse(it).toEpochMilli() },
         // The viewer and server already scope this ID. Keep it identical to an episode's SeriesId.
         guid = id,
+        providerIds = providers().mapNotNull { (provider, id) -> TitleProviderId.parse(provider, id) }.toSet(),
     )
 }
 

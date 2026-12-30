@@ -359,6 +359,8 @@ class Jellyfin private constructor(
 
     internal fun sessionDevice(playSession: String) = SessionDevice("${login.required("device")}-$playSession")
 
+    fun syncPlay() = JellyfinSyncPlay(this, SessionDevice(login.required("device")))
+
     internal fun socket(
         device: SessionDevice,
         listener: WebSocketListener,

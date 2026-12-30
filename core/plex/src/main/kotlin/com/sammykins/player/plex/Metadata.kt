@@ -17,6 +17,7 @@ import com.sammykins.player.model.StereoLayout
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleDetails
 import com.sammykins.player.model.TitleKind
+import com.sammykins.player.model.TitleProviderId
 import com.sammykins.player.model.Track
 import com.sammykins.player.model.TrackRoles
 import com.sammykins.player.model.TrackSignature
@@ -61,6 +62,10 @@ internal fun JsonObject.title(): Title {
         id = required("ratingKey"),
         name = required("title"),
         guid = text("guid")?.takeIf { it.startsWith("plex://") },
+        providerIds =
+            (listOfNotNull(text("guid")) + rows("Guid").mapNotNull { it.text("id") })
+                .mapNotNull { TitleProviderId.parse(it.substringBefore("://"), it.substringAfter("://", "")) }
+                .toSet(),
         durationMs = text("duration")?.toLong() ?: 0,
         offsetMs = text("viewOffset")?.toLong() ?: 0,
         kind =

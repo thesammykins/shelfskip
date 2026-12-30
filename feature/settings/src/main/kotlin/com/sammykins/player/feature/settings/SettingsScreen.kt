@@ -98,6 +98,7 @@ internal enum class Category(
     Downloads(NavDestination("Downloads", PlayerIcons.Download)),
     Appearance(NavDestination("Appearance", PlayerIcons.Appearance)),
     Account(NavDestination("Account", PlayerIcons.Account)),
+    Servers(NavDestination("Servers", PlayerIcons.Library)),
     Updates(NavDestination("App updates", PlayerIcons.Refresh)),
     Report(NavDestination("Report a problem", PlayerIcons.Info)),
 }
@@ -145,6 +146,7 @@ internal fun SettingsScreen(
     servers: Map<String, String> = emptyMap(),
     serversOff: Set<String> = emptySet(),
     onServersOff: (Set<String>) -> Unit = {},
+    onPairLibraries: (() -> Unit)? = null,
 ) {
     val cog = remember { FocusRequester() }
     val categories = remember { FocusRequester() }
@@ -174,6 +176,7 @@ internal fun SettingsScreen(
                         editing,
                         { editing = it },
                         showUpdates = onUpdate != null,
+                        showServers = onPairLibraries != null,
                     ) { category ->
                         val settings = state.settings
                         when (category) {
@@ -322,6 +325,21 @@ internal fun SettingsScreen(
                                 }
                             }
 
+                            Category.Servers -> {
+                                if (onPairLibraries != null) {
+                                    RowGroup(
+                                        listOf(
+                                            {
+                                                WideRow(
+                                                    onPairLibraries,
+                                                    Modifier.fillMaxWidth(),
+                                                ) { PlayerText("Pair libraries") }
+                                            },
+                                        ),
+                                    )
+                                }
+                            }
+
                             Category.Updates -> {
                                 if (onUpdate != null) UpdateSection(update, onUpdate) { editing = false }
                             }
@@ -344,6 +362,7 @@ internal fun SettingsPanes(
     editing: Boolean,
     onEdit: (Boolean) -> Unit,
     showUpdates: Boolean = true,
+    showServers: Boolean = false,
     content: @Composable (Category) -> Unit,
 ) {
     val isTouch = touch()
@@ -400,7 +419,7 @@ internal fun SettingsPanes(
                     val width = if (split) Modifier.width(196.dp * scale) else Modifier.fillMaxWidth()
                     val shown =
                         Category.entries.filter {
-                            showUpdates || it != Category.Updates
+                            (showUpdates || it != Category.Updates) && (showServers || it != Category.Servers)
                         }
                     if (!split) {
                         Column(width.panelScroll(listScroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {

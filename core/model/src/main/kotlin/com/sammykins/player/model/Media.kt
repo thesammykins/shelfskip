@@ -26,6 +26,8 @@ data class Title(
     val available: Boolean = true,
     /** The viewer's counts for this show or season, never the number of child folders. */
     val episodeCounts: EpisodeCounts? = null,
+    /** External catalogue IDs. They never identify a server route, download, or progress record. */
+    val providerIds: Set<TitleProviderId> = emptySet(),
 ) {
     val cardId: String get() = source?.let { "${it.storageId}:$id" } ?: id
 

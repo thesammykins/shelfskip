@@ -7,6 +7,7 @@ dependencies {
     implementation(projects.core.designsystem)
     implementation(projects.core.plex)
     implementation(projects.core.jellyfin)
+    implementation(projects.core.playback)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

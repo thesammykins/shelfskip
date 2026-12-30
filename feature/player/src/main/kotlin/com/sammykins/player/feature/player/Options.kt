@@ -60,6 +60,7 @@ internal fun OptionsRoute(
     episode: Boolean,
     mobile: Boolean,
     close: () -> Unit,
+    grouped: Boolean = false,
 ) {
     val engine = model.engine
     val passthrough by engine.passthrough.collectAsState()
@@ -93,16 +94,27 @@ internal fun OptionsRoute(
             model.switchFailed -> "Couldn’t switch quality."
             else -> null
         }
-    OptionsSheet(current.copy(sleep = sleep, fixedColours = fixed), { next ->
-        if (next.speed != current.speed) engine.changeSpeed(next.speed)
-        if (next.audio != current.audio) engine.audioDelayMs = next.audio
-        if (next.subtitles != current.subtitles) engine.subtitleDelayMs = next.subtitles
-        if (next.style != current.style) engine.subtitleStyle = next.style
-        if (next.dialogue != current.dialogue) engine.dialogue = next.dialogue
-        if (next.picture != current.picture) engine.pictureFit = next.picture
-        if (next.sleep != sleep) model.setSleepTimer(next.sleep)
-        current = next
-    }, mobile, close, model.quality, model.choices, model.switching, failure, model.conversionReason?.description) {
+    OptionsSheet(
+        current.copy(sleep = sleep, fixedColours = fixed),
+        { next ->
+            if (next.speed != current.speed) engine.changeSpeed(next.speed)
+            if (next.audio != current.audio) engine.audioDelayMs = next.audio
+            if (next.subtitles != current.subtitles) engine.subtitleDelayMs = next.subtitles
+            if (next.style != current.style) engine.subtitleStyle = next.style
+            if (next.dialogue != current.dialogue) engine.dialogue = next.dialogue
+            if (next.picture != current.picture) engine.pictureFit = next.picture
+            if (next.sleep != sleep) model.setSleepTimer(next.sleep)
+            current = next
+        },
+        mobile,
+        close,
+        model.quality,
+        model.choices,
+        model.switching,
+        failure,
+        model.conversionReason?.description,
+        grouped,
+    ) {
         model.switchQuality(it)
     }
 }
@@ -132,9 +144,17 @@ internal fun OptionsSheet(
     switching: Boolean = false,
     failure: String? = null,
     reason: String? = null,
+    grouped: Boolean = false,
     switch: (StreamQuality) -> Unit = {},
 ) {
-    val first = if (value.passthrough) Setting.Sleep else Setting.Speed
+    val first =
+        if (grouped) {
+            Setting.Picture
+        } else if (value.passthrough) {
+            Setting.Sleep
+        } else {
+            Setting.Speed
+        }
     val showQuality = quality != null && (quality.profile != null || (quality in qualities && qualities.size > 1))
     var selected by remember(value.passthrough, value.fixedColours) { mutableStateOf(first) }
     var choosing by remember(value.passthrough, value.fixedColours) { mutableStateOf(false) }
@@ -209,20 +229,24 @@ internal fun OptionsSheet(
         if ((!choosing || selected == Setting.Quality) && failure != null && quality != null) {
             PlayerText("$failure The current stream hasn’t changed.", Modifier.padding(16.dp))
         }
-        if (value.passthrough) {
+        if (grouped) {
+            // The group owns the playback clock and progression.
+        } else if (value.passthrough) {
             if (!choosing) Locked("Speed", "Passthrough · 1×")
         } else {
             Option(Setting.Speed, PlaybackSpeed.entries, value.speed, {
                 "${it.rate.toString().removeSuffix(".0")}×"
             }) { change(value.copy(speed = it)) }
         }
-        Option(Setting.Sleep, timers, value.sleep, {
-            when (it) {
-                SleepTimer.Off -> "Off"
-                SleepTimer.EndOfTitle -> if (value.episode) "End of episode" else "End of film"
-                is SleepTimer.Minutes -> "${it.count} min"
-            }
-        }) { change(value.copy(sleep = it)) }
+        if (!grouped) {
+            Option(Setting.Sleep, timers, value.sleep, {
+                when (it) {
+                    SleepTimer.Off -> "Off"
+                    SleepTimer.EndOfTitle -> if (value.episode) "End of episode" else "End of film"
+                    is SleepTimer.Minutes -> "${it.count} min"
+                }
+            }) { change(value.copy(sleep = it)) }
+        }
         Option(Setting.Picture, PictureFit.entries, value.picture, { it.name }) { change(value.copy(picture = it)) }
         if (value.passthrough) {
             if (!choosing) Locked("Dialogue boost", "Passthrough")

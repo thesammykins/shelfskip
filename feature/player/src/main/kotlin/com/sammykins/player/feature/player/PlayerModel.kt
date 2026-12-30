@@ -86,6 +86,7 @@ internal class PlayerModel(
     streamDetails: TitleDetails? = null,
     conversionSettings: StreamConversion? = null,
     remoteControlled: Boolean = false,
+    private val syncPlay: SyncPlayModel? = null,
     findSubtitles: Boolean = false,
 ) : ViewModel() {
     /** The film waits on its first picture while the viewer looks for subtitles. */
@@ -519,7 +520,7 @@ internal class PlayerModel(
             listening = false
             engine.audioOnly(false)
         }
-        engine.startLocal(play = !choosingSubtitles)
+        engine.startLocal(play = !choosingSubtitles && syncPlay == null)
     }
 
     fun playWithSubtitles() {
@@ -724,10 +725,24 @@ internal class PlayerModel(
     }
 
     fun seek(position: Long) {
+        if (syncPlay != null) {
+            syncPlay.seek(position)
+            return
+        }
         discardStandby()
         val paused = state.value == PlaybackState.Paused
         engine.seekTo(position)
         if (jellyfin != null) record(position, send = paused)
+    }
+
+    fun play(playing: Boolean) {
+        if (syncPlay != null) {
+            syncPlay.play(playing)
+        } else if (playing) {
+            engine.play()
+        } else {
+            engine.pause()
+        }
     }
 
     /** Counts the seeks the player's own controls didn't make. */

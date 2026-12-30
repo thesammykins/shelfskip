@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,14 +38,17 @@ import androidx.core.os.BundleCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import com.sammykins.player.core.designsystem.ButtonAction
+import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.Cue
 import com.sammykins.player.core.designsystem.HomeArrival
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.LocalTitleMenu
 import com.sammykins.player.core.designsystem.NavDestination
+import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.ServerFilter
@@ -74,7 +78,11 @@ import com.sammykins.player.feature.home.ShelfRoute
 import com.sammykins.player.feature.home.WatchlistRoute
 import com.sammykins.player.feature.home.from
 import com.sammykins.player.feature.home.rememberHomePreferences
+import com.sammykins.player.feature.library.BrowseLibraryPairs
+import com.sammykins.player.feature.library.EditLibraryPairs
 import com.sammykins.player.feature.library.JellyfinLibrary
+import com.sammykins.player.feature.library.LibraryPairStore
+import com.sammykins.player.feature.library.LibraryPairs
 import com.sammykins.player.feature.library.LibraryPicker
 import com.sammykins.player.feature.library.LibraryPins
 import com.sammykins.player.feature.library.LibraryRoute
@@ -88,6 +96,8 @@ import com.sammykins.player.feature.person.SearchGroupRoute
 import com.sammykins.player.feature.player.LastInput
 import com.sammykins.player.feature.player.PartyRoute
 import com.sammykins.player.feature.player.PlayerStart
+import com.sammykins.player.feature.player.SyncPlayModel
+import com.sammykins.player.feature.player.SyncPlayRoute
 import com.sammykins.player.feature.player.TitleStatus
 import com.sammykins.player.feature.player.bookmarkRetries
 import com.sammykins.player.feature.player.jellyfinBookmarksSynced
@@ -98,6 +108,7 @@ import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.feature.settings.SettingsRoute
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinChannelId
+import com.sammykins.player.jellyfin.SyncPlayState
 import com.sammykins.player.jellyfin.liveChannels
 import com.sammykins.player.jellyfin.programmes
 import com.sammykins.player.jellyfin.setWatched
@@ -108,6 +119,7 @@ import com.sammykins.player.model.Credit
 import com.sammykins.player.model.Destination
 import com.sammykins.player.model.Hub
 import com.sammykins.player.model.LiveChannel
+import com.sammykins.player.model.PairedProvider
 import com.sammykins.player.model.QueueStart
 import com.sammykins.player.model.SearchGroup
 import com.sammykins.player.model.SectionKind
@@ -174,7 +186,21 @@ private data class ShelfPage(
 
 private data object SettingsPage
 
+private data object PairedLibrariesPage
+
+private class PairedJellyfinDetails(
+    val owner: String,
+    val destination: Destination.Details,
+)
+
+private class PairedPlexDetails(
+    val owner: String,
+    val destination: Destination.Details,
+)
+
 private data object PartyPage
+
+private data object SyncPlayPage
 
 private data object ProfilesPage
 
@@ -285,6 +311,12 @@ private class Advance(
     val next = NextInQueue(titleId)
 }
 
+private class LaunchedPlayer(
+    val id: Long,
+    val page: Any,
+    val paired: Boolean,
+)
+
 private const val WATCH_INTENT = "watchIntent"
 
 class MainActivity : ComponentActivity() {
@@ -382,6 +414,13 @@ class MainActivity : ComponentActivity() {
                 AskForDownloadNotifications(downloads)
             }
             val back = retain(applied, jellyfin) { mutableStateListOf<Any>(HomeSession(applied, jellyfin?.storageId)) }
+            val jellyfinGroup =
+                jellyfin?.let { server ->
+                    viewModel<SyncPlayModel>(key = "syncplay:$applied:${server.storageId}") { SyncPlayModel(server) }
+                }
+            androidx.compose.runtime.DisposableEffect(jellyfinGroup) {
+                onDispose { if (!isChangingConfigurations) jellyfinGroup?.leave() }
+            }
             var choosingLibrary by remember(back) { mutableStateOf(false) }
             val openLibrary = {
                 choosingLibrary = false
@@ -457,6 +496,7 @@ class MainActivity : ComponentActivity() {
                     route: Video,
                     source: PlexServer? = null,
                     storage: String? = source?.storageId,
+                    jellyfinSource: Jellyfin? = jellyfin,
                     launch: (Intent, Long) -> Unit,
                 ) {
                     if (!separatePlayer) {
@@ -464,9 +504,15 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     // Resume from Home can set storageId and start playback before recomposition.
-                    val files = app.downloads(jellyfin?.storageId ?: storage ?: storageId)
+                    val files = app.downloads(jellyfinSource?.storageId ?: storage ?: storageId)
+                    val selectedQuality =
+                        if (jellyfinSource != null && jellyfinSource !== jellyfin && autoQuality) {
+                            quality.copy(target = { app.playbackTarget(screen, jellyfinSource.calls) })
+                        } else {
+                            qualityFor(source)
+                        }
                     val request =
-                        TouchPlayback(route, source, jellyfin, files, settings, qualityFor(source), headset, handoff)
+                        TouchPlayback(route, source, jellyfinSource, files, settings, selectedQuality, headset, handoff)
                     app.playback = request
                     launch(
                         Intent(this@MainActivity, PlaybackActivity::class.java).putExtra("playback", request.id),
@@ -474,23 +520,87 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (jellyfin != null) {
+                    val syncPlay = checkNotNull(jellyfinGroup)
                     androidx.compose.runtime.DisposableEffect(jellyfin) {
                         app.jellyfinArtwork = jellyfin
                         PlaybackProgress.reconnect(jellyfin.storageId, picked)
                         bookmarkRetries.tryEmit(Unit)
                         onDispose { app.jellyfinArtwork = null }
                     }
+                    val pairingStore = remember { LibraryPairStore(applicationContext) }
+                    var pairing by retain(
+                        applied,
+                        jellyfin.storageId,
+                    ) { mutableStateOf(pairingStore.read(jellyfin.storageId)) }
+                    var linkedPlex by retain(applied, jellyfin.storageId) { mutableStateOf<PlexServer?>(null) }
+                    var editPairing by remember(jellyfin) { mutableStateOf(false) }
+                    var browsePairing by remember(jellyfin) { mutableStateOf(false) }
+                    val plexDirectory = session.directory
+                    val plexListing = plexDirectory?.listing?.collectAsState()?.value
+                    val pairedPlex =
+                        pairing?.plex?.let(PlexScope::read)?.let { scope ->
+                            plexDirectory?.server(scope)?.takeIf { plexListing?.names?.containsKey(scope) == true }
+                        }
+                    val editingPlex = if (pairing != null) pairedPlex else linkedPlex
+                    DisposableEffect(pairedPlex) {
+                        // The image loader only asks Plex while a Plex server is named here.
+                        app.artworkServer = pairedPlex
+                        onDispose { app.artworkServer = null }
+                    }
+                    // Only the preferred server connects by itself. Find the paired one, and retry after an outage.
+                    LaunchedEffect(plexDirectory, linkedPlex, browsePairing, editPairing) {
+                        if (pairing != null) plexDirectory?.discover()?.collect()
+                    }
+                    val showPlexSignIn = editPairing && pairing == null && linkedPlex == null
+                    if (showPlexSignIn || (pairing != null && linkedPlex == null)) {
+                        BackHandler(showPlexSignIn) { editPairing = false }
+                        OnboardingRoute(
+                            session,
+                            { connection, _ -> linkedPlex = connection.server },
+                            {},
+                            show = showPlexSignIn,
+                            modelKey = "paired-plex:${jellyfin.storageId}:$applied",
+                        )
+                        if (showPlexSignIn) return@PlayerTheme
+                    }
+                    if (editPairing && (editingPlex != null || pairing != null)) {
+                        EditLibraryPairs(editingPlex, jellyfin, pairing, { editPairing = false }) {
+                            pairingStore.write(jellyfin.storageId, it)
+                            pairing = it
+                            editPairing = false
+                            if (it == null) browsePairing = false
+                        }
+                    }
                     val homePreferences = rememberHomePreferences(jellyfin.storageId)
                     val liveChannels = rememberLiveChannels(listOf(jellyfin), video, Jellyfin::liveChannels)
                     val liveTv = showsLiveTv(liveChannels, homePreferences)
                     val tabs =
-                        remember(liveTv, homePreferences, homePreferences.liveTvPinned, homePreferences.libraries) {
+                        remember(
+                            liveTv,
+                            homePreferences,
+                            homePreferences.liveTvPinned,
+                            homePreferences.libraries,
+                            pairing != null,
+                        ) {
                             buildList {
                                 for (tab in allTabs) {
                                     if (tab.first == WatchlistPage) continue
                                     if (tab.first == DownloadsPage) addLibraries(homePreferences)
                                     if (tab.first == DownloadsPage && liveTv) addLiveTv(homePreferences)
+                                    if (tab.first ==
+                                        ProfilesPage
+                                    ) {
+                                        add(SyncPlayPage to NavDestination("Jellyfin SyncPlay", PlayerIcons.Party))
+                                    }
                                     add(tab)
+                                    if (tab.first == Search &&
+                                        pairing != null
+                                    ) {
+                                        add(
+                                            PairedLibrariesPage to
+                                                NavDestination("Paired libraries", PlayerIcons.Library),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -500,6 +610,8 @@ class MainActivity : ComponentActivity() {
                         val tab = tabs[index].first
                         if (tab == ProfilesPage) {
                             profiles.open()
+                        } else if (tab == PairedLibrariesPage) {
+                            browsePairing = true
                         } else if (!shows(back.last(), tab)) {
                             if (back.size > 1) back.removeAt(back.lastIndex)
                             if (tab is Library) {
@@ -554,29 +666,119 @@ class MainActivity : ComponentActivity() {
                     fun otherVersion(id: String) {
                         if ((back.last() as? Details)?.titleId != id) details(id)
                     }
-                    var launched by retain(applied, jellyfin) { mutableStateOf<Pair<Long, Any>?>(null) }
+                    var launched by retain(applied, jellyfin) { mutableStateOf<LaunchedPlayer?>(null) }
                     val playback =
                         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                             playbackRevision++
                             val data = result.data ?: return@rememberLauncherForActivityResult
                             val source = launched ?: return@rememberLauncherForActivityResult
-                            if (source.first == data.getLongExtra("playback", -1) && source.second === back.last()) {
+                            if (source.id == data.getLongExtra("playback", -1) && source.page === back.last()) {
                                 val title = data.getStringExtra("title")
-                                if (title != null) {
+                                if (source.paired) {
+                                    if (title != null && pairing != null) browsePairing = true
+                                } else if (title != null) {
                                     otherVersion(title)
                                 } else {
-                                    advance = Advance(source.second, data.getStringExtra("next"))
+                                    advance = Advance(source.page, data.getStringExtra("next"))
                                 }
                             }
                         }
 
-                    fun playVideo(route: Video) =
-                        openVideo(route) { intent, id ->
-                            launched = id to back.last()
+                    fun playVideo(
+                        route: Video,
+                        plex: PlexServer? = null,
+                    ) {
+                        if (route is JellyfinVideo && !route.findSubtitles) {
+                            when (syncPlay.state.value) {
+                                is SyncPlayState.InGroup -> {
+                                    syncPlay.queue(listOf(route.id) + route.queue.orEmpty().map { it.id }, route.offset)
+                                    return
+                                }
+
+                                is SyncPlayState.Waiting -> {
+                                    return
+                                }
+
+                                else -> {}
+                            }
+                        }
+                        openVideo(route, plex, jellyfinSource = jellyfin.takeIf { plex == null }) { intent, id ->
+                            launched = LaunchedPlayer(id, back.last(), paired = plex != null)
                             playback.launch(intent)
                         }
+                    }
+                    val syncState by syncPlay.state.collectAsState()
+                    LaunchedEffect(syncState) {
+                        if (syncState is SyncPlayState.Waiting) return@LaunchedEffect
+                        val member = syncState as? SyncPlayState.InGroup
+                        val item = member?.item
+                        val playing = back.last() as? JellyfinVideo
+                        val grouped = playing?.groupEntryId != null
+                        if (item == null) {
+                            if (grouped) back.removeAt(back.lastIndex)
+                        } else if (playing?.groupEntryId != item.entryId) {
+                            val groupVideo =
+                                JellyfinVideo(
+                                    item.itemId,
+                                    null,
+                                    member.timeline?.positionMs ?: 0L,
+                                    groupEntryId = item.entryId,
+                                )
+                            if (grouped) back[back.lastIndex] = groupVideo else back.add(groupVideo)
+                        }
+                    }
+                    LaunchedEffect(syncPlay.failed) {
+                        if (syncPlay.failed && back.last() != SyncPlayPage) {
+                            Toast.makeText(this@MainActivity, "Couldn’t update SyncPlay", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     val play: (String, String?, Long) -> Unit = { id, part, offset ->
                         playVideo(JellyfinVideo(id, part, offset))
+                    }
+                    if (browsePairing && pairing != null) {
+                        BrowseLibraryPairs(
+                            checkNotNull(
+                                pairing,
+                            ),
+                            pairedPlex,
+                            jellyfin,
+                            quality,
+                            { browsePairing = false },
+                            { copy ->
+                                browsePairing = false
+                                val destination = Destination.Details(copy.title.id, preview = copy.title)
+                                when (copy.provider) {
+                                    PairedProvider.Plex -> {
+                                        pairedPlex?.let {
+                                            back.add(
+                                                PairedPlexDetails(it.storageId, destination),
+                                            )
+                                        }
+                                    }
+
+                                    PairedProvider.Jellyfin -> {
+                                        open(destination)
+                                    }
+                                }
+                            },
+                        ) { provider, title, part, ms ->
+                            browsePairing = false
+                            val id = part.titleId ?: title.id
+                            when (provider) {
+                                PairedProvider.Plex -> {
+                                    pairedPlex?.let {
+                                        playVideo(
+                                            Player(id, PlayerStart(part.id, ms)),
+                                            it,
+                                        )
+                                    }
+                                }
+
+                                PairedProvider.Jellyfin -> {
+                                    play(id, part.id, ms)
+                                }
+                            }
+                        }
                     }
                     LaunchedEffect(jellyfin) {
                         val watched = jellyfinBookmarksSynced.filter { it == jellyfin.storageId }
@@ -661,7 +863,11 @@ class MainActivity : ComponentActivity() {
                             onBack = {
                                 if (back.size > 1) {
                                     feedback.play(Cue.Back)
-                                    back.removeAt(back.lastIndex)
+                                    if ((back.last() as? JellyfinVideo)?.groupEntryId != null) {
+                                        syncPlay.stop()
+                                    } else {
+                                        back.removeAt(back.lastIndex)
+                                    }
                                 } else {
                                     finish()
                                 }
@@ -835,6 +1041,79 @@ class MainActivity : ComponentActivity() {
                                             playVideo(LocalPlayer(id))
                                         }
                                     }
+                                    entry<SyncPlayPage> {
+                                        SyncPlayRoute(
+                                            syncPlay,
+                                            destinations,
+                                            tabs.indexOfTab(SyncPlayPage),
+                                            select,
+                                            openLibrary,
+                                        )
+                                    }
+                                    entry<PairedPlexDetails> { route ->
+                                        val source = pairedPlex?.takeIf { it.storageId == route.owner }
+                                        if (source == null) {
+                                            LaunchedEffect(route) {
+                                                if (back.last() ===
+                                                    route
+                                                ) {
+                                                    back.removeAt(back.lastIndex)
+                                                }
+                                            }
+                                            return@entry
+                                        }
+                                        val destination = route.destination
+                                        DetailsRoute(
+                                            source,
+                                            destination.titleId,
+                                            app.downloads(route.owner),
+                                            remember(source) { PlexSaves(source) },
+                                            { id, part, ms, resolved ->
+                                                val player = Player(id, PlayerStart(part, ms))
+                                                playVideo(handoff.prepare(source, player, resolved), source)
+                                            },
+                                            {
+                                                val next = Destination.Details(it.id, preview = it)
+                                                back.add(PairedPlexDetails(route.owner, next))
+                                            },
+                                            { back.add(PairedPlexDetails(route.owner, it)) },
+                                            { back.remove(route) },
+                                            { _, _ -> },
+                                            { title, watched -> setWatched(source, title, watched) },
+                                            qualityFor(source),
+                                            settings.downloadQuality,
+                                            season = destination.season,
+                                            episode = destination.episode,
+                                            preview = destination.preview,
+                                            showRows = false,
+                                        )
+                                    }
+                                    if (pairedPlex != null) {
+                                        players(
+                                            pairedPlex,
+                                            app.downloads(pairedPlex.storageId),
+                                            currentSettings,
+                                            qualityFor(pairedPlex),
+                                            handoff,
+                                            app.settings,
+                                            replace = { back[back.lastIndex] = it },
+                                            exit = { if (back.last() === it) back.removeAt(back.lastIndex) },
+                                            otherVersion = { route ->
+                                                if (back.last() === route) {
+                                                    back.removeAt(back.lastIndex)
+                                                    browsePairing = true
+                                                }
+                                            },
+                                            advance = { _, _ -> },
+                                            sharedEntries = false,
+                                        )
+                                    } else {
+                                        entry<Player> { route ->
+                                            LaunchedEffect(route) {
+                                                if (back.last() === route) back.removeAt(back.lastIndex)
+                                            }
+                                        }
+                                    }
                                     jellyfinPlayers(
                                         jellyfin,
                                         downloads,
@@ -842,7 +1121,15 @@ class MainActivity : ComponentActivity() {
                                         quality,
                                         app.settings,
                                         replace = { back[back.lastIndex] = it },
-                                        exit = { route -> if (back.last() === route) back.removeAt(back.lastIndex) },
+                                        exit = { route ->
+                                            if (back.last() === route) {
+                                                if ((route as? JellyfinVideo)?.groupEntryId != null) {
+                                                    syncPlay.stop()
+                                                } else {
+                                                    back.removeAt(back.lastIndex)
+                                                }
+                                            }
+                                        },
                                         advance = { route, next ->
                                             if (back.last() === route) {
                                                 back.removeAt(back.lastIndex)
@@ -855,6 +1142,7 @@ class MainActivity : ComponentActivity() {
                                                 otherVersion(route.id)
                                             }
                                         },
+                                        syncPlay = syncPlay,
                                     )
                                     entry<SettingsPage> {
                                         SettingsRoute(
@@ -873,6 +1161,7 @@ class MainActivity : ComponentActivity() {
                                                 HomeSettings(homePreferences, close, jellyfin = true)
                                             },
                                             plex = false,
+                                            onPairLibraries = { editPairing = true },
                                             automaticConversion = true,
                                             airPlay = true,
                                             screenOffPlayback = input == Input.Touch,
@@ -888,6 +1177,23 @@ class MainActivity : ComponentActivity() {
                 val actions = remember(viewerSession) { HomeActions() }
                 val granted = session.directory?.takeIf { connected != null }
                 val listed = granted?.listing?.collectAsState()?.value
+                val primary = connected?.storageId
+                val pairingStore = remember { LibraryPairStore(applicationContext) }
+                var pairing by retain(primary, viewerSession) { mutableStateOf(primary?.let(pairingStore::read)) }
+                var editPairing by remember(primary, viewerSession) { mutableStateOf(false) }
+                var editJellyfin by remember(primary, viewerSession) { mutableStateOf<Jellyfin?>(null) }
+                var browsePairing by remember(primary, viewerSession) { mutableStateOf(false) }
+                val pairedJellyfin = profiles.jellyfinAccounts.firstOrNull { it.storageId == pairing?.jellyfin }
+                LaunchedEffect(profiles.linkedForPairing, primary, viewerSession) {
+                    profiles.takePairedJellyfin()?.let {
+                        editJellyfin = it
+                        editPairing = true
+                    }
+                }
+                DisposableEffect(pairedJellyfin) {
+                    if (pairedJellyfin != null) app.jellyfinArtwork = pairedJellyfin
+                    onDispose { if (pairedJellyfin != null) app.jellyfinArtwork = null }
+                }
                 val directory = granted?.takeIf { listed != null && listed.names.size > 1 }
                 val listing = listed.takeIf { directory != null }
                 var selected by retain(directory) { mutableStateOf<PlexScope?>(null) }
@@ -1020,14 +1326,18 @@ class MainActivity : ComponentActivity() {
                                 sourceId = source.storageId,
                             ).also { back.add(it) }
                 }
-                var launched by retain(applied, viewerSession) { mutableStateOf<Pair<Long, Any>?>(null) }
+                var launched by retain(applied, viewerSession) { mutableStateOf<LaunchedPlayer?>(null) }
+                var pairedRevision by remember(viewerSession) { mutableIntStateOf(0) }
                 val playback =
                     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                        pairedRevision++
                         val data = result.data ?: return@rememberLauncherForActivityResult
                         val source = launched ?: return@rememberLauncherForActivityResult
-                        if (source.first == data.getLongExtra("playback", -1) && source.second === back.last()) {
+                        if (source.id == data.getLongExtra("playback", -1) && source.page === back.last()) {
                             val title = data.getStringExtra("title")
-                            if (title != null) {
+                            if (source.paired) {
+                                if (title != null && pairing != null) browsePairing = true
+                            } else if (title != null) {
                                 chooseVersion(title, data.getBooleanExtra("resume", false))
                             } else {
                                 advance = Advance(back.last(), data.getStringExtra("next"))
@@ -1044,7 +1354,7 @@ class MainActivity : ComponentActivity() {
                     playing = source
                     playingStorage = storage
                     openVideo(route, source, storage) { intent, id ->
-                        launched = id to back.last()
+                        launched = LaunchedPlayer(id, back.last(), paired = false)
                         playback.launch(intent)
                     }
                 }
@@ -1113,6 +1423,94 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+
+                fun savePairing(value: LibraryPairs?) {
+                    val owner = primary ?: return
+                    pairingStore.write(owner, value)
+                    pairing = value
+                    editPairing = false
+                    editJellyfin = null
+                    if (value == null) browsePairing = false
+                }
+
+                fun playPairedJellyfin(
+                    id: String,
+                    part: String?,
+                    position: Long,
+                    subtitles: Boolean = false,
+                ) {
+                    val source = pairedJellyfin ?: return
+                    if (source.storageId != pairing?.jellyfin) return
+                    browsePairing = false
+                    openVideo(
+                        JellyfinVideo(id, part, position, findSubtitles = subtitles),
+                        jellyfinSource = source,
+                    ) { intent, id ->
+                        launched = LaunchedPlayer(id, back.last(), paired = true)
+                        playback.launch(intent)
+                    }
+                }
+
+                if (editPairing && (connected != null || pairing != null)) {
+                    val source = editJellyfin
+                    if (source != null || pairing != null) {
+                        EditLibraryPairs(resolve(pairing?.plex ?: primary), source, pairing, {
+                            editPairing = false
+                            editJellyfin = null
+                        }, save = ::savePairing)
+                    } else if (profiles.linkedForPairing == null) {
+                        val accounts = profiles.jellyfinAccounts
+                        val labels = accounts.map { "${it.serverName} · ${it.userName}" } + "Add Jellyfin account"
+                        PlayerDialog({ editPairing = false }) {
+                            ChoiceMenu("Pair with Jellyfin", labels.indices.toList(), 0, { labels[it] }) { index ->
+                                if (index == accounts.size) {
+                                    editPairing = false
+                                    profiles.addPairedJellyfin()
+                                } else {
+                                    editJellyfin = accounts[index]
+                                }
+                            }
+                        }
+                    }
+                }
+                if (browsePairing && pairing != null) {
+                    val source = resolve(pairing?.plex)
+                    BrowseLibraryPairs(
+                        checkNotNull(
+                            pairing,
+                        ),
+                        source,
+                        pairedJellyfin,
+                        quality,
+                        { browsePairing = false },
+                        { copy ->
+                            browsePairing = false
+                            when (copy.provider) {
+                                PairedProvider.Plex -> {
+                                    source?.let { open(it, Destination.Details(copy.title.id, preview = copy.title)) }
+                                }
+
+                                PairedProvider.Jellyfin -> {
+                                    if (pairedJellyfin != null) {
+                                        back.add(
+                                            PairedJellyfinDetails(
+                                                pairedJellyfin.storageId,
+                                                Destination.Details(copy.title.id, preview = copy.title),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) { provider, title, part, position ->
+                        if (provider == PairedProvider.Plex && source != null) {
+                            browsePairing = false
+                            play(Player(part.titleId ?: title.id, PlayerStart(part.id, position)), source)
+                        } else if (provider == PairedProvider.Jellyfin) {
+                            playPairedJellyfin(part.titleId ?: title.id, part.id, position)
+                        }
+                    }
+                }
                 LaunchedEffect(connected, watchIntent) {
                     val active = connected ?: return@LaunchedEffect
                     val link = watchIntent?.let(WatchLink::from) ?: return@LaunchedEffect
@@ -1169,6 +1567,7 @@ class MainActivity : ComponentActivity() {
                         offServers,
                         liveTv,
                         partyLabel,
+                        pairing != null,
                     ) {
                         buildList {
                             for (tab in allTabs) {
@@ -1179,6 +1578,17 @@ class MainActivity : ComponentActivity() {
                                     add(PartyPage to NavDestination(partyLabel, PlayerIcons.Party))
                                 }
                                 add(tab)
+                                if (tab.first == Search &&
+                                    pairing != null
+                                ) {
+                                    add(
+                                        PairedLibrariesPage to
+                                            NavDestination(
+                                                "Paired libraries",
+                                                PlayerIcons.Library,
+                                            ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1202,6 +1612,8 @@ class MainActivity : ComponentActivity() {
                     val key = catalogTabs[index].first
                     if (key == ProfilesPage) {
                         profiles.open()
+                    } else if (key == PairedLibrariesPage) {
+                        browsePairing = true
                     } else if (connected == null) {
                         if (back.last() == DownloadsPage) {
                             if (key != DownloadsPage) back.removeAt(back.lastIndex)
@@ -1587,6 +1999,77 @@ class MainActivity : ComponentActivity() {
                                             },
                                     )
                                 }
+                                entry<PairedJellyfinDetails> { route ->
+                                    val source = pairedJellyfin?.takeIf { it.storageId == route.owner }
+                                    if (source == null) {
+                                        LaunchedEffect(route) {
+                                            if (back.last() === route) back.removeAt(back.lastIndex)
+                                        }
+                                        return@entry
+                                    }
+                                    val destination = route.destination
+                                    JellyfinDetails(
+                                        source,
+                                        destination.titleId,
+                                        quality,
+                                        {
+                                            val next = Destination.Details(it.id, preview = it)
+                                            back.add(PairedJellyfinDetails(route.owner, next))
+                                        },
+                                        { id, part, ms -> playPairedJellyfin(id, part, ms) },
+                                        app.downloads(route.owner),
+                                        remember(source) { JellyfinSaves(source) },
+                                        settings.downloadQuality,
+                                        { selectCatalogTab(catalogTabs.indexOfTab(DownloadsPage)) },
+                                        pairedRevision,
+                                        season = destination.season,
+                                        episode = destination.episode,
+                                        preview = destination.preview,
+                                        onOpenShow = {
+                                            back.add(PairedJellyfinDetails(route.owner, it.copy(preview = null)))
+                                        },
+                                        onShuffle = null,
+                                        showRows = false,
+                                        onOpenPerson = {},
+                                        onPlayExtra = {},
+                                        onFindSubtitles = { id, part, ms ->
+                                            playPairedJellyfin(id, part, ms, subtitles = true)
+                                        },
+                                        onWatchChange = { title, watched ->
+                                            withContext(Dispatchers.IO) {
+                                                source.checkViewer()
+                                                val progress = PlaybackProgress(applicationContext, route.owner)
+                                                source.setWatched(title, watched, progress::changeWatched)
+                                            }
+                                        },
+                                        onBack = { back.remove(route) },
+                                    )
+                                }
+                                if (pairedJellyfin != null) {
+                                    jellyfinPlayers(
+                                        pairedJellyfin,
+                                        app.downloads(pairedJellyfin.storageId),
+                                        currentSettings,
+                                        quality,
+                                        app.settings,
+                                        replace = { back[back.lastIndex] = it },
+                                        exit = { if (back.last() === it) back.removeAt(back.lastIndex) },
+                                        advance = { _, _ -> },
+                                        otherVersion = { route ->
+                                            if (back.last() === route) {
+                                                back.removeAt(back.lastIndex)
+                                                browsePairing = true
+                                            }
+                                        },
+                                        sharedEntries = false,
+                                    )
+                                } else {
+                                    entry<JellyfinVideo> { route ->
+                                        LaunchedEffect(route) {
+                                            if (back.last() === route) back.removeAt(back.lastIndex)
+                                        }
+                                    }
+                                }
                                 players(
                                     playing,
                                     playingStorage?.let(app::downloads) ?: downloads,
@@ -1639,6 +2122,10 @@ class MainActivity : ComponentActivity() {
                                         servers = granted?.names.orEmpty().mapKeys { it.key.storageId },
                                         serversOff = granted?.off.orEmpty().mapTo(mutableSetOf()) { it.storageId },
                                         onServersOff = ::turnOff,
+                                        onPairLibraries = {
+                                            editJellyfin = pairedJellyfin
+                                            editPairing = true
+                                        },
                                         onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                         artwork = app.artwork,
                                         homeSettings = { close -> HomeSettings(homePreferences, close) },

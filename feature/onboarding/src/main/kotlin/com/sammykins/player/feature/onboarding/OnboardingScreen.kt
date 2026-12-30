@@ -75,8 +75,9 @@ fun OnboardingRoute(
     show: Boolean = true,
     onLinkCode: ((String?) -> Unit)? = null,
     onProfiles: (() -> Unit)? = null,
+    modelKey: String? = null,
 ) {
-    val model = viewModel { OnboardingViewModel(session) }
+    val model = viewModel(key = modelKey) { OnboardingViewModel(session) }
     val state by model.state.collectAsStateWithLifecycle()
     if (onLinkCode != null && show) {
         // A spatial sign-in window can cover this activity while the device is still polling.

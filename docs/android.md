@@ -226,7 +226,7 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 ## Jellyfin
 
-Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Watch parties require Plex.
+Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Shelfskip’s own watch parties require Plex. Jellyfin has SyncPlay, which arrives in the next update.
 
 Jellyfin’s dashboard shows the audio and subtitles you’re using. If two tracks look identical and Shelfskip can’t tell which one is playing, it leaves that track out.
 
@@ -241,6 +241,22 @@ While you move through a film, the timeline shows the picture at that point if y
 Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
+
+### Jellyfin SyncPlay (unreleased)
+
+On a phone or TV, open **More → Jellyfin SyncPlay**. Choose a group on your server, or **Create group** and then **Browse library** to pick what to play. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
+
+### Paired libraries (unreleased)
+
+On a phone or TV, open **Settings → Servers → Pair libraries** to link a Plex library and a Jellyfin library of the same kind. For each pair, choose Plex, Jellyfin or **Best playable copy**. **Paired libraries** then lists both together, or either one by itself. The regular Library tab doesn’t change.
+
+Films and shows share a row only when both servers identify them with matching IMDb, TMDB or TVDB numbers. **Resume** comes first, **Versions** lists the files by server, and each copy keeps its own place. If one server can’t be reached, you still see the other’s titles. Removing a pair doesn’t sign you out or delete downloads.
+
+A few limits:
+
+- A film split across several files plays from **Open in Plex** or **Open in Jellyfin**.
+- A title page opened this way doesn’t show cast, extras or similar titles.
+- The list reads both libraries in full before showing them, so large libraries take a while.
 
 ### Jellyfin library actions
 

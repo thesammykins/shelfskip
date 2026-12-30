@@ -43,6 +43,7 @@ import com.sammykins.player.feature.player.PlayerPictureInPicture
 import com.sammykins.player.feature.player.PlayerQueue
 import com.sammykins.player.feature.player.PlayerStart
 import com.sammykins.player.feature.player.ScreenOffPlayback
+import com.sammykins.player.feature.player.SyncPlayModel
 import com.sammykins.player.feature.settings.PlayerSettings
 import com.sammykins.player.feature.settings.Settings
 import com.sammykins.player.jellyfin.Jellyfin
@@ -64,6 +65,7 @@ internal class JellyfinVideo(
     val laterParts: List<Title>? = null,
     /** Opens paused on the subtitle search. */
     val findSubtitles: Boolean = false,
+    val groupEntryId: String? = null,
 ) : Video
 
 internal data class LocalPlayer(
@@ -173,16 +175,21 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
     otherVersion: (JellyfinVideo) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
+    syncPlay: SyncPlayModel? = null,
+    sharedEntries: Boolean = true,
 ) {
     val settings = currentSettings.value
     val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
-    downloadPlayer(Provider.Jellyfin, null, downloads, settings, screenOff, pip, { replace(LocalPlayer(it)) }, exit)
-    entry<ExtraPlayer> {
-        NotePlayerOpened(it, Provider.Jellyfin)
-        OpenExtra(server, it.extraId, { exit(it) }, settings.playback, pip, screenOff, settings.cues)
+    if (sharedEntries) {
+        downloadPlayer(Provider.Jellyfin, null, downloads, settings, screenOff, pip, { replace(LocalPlayer(it)) }, exit)
+        entry<ExtraPlayer> {
+            NotePlayerOpened(it, Provider.Jellyfin)
+            OpenExtra(server, it.extraId, { exit(it) }, settings.playback, pip, screenOff, settings.cues)
+        }
     }
     entry<JellyfinVideo> { route ->
         NotePlayerOpened(route, Provider.Jellyfin)
+        val grouped = route.groupEntryId != null
         JellyfinPlayer(
             server,
             route.id,
@@ -196,11 +203,13 @@ internal fun EntryProviderScope<Any>.jellyfinPlayers(
             onNext = { replace(JellyfinVideo(it.titleId, it.partId, it.startMs)) },
             pip = pip,
             screenOff = screenOff,
-            cast = cast,
-            onOtherVersion = { otherVersion(route) },
+            cast = cast.takeUnless { grouped },
+            onOtherVersion = if (grouped) null else ({ otherVersion(route) }),
             queue = route.queue?.let { rest -> PlayerQueue(rest) { advance(route, it?.cardId) } },
             laterParts = route.laterParts,
             findSubtitles = route.findSubtitles,
+            syncPlay = syncPlay.takeIf { grouped },
+            groupEntryId = route.groupEntryId,
             onPart = { part, start, rest ->
                 replace(JellyfinVideo(part.id, part.id, start, route.queue, laterParts = rest))
             },
@@ -221,22 +230,25 @@ internal fun EntryProviderScope<Any>.players(
     advance: (Player, titleId: String?) -> Unit,
     pip: PlayerPictureInPicture? = null,
     cast: ((CastMedia) -> CastPlayback?)? = null,
+    sharedEntries: Boolean = true,
 ) {
     val nextDownload = { id: Int -> replace(LocalPlayer(id)) }
     val settings = currentSettings.value
     val screenOff = ScreenOffPlayback({ currentSettings.value.playWithScreenOff }, store::setPlayWithScreenOff)
-    downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload, exit)
-    entry<ExtraPlayer> {
-        NotePlayerOpened(it, Provider.Plex)
-        OpenExtra(
-            checkNotNull(server),
-            it.extraId,
-            { exit(it) },
-            output = settings.playback,
-            pip = pip,
-            screenOff = screenOff,
-            cues = settings.cues,
-        )
+    if (sharedEntries) {
+        downloadPlayer(Provider.Plex, server, downloads, settings, screenOff, pip, nextDownload, exit)
+        entry<ExtraPlayer> {
+            NotePlayerOpened(it, Provider.Plex)
+            OpenExtra(
+                checkNotNull(server),
+                it.extraId,
+                { exit(it) },
+                output = settings.playback,
+                pip = pip,
+                screenOff = screenOff,
+                cues = settings.cues,
+            )
+        }
     }
     entry<Player> { route ->
         NotePlayerOpened(route, Provider.Plex)
@@ -249,7 +261,7 @@ internal fun EntryProviderScope<Any>.players(
             { exit(route) },
             home = route.home,
             cast = cast,
-            onNextDownload = nextDownload,
+            onNextDownload = nextDownload.takeIf { sharedEntries },
             output = settings.playback,
             pip = pip,
             screenOff = screenOff,

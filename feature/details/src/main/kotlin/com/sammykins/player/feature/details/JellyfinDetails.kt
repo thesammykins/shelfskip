@@ -168,7 +168,7 @@ fun JellyfinDetails(
     season: Int?,
     episode: String?,
     onOpenShow: (Destination.Details) -> Unit,
-    onShuffle: (Title) -> Unit,
+    onShuffle: ((Title) -> Unit)?,
     onOpenPerson: (Credit) -> Unit,
     onPlayExtra: (extraId: String) -> Unit,
     /** Opens the player paused on its subtitle search. */
@@ -180,6 +180,8 @@ fun JellyfinDetails(
     preview: Title? = null,
     /** Shows the libraries, to leave this title for another one. */
     onLibraries: (() -> Unit)? = null,
+    /** Cast, extras and related titles. Off where there is nowhere to open them. */
+    showRows: Boolean = true,
 ) {
     val context = LocalContext.current
     val model =
@@ -297,7 +299,8 @@ fun JellyfinDetails(
                 options = look.options,
                 onOption = look::toggle,
                 restoringExtra = extraIndex >= 0,
-                rows = {
+                rows = rows@{
+                    if (!showRows) return@rows
                     TitleRows(
                         (model.state as? DetailsState.Ready)?.details?.credits.orEmpty(),
                         more,
