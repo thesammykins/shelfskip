@@ -1,0 +1,58 @@
+window.shelfskip { font-family: "Shelfskip Cue", sans-serif; font-size: 14px; background: #242424; color: #fafafa; }
+/* On a non-composited desktop Adwaita keeps a 5px resize strip in fullscreen. */
+window.shelfskip.solid-csd.fullscreen { padding:0; box-shadow:none; }
+.shelfskip headerbar { background:#303030; box-shadow:none; }
+.shelfskip button { font-weight: 600; }
+.shelfskip .tab { padding: 6px 18px; }
+.shelfskip .chosen { background: alpha(white,0.12); }
+.shelfskip .wall { background: #202020; }
+.shelfskip .provider { min-height:46px; padding:6px 24px; }
+.shelfskip .brand { font-size:30px; font-weight:700; }
+.shelfskip .plex { color:#ffad00; font-size:28px; }
+.shelfskip .jelly { color:#76c6ff; font-size:24px; }
+.shelfskip .heading { font-size:21px; font-weight:700; }
+.shelfskip .eyebrow { font-size:13px; color:alpha(white,0.75); }
+.shelfskip .caption { font-size:15px; font-weight:600; }
+.shelfskip .media { background:#383838; border-radius:10px; }
+.shelfskip .series-link { padding:0; }
+.shelfskip .episode-count { background:rgba(18,19,22,.90); color:white; font-size:16px; font-weight:700; padding:4px 10px; border-radius:14px; }
+.shelfskip .format { padding:4px 9px; font-weight:600; border-radius:6px; background:#383838; }
+.shelfskip .hero { background:#313336; border-radius:16px; }
+.shelfskip .hero-title { font-weight:800; font-size:48px; text-shadow:0 1px 8px alpha(black,0.45); }
+.shelfskip .compact-title { font-weight:800; font-size:32px; }
+.shelfskip .shade { background:linear-gradient(90deg,rgba(0,0,0,.7),rgba(0,0,0,.24) 65%,transparent),linear-gradient(to top,rgba(0,0,0,.6),transparent 75%); }
+.shelfskip .primary { background:white; color:#161616; padding:9px 21px; }
+.shelfskip .primary:hover { background:#dfdfdf; }
+.shelfskip .glass { background:alpha(white,0.17); color:white; }
+.shelfskip .glass:hover { background:alpha(white,0.3); }
+.shelfskip .tile { padding:0; border-radius:10px; }
+.shelfskip .tile:hover { background:alpha(white,0.08); }
+.shelfskip .dot { min-width:7px; min-height:7px; padding:0; margin:3px; border-radius:8px; background:alpha(white,0.5); }
+.shelfskip .dot.current { min-width:18px; background:white; }
+.shelfskip .video { background:black; color:white; }
+.shelfskip .remote { background:rgba(10,11,15,.86); padding:0 16px 60px; }
+.shelfskip .stats, .shelfskip .feedback { background:rgba(12,13,17,.86); padding:12px 16px; border-radius:10px; }
+.shelfskip .stats { background:rgba(12,13,17,.94); font-size:13px; }
+.shelfskip .stats.compact { font-size:11px; padding:7px 9px; }
+.shelfskip .stats.tight { font-size:10px; padding:4px 5px; }
+.shelfskip .stats.tight label { line-height:0.94; }
+.shelfskip .stats-title { font-weight:700; }
+.shelfskip .stats-keys { color:rgba(255,255,255,.72); }
+.shelfskip .stats-values { font-weight:500; font-feature-settings: "tnum"; }
+.shelfskip .preset-tier { font-size:13px; font-weight:600; margin-right:4px; }
+.shelfskip button.preset { min-width:30px; min-height:30px; padding:1px 3px; font-size:13px; }
+.shelfskip button.preset:checked { background:var(--accent-bg-color); color:var(--accent-fg-color); }
+.shelfskip .feedback { font-size:19px; font-weight:600; }
+.shelfskip scale mark { font-size:11px; }
+.shelfskip scrollbar { opacity:0; transition:none; }
+.shelfskip .scrim { background:linear-gradient(to top,rgba(0,0,0,.91),rgba(0,0,0,.64) 75%,transparent); padding:32px 26px 16px; }
+.shelfskip .scrim.narrow { padding:18px 8px 10px; }
+.shelfskip .narrow .transport { padding:4px; }
+.shelfskip .video-head { background:linear-gradient(to bottom,rgba(0,0,0,.75),transparent); padding:14px 22px 30px; }
+.shelfskip .hold { border-radius:88px; background:rgba(20,20,20,.82); }
+.shelfskip .transport { padding:8px; }
+.shelfskip .hint { font-size:13px; color:alpha(white,0.84); }
+.shelfskip .code { font-weight:800; font-size:36px; letter-spacing:4px; }
+.shelfskip .placeholder { background:alpha(white,0.12); border-radius:8px; }
+.shelfskip .round { border-radius:100%; }
+.shelfskip .palette-row { min-height: 32px; }

@@ -1,0 +1,107 @@
+name: Check desktop packages
+
+on:
+  push:
+    branches: [actions/desktop-package-check]
+
+permissions:
+  contents: read
+
+run-name: Check desktop packages from ${{ github.sha }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build on Debian 13
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src rust:1-trixie bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends python3 dpkg-dev patchelf libmpv2 libegl1-mesa-dev libxkbcommon-dev libadwaita-1-dev libgtk-4-dev libfontconfig-dev libgl-dev libx11-dev
+            rustup component add rustfmt
+            cargo fmt --manifest-path desktop/Cargo.toml --all --check
+            cargo fmt --manifest-path rust/Cargo.toml --all --check
+            cargo check --locked --workspace --manifest-path rust/Cargo.toml
+            python3 desktop/packaging/package.py linux
+          '
+      - name: Install on Debian without a system player
+        run: |
+          cd desktop/target/packages
+          sha256sum -c ./*.deb.sha256
+          docker run --rm -v "$PWD:/packages:ro" debian:trixie-slim bash -ec '
+            apt-get update
+            apt-get install --no-install-recommends -y /packages/*.deb desktop-file-utils
+            if dpkg-query -W libmpv2; then exit 1; fi
+            desktop-file-validate /usr/share/applications/com.sammykins.Shelfskip.desktop
+            test -s /usr/share/icons/hicolor/scalable/apps/com.sammykins.Shelfskip.svg
+            shelfskip --check-mpv
+            apt-get remove -y shelfskip
+            test ! -e /usr/lib/shelfskip/libmpv.so.2
+          '
+  flatpak:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and smoke-test the Flatpak bundle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder desktop-file-utils
+          bash desktop/packaging/flatpak/build.sh
+          bash desktop/packaging/flatpak/smoke.sh
+  macos:
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and check the unpacked application without access to Homebrew
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install mpv
+          rustup update stable --no-self-update
+          python3 desktop/packaging/package.py macos
+          cd desktop/target/packages
+          shasum -a 256 -c ./*.zip.sha256
+          ditto -x -k ./*.zip .
+          codesign --verify --deep --strict Shelfskip.app
+          cd Shelfskip.app/Contents
+          test -s Resources/Shelfskip.icns
+          test -s Resources/vulkan/icd.d/MoltenVK_icd.json
+          test -s Frameworks/libMoltenVK.dylib
+          test -z "$(find Frameworks -type l)"
+          sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))' \
+            ./MacOS/shelfskip --check-mpv
+  windows-build:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: rust:1-trixie
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Cross-compile and package for Windows x64
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates curl python3 python3-cairosvg python3-pil nsis 7zip zstd g++-mingw-w64-x86-64-posix
+          rustup target add x86_64-pc-windows-gnu
+          python3 desktop/packaging/package.py windows
+          cd desktop/target/packages
+          sha256sum -c ./*.exe.sha256

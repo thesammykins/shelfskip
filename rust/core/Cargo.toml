@@ -1,0 +1,37 @@
+[package]
+name = "shelfskip-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+default = ["cast"]
+# Casting from this device. Android casts through Google's SDK and leaves it off.
+cast = ["dep:axum", "dep:http-range-header", "dep:mdns-sd", "dep:tokio", "dep:tokio-stream", "dep:vuio-cast"]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+fs2 = "0.4"
+http-range-header = { version = "0.4", optional = true }
+mdns-sd = { version = "0.23", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shelfskip-profiles = { path = "../profiles" }
+shelfskip-syncplay = { path = "../syncplay" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"], optional = true }
+tokio-stream = { version = "0.1", optional = true }
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+vuio-cast = { version = "0.0.4", default-features = false, optional = true }
+
+[dev-dependencies]
+# The Tear host trusts its temporary loopback certificate via SSL_CERT_FILE.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }

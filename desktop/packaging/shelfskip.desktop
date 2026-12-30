@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shelfskip
+Exec=shelfskip
+Icon=com.sammykins.Shelfskip
+StartupWMClass=shelfskip
+Categories=AudioVideo;Player;
+Terminal=false
