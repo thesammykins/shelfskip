@@ -73,6 +73,7 @@ fun <T> List<T>.mergedTitle(read: (T) -> Title): Title {
         durationMs = cut.durationMs,
         offsetMs = cut.offsetMs,
         watched = cut.watched,
+        episodeCounts = cut.episodeCounts,
         playCount = cut.playCount,
         lastViewedAtMs = cut.lastViewedAtMs,
         completionMs = cut.completionMs,
@@ -86,6 +87,7 @@ private fun <T> List<T>.mergedCut(read: (T) -> Title): Title {
     return title.copy(
         offsetMs = latest.offsetMs.coerceAtMost(title.durationMs),
         watched = latest.watched,
+        episodeCounts = latest.episodeCounts,
         playCount = latest.playCount,
         lastViewedAtMs = latest.lastViewedAtMs,
     )

@@ -1,5 +1,16 @@
 # Shelfskip changes
 
+## Unreleased (Android)
+
+- Home brings **Continue Watching** into view if it arrives late, unless you’ve already moved.
+- [Turn a Plex server off](docs/android.md#turn-a-plex-server-off-unreleased) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.
+- A library pinned while you’re looking at one Plex server now remembers that server. If an old pin opens the wrong library, remove it and pin it again.
+- On Plex and Jellyfin, [Library shows episodes left and watch progress](docs/android.md#library-progress-unreleased). **Release date** sorts titles across Plex servers even when some dates only have a year.
+- Seasons and episodes can show their series logo in Details and the player when Plex or Jellyfin only lists the artwork on the show.
+- Questions and lists of choices open in the bottom corner, or in a sheet on a phone. Text entry and QR codes stay in the centre. Opening a pop-up over video keeps the system bars hidden. A drag ending outside a pop-up no longer closes it.
+- If Plex records a finish but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch.
+- Look for the new Shelfskip icon on your home screen and the new banner on TV.
+
 ## Unreleased (Android and Quest)
 
 - Both themes use [Shelfskip Cue](assets/cue/specimen.png) for text and controls. The digits in the clock stay the same width as the time changes. The skip arrows leave more room for the 5, 10 or 30 underneath.

@@ -108,11 +108,11 @@ internal fun castPicker(
             }
 
             state is CastState.Code -> {
-                PlayerDialog(cancel) { CastCode(state, cancel) }
+                PlayerDialog(cancel, centred = true) { CastCode(state, cancel) }
             }
 
             state is CastState.Password -> {
-                PlayerDialog(cancel) { CastPassword(state, cancel) }
+                PlayerDialog(cancel, centred = true) { CastPassword(state, cancel) }
             }
 
             else -> {

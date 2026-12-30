@@ -5,6 +5,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.model.EpisodeCounts
 import com.sammykins.player.model.Title
 import com.sammykins.player.model.TitleGroup
 import com.sammykins.player.model.TitleKind
@@ -31,9 +32,18 @@ private val collection =
 private val shows =
     TitleGroup(
         Title("s", "Comfort Shows", 0, 0, TitleKind.Collection(3)),
-        listOf("Quiet Hours", "The Far Shore", "Harbour Lights").mapIndexed { index, name ->
-            Title("s$index", name, 0, 0, TitleKind.Show(2010 + index))
-        },
+        listOf(
+            Title("s0", "Quiet Hours", 0, 0, TitleKind.Show(2010), episodeCounts = EpisodeCounts.of(12, 4)),
+            Title("s1", "The Far Shore", 0, 0, TitleKind.Show(2011)),
+            Title(
+                "s2",
+                "Season 2",
+                0,
+                0,
+                TitleKind.Season("Harbour Lights", 2, "h"),
+                episodeCounts = EpisodeCounts.of(8, 1),
+            ),
+        ),
     )
 
 private val playlist =

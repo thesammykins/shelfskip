@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -624,25 +626,31 @@ fun ViewerButton(
     }
 }
 
-/** One focus target for the whole row. The switch itself only reflects the stored value. */
+/**
+ * One focus target for the whole row. The switch itself only reflects the stored value. A [locked] row still takes
+ * focus, so a remote doesn't skip it.
+ */
 @Composable
 fun ToggleRow(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    locked: Boolean = false,
 ) {
     WideRow(
-        onClick,
+        { if (!locked) onClick() },
         modifier.semantics {
             role = Role.Switch
             toggleableState = ToggleableState(enabled)
+            if (locked) disabled()
         },
         verticalPadding = if (touch()) 10.dp else 4.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PlayerText(label, Modifier.weight(1f), style = PlayerTheme.type.bodyLarge)
-            Switch(checked = enabled, onCheckedChange = null)
+            // Material's disabled colours vanish on the focused row.
+            Switch(checked = enabled, onCheckedChange = null, modifier = Modifier.alpha(if (locked) 0.38f else 1f))
         }
     }
 }

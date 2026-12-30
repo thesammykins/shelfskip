@@ -115,7 +115,7 @@ private fun Ratings(ratings: List<TitleRating>) {
     }
     selected?.let { rating ->
         if (rating.reviews is ReviewPage.RottenTomatoes) {
-            PlayerDialog({ selected = null }) { Panel { Loading(Modifier.padding(24.dp)) } }
+            PlayerDialog({ selected = null }, centred = true) { Panel { Loading(Modifier.padding(24.dp)) } }
         }
         LaunchedEffect(rating) {
             val url = withContext(Dispatchers.IO) { rating.reviewUrl() }
@@ -128,7 +128,7 @@ private fun Ratings(ratings: List<TitleRating>) {
         }
     }
     scan?.let { url ->
-        PlayerDialog({ scan = null }) { ReviewCode(url) { scan = null } }
+        PlayerDialog({ scan = null }, centred = true) { ReviewCode(url) { scan = null } }
     }
 }
 

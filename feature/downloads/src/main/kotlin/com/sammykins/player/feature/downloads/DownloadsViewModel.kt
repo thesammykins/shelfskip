@@ -43,8 +43,20 @@ class DownloadsViewModel(
     private val downloads: Downloads,
     context: Context,
     onConnect: suspend () -> Unit = {},
+    /** Downloads from servers this viewer turned off. Only finished ones show. */
+    off: List<Downloads> = emptyList(),
     checkServer: () -> Unit,
 ) : ViewModel() {
+    private val shelves = listOf(downloads) + off
+
+    // Row IDs are unique across servers. A show ID isn't.
+    @Volatile
+    private var owners = emptyMap<Int, Downloads>()
+
+    private fun owner(id: Int) = owners[id] ?: downloads
+
+    internal fun storageOf(id: Int): String = owner(id).storageId
+
     private val armed = MutableStateFlow<Removal?>(null)
     private val failures = MutableStateFlow(0)
 
@@ -59,12 +71,24 @@ class DownloadsViewModel(
     private val refresh = MutableStateFlow(0)
 
     val state: StateFlow<DownloadsState> =
-        combine(downloads.all, online(context.applicationContext, checkServer, onConnect), refresh) { list, online, _ ->
+        combine(
+            combine(shelves.map { it.all }) { it.toList() },
+            online(context.applicationContext, checkServer, onConnect),
+            refresh,
+        ) { lists, online, _ ->
+            val list = lists.flatten()
+            owners = shelves.zip(lists).flatMap { (shelf, rows) -> rows.map { it.id to shelf } }.toMap()
             if (posterKeys.keys.retainAll(list.mapTo(mutableSetOf()) { it.id })) {
                 posters.keys.retainAll(posterKeys.values.toSet())
             }
             DownloadsState.Ready(
-                rows = list.filter { online || it.state is DownloadState.Ready }.map { it.toRow() }.grouped(),
+                rows =
+                    lists.flatMapIndexed { index, rows ->
+                        rows
+                            .filter { (index == 0 && online) || it.state is DownloadState.Ready }
+                            .map { it.toRow() }
+                            .grouped()
+                    },
                 storage = storage(list),
                 offline = !online,
             )
@@ -97,8 +121,15 @@ class DownloadsViewModel(
             viewModelScope.launch {
                 failures.value =
                     when (request) {
-                        is Removal.Single -> if (downloads.delete(request.id)) 0 else 1
-                        is Removal.Group -> downloads.deleteReadyEpisodes(request.showId, request.season, request.ids)
+                        is Removal.Single -> {
+                            if (owner(request.id).delete(request.id)) 0 else 1
+                        }
+
+                        is Removal.Group -> {
+                            val owner = request.ids.firstOrNull()?.let(::owner) ?: downloads
+                            val show = request.showId.removePrefix(owner.showPrefix)
+                            owner.deleteReadyEpisodes(show, request.season, request.ids)
+                        }
                     }
             }
         }
@@ -122,6 +153,8 @@ class DownloadsViewModel(
     fun allowMetered(id: Int) {
         viewModelScope.launch { downloads.allowMetered(id) }
     }
+
+    private val Downloads.showPrefix get() = if (this === downloads) "" else "$storageId/"
 
     private suspend fun storage(list: List<Download>): List<Storage> =
         downloads.places().map { place ->
@@ -157,7 +190,15 @@ class DownloadsViewModel(
                 posters[key]
             }
         val saved = offlineTitle()
-        val episode = saved.episode?.let { EpisodeOf(it.groupId, it.show, it.season, it.episode) }
+        val episode =
+            saved.episode?.let {
+                EpisodeOf(
+                    owner(id).showPrefix + it.groupId,
+                    it.show,
+                    it.season,
+                    it.episode,
+                )
+            }
         return DownloadRow(
             id,
             snapshot.title,
@@ -264,7 +305,7 @@ private fun online(
         }
     }
 
-/** The Downloads screen with its view model. [onPlay] opens a ready download in the player. */
+/** The Downloads screen with its view model. [onPlay] opens a ready download from the server that saved it. */
 @Composable
 fun DownloadsRoute(
     downloads: Downloads,
@@ -273,10 +314,11 @@ fun DownloadsRoute(
     onSelect: (Int) -> Unit,
     checkServer: () -> Unit,
     onConnect: suspend () -> Unit = {},
-    onPlay: (Int) -> Unit,
+    off: List<Downloads> = emptyList(),
+    onPlay: (storageId: String, id: Int) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val model = viewModel { DownloadsViewModel(downloads, context, onConnect, checkServer) }
+    val model = viewModel { DownloadsViewModel(downloads, context, onConnect, off, checkServer) }
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(model) {
         model.refresh()
@@ -290,7 +332,7 @@ fun DownloadsRoute(
         onRowClick = { row ->
             model.cancelDelete()
             when (row.status) {
-                RowStatus.Ready -> onPlay(row.id)
+                RowStatus.Ready -> onPlay(model.storageOf(row.id), row.id)
                 is RowStatus.Failed -> model.retry(row.id)
                 is RowStatus.Paused -> model.pause(setOf(row.id), false)
                 else -> if (row.status.canPause) model.pause(setOf(row.id), true)

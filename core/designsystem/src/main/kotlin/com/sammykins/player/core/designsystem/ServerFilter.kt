@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -15,11 +16,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import com.sammykins.player.model.ServerStatus
 
@@ -48,6 +53,72 @@ class ServerFilter(
             }
         }
 }
+
+/**
+ * A switch for each server in [names], by storage ID. The last one on stays on. The choices apply together, when the
+ * viewer leaves, because turning off the server in use changes the page behind this.
+ */
+@Composable
+fun ServerSwitches(
+    names: Map<String, String>,
+    off: Set<String>,
+    onClose: (Set<String>) -> Unit,
+) {
+    var chosen by rememberSaveable(stateSaver = listSaver({ it.toList() }, { it.toSet() })) { mutableStateOf(off) }
+    PlayerDialog({ onClose(chosen) }) { ServerSwitchPanel(names, chosen) { chosen = it } }
+}
+
+@Composable
+internal fun ServerSwitchPanel(
+    names: Map<String, String>,
+    off: Set<String>,
+    onChange: (Set<String>) -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    val remote = showsFocus()
+    MenuPanel("Plex servers", Modifier.width(400.dp)) {
+        RowGroup(
+            names.entries.mapIndexed { index, (id, name) ->
+                {
+                    val on = id !in off
+                    ToggleRow(
+                        name,
+                        on,
+                        { onChange(if (on) off + id else off - id) },
+                        if (index == 0) Modifier.focusRequester(first) else Modifier,
+                        locked = on && names.keys.count { it !in off } == 1,
+                    )
+                }
+            },
+            Modifier.panelScroll(),
+        )
+    }
+    LaunchedEffect(Unit) { if (remote) first.requestFocus() }
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun ServerSwitchesPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) = DialogPreview(profile = look.profile, panelTheme = look.theme) {
+    ServerSwitchPanel(mapOf("a" to "Studio", "b" to "Loft", "c" to "Cabin"), setOf("b")) {}
+}
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun LastServerPreview(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) = DialogPreview(profile = look.profile, panelTheme = look.theme) {
+    ServerSwitchPanel(mapOf("a" to "Studio", "b" to "Loft"), setOf("b")) {}
+}
+
+@Preview(widthDp = 360, heightDp = 640)
+@Preview(widthDp = 320, heightDp = 480, fontScale = 1.6f)
+@Composable
+private fun PhoneServerSwitchesPreview() =
+    DialogPreview(input = Input.Touch) {
+        ServerSwitchPanel(mapOf("a" to "Studio", "b" to "Loft", "c" to "Cabin"), setOf("b")) {}
+    }
 
 private val ServerStatus.label
     get() =

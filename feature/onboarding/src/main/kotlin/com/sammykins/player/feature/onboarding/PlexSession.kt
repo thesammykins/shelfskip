@@ -13,6 +13,7 @@ import com.sammykins.player.plex.PlexScope
 import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.ServerChoice
+import com.sammykins.player.plex.directory
 import java.io.File
 import java.io.IOException
 import java.security.KeyPair
@@ -33,6 +34,8 @@ internal data class SavedServer(
 class PlexSession(
     context: Context,
     private val onSignOut: () -> Unit = {},
+    /** Called with the storage ID of each server a viewer turns off. */
+    private val onServerOff: (String) -> Unit = {},
 ) {
     // Both activities construct the session on Main. Open the directories on the first I/O call.
     private val folder by lazy { File(context.filesDir, "plex").apply { mkdirs() } }
@@ -85,6 +88,57 @@ class PlexSession(
         directory = next
     }
 
+    /** Lists [viewer]'s servers without the ones [selected] turned off, and retires the last listing. */
+    internal fun openDirectory(
+        viewer: PlexAccount,
+        selected: HomeUser,
+    ): PlexDirectory {
+        val member = home.memberId(selected)
+        val off = home.off.mapNotNull(PlexScope::read).filterTo(mutableSetOf()) { it.member == member }
+        val next = viewer.directory(member, off)
+        // The account lost every server that was on, so the rest came back on.
+        val names = next.names.keys
+        if (names.isNotEmpty() && off.containsAll(names)) home.off -= names.storageIds()
+        replaceDirectory(next)
+        return next
+    }
+
+    /** Servers the viewer of [storageId] turned off. Their finished downloads still play. */
+    fun offServers(storageId: String): List<String> {
+        val scope = PlexScope.read(storageId) ?: return emptyList()
+        return home.off.filter { PlexScope.read(it)?.member == scope.member }.sorted()
+    }
+
+    /**
+     * Turns off exactly [servers] for the current viewer. Returns the server to carry on with: [current] while it
+     * can still be used, else another that has answered, else null when the app has to connect again.
+     */
+    fun turnOff(
+        servers: Set<String>,
+        current: PlexServer?,
+    ): PlexServer? {
+        val directory = directory ?: return current
+        val before = directory.off
+        directory.turnOff(servers.mapNotNullTo(mutableSetOf(), PlexScope::read))
+        home.off = home.off - directory.names.keys.storageIds() + directory.off.storageIds()
+        (directory.off - before).forEach { onServerOff(it.storageId) }
+        val choices = directory.choices
+        val scope = current?.let { PlexScope.read(it.storageId) }
+        // Another server can stand in for one that is only offline.
+        if (scope != null && scope !in directory.off &&
+            (choices.size > 1 || directory.server(scope) === current)
+        ) {
+            return current
+        }
+        val next = choices.firstOrNull { directory.server(directory.scope(it)) != null }
+        (next ?: choices.firstOrNull())?.let(::prefer)
+        return next?.let { directory.server(directory.scope(it)) }
+    }
+
+    private fun Set<PlexScope>.storageIds() = mapTo(mutableSetOf()) { it.storageId }
+
+    private fun prefer(choice: ServerChoice) = server.writeText("${choice.identifier}\n${choice.name}")
+
     private var account: PlexAccount? = null
 
     private fun homeFile(storageId: String) =
@@ -108,7 +162,9 @@ class PlexSession(
 
     internal fun launchHome(machine: SavedServer): HomeSnapshot? {
         val viewer = home.launchViewer() ?: return null
-        return cachedHome(home.storageId(machine.identifier, viewer))
+        val storageId = home.storageId(machine.identifier, viewer)
+        // Another viewer may have picked a server this one turned off.
+        return if (storageId in home.off) null else cachedHome(storageId)
     }
 
     internal fun forgetHome(storageId: String) {
@@ -165,7 +221,8 @@ class PlexSession(
     @Synchronized
     fun server(identifier: String): PlexServer {
         val scope = PlexScope.read(identifier) ?: throw PlexSignInRequired()
-        if (saved() == null) throw PlexSignInRequired()
+        // Background work for a server that is off waits until the viewer turns it on.
+        if (saved() == null || identifier in home.off) throw PlexSignInRequired()
         val owner = account() ?: throw PlexSignInRequired()
         val member =
             home.users().singleOrNull { home.memberId(it) == scope.member }
@@ -204,7 +261,7 @@ class PlexSession(
             throw PlexSignInRequired()
         }
         home.save(selected, viewer)
-        server.writeText("${choice.identifier}\n${choice.name}")
+        prefer(choice)
     }
 
     /** Forgets the account and server. The device keeps its identity and offline files. */

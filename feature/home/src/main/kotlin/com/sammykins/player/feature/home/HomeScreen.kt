@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -172,7 +180,10 @@ fun HomeRoute(
     val channels = rememberLiveShelf(live, layout)
     val plex = shelf ?: remember(server) { server?.let(::PlexShelf) }
     val ready = plex != null && (state is HomeState.Hubs || state == HomeState.Empty)
-    val pinned = pinnedShelves(preferences.storageId, plex, layout, ready, retry) { requireNotNull(plex).titles(it) }
+    val pinned =
+        pinnedShelves(preferences.storageId, plex, layout, ready, retry) {
+            requireNotNull(plex).titles(it, preferences.storageId)
+        }
     val all =
         remember(state, channels, layout.removed, pinned) {
             state.kept(layout).withPinned(pinned).withLive(channels)
@@ -512,6 +523,8 @@ internal fun Title.thumbnail(
     (poster ?: still)?.let { artwork(it, 288, 432) }
 }
 
+private fun List<Hub>.hubIndex(position: ShelfPosition) = indexOfFirst { it.id == position.hubId }.coerceAtLeast(0)
+
 @Composable
 private fun Rows(
     hubs: List<Hub>,
@@ -535,22 +548,37 @@ private fun Rows(
     var rowsHaveFocus by remember { mutableStateOf(false) }
     // Capture focus before a resize or a refresh can dispose the card.
     val window = LocalWindowInfo.current.containerSize
-    val current = remember(window, hubs) { focused.takeIf { rowsHaveFocus } }
+    val column = rememberLazyListState(initialFirstVisibleItemIndex = restore?.let { hubs.hubIndex(it) } ?: 0)
+    // Continue Watching or another server can answer after the first shelves are drawn. Until the viewer moves, stay on
+    // the first card.
+    val front = hubs.first().let { it.id to it.titles.firstOrNull()?.cardId }
+    var opened by remember { mutableStateOf(front) }
+    var moved by remember { mutableStateOf(restore != null) }
+    val late =
+        remember(window, hubs) {
+            opened != front && !moved && Snapshot.withoutReadObservation { column.firstVisibleItemIndex } == 0
+        }
+    SideEffect {
+        if (opened == front) return@SideEffect
+        opened = front
+        // The list follows its old first shelf, which would leave a new one above the screen.
+        if (late) column.requestScrollToItem(0)
+    }
+    val current = remember(window, hubs) { focused.takeIf { rowsHaveFocus && !late } }
     val target = current ?: restore
-    val targetHub = if (target == null) 0 else hubs.indexOfFirst { it.id == target.hubId }.coerceAtLeast(0)
+    val targetHub = if (target == null) 0 else hubs.hubIndex(target)
     val entry = remember(window) { mutableStateOf(focused != null && current == null) }
     // A Watchlist removal can arrive after Back. Only replace focus if the active card disappeared.
     val placement =
         remember(window, hubs) {
             val hub = hubs[targetHub]
-            if (current != null && (hub.id != current.hubId || !current.isIn(hub))) {
+            if ((late && rowsHaveFocus) || (current != null && (hub.id != current.hubId || !current.isIn(hub)))) {
                 mutableStateOf(false)
             } else {
                 entry
             }
         }
     var placed by placement
-    val column = rememberLazyListState(initialFirstVisibleItemIndex = targetHub)
     LaunchedEffect(targetHub, placement) {
         // A poster can stay visible through landscape playback with its shelf heading above the viewport.
         if (!placed && column.layoutInfo.visibleItemsInfo.none { it.index == targetHub && it.offset >= 0 }) {
@@ -577,7 +605,16 @@ private fun Rows(
                 .fillMaxSize()
                 .frostedEdges(column, vertical = true, overPoster = true)
                 .onFocusChanged { rowsHaveFocus = it.hasFocus }
-                .focusGroup(),
+                // Letting go of the press that opened the app isn't a move.
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown) moved = true
+                    false
+                }.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        moved = true
+                    }
+                }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         itemsIndexed(hubs, key = { _, hub -> hub.id }) { hubIndex, original ->

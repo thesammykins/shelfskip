@@ -35,7 +35,7 @@ internal fun PlaybackProgress.unsentPlace(
 ): Long? =
     pendingPosition(
         title.id,
-        RemoteProgress(details.title.offsetMs, details.title.lastViewedAtMs, title.guid),
+        RemoteProgress(details.title.offsetMs, details.title.lastViewedAtMs, title.guid, playCount = title.playCount),
     )
 
 /** The episode Up Next offers after [played] of [title], with the part to open and where to start it. */

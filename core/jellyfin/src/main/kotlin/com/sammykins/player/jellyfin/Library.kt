@@ -172,12 +172,16 @@ class LibraryListing(
             return TitlePage(server.groups(section).toList(), null)
         }
         val fields =
-            if (format &&
-                kind != SectionKind.Shows
-            ) {
-                "Overview,ProviderIds,MediaSources"
-            } else {
-                "Overview,ProviderIds"
+            buildString {
+                append("Overview,ProviderIds")
+                if (format && kind != SectionKind.Shows) append(",MediaSources")
+                if (kind != SectionKind.Movies) append(",RecursiveItemCount")
+            }
+        val order =
+            when {
+                !query.descending -> "Ascending"
+                !shuffle && query.sort == LibrarySort.Released -> "Descending,Ascending"
+                else -> "Descending"
             }
         var offset = start
         do {
@@ -190,7 +194,7 @@ class LibraryListing(
                     "collapseBoxSetItems" to "false",
                     "fields" to fields,
                     "sortBy" to if (shuffle) "Random" else query.sort.field(kind == SectionKind.Shows),
-                    "sortOrder" to if (query.descending) "Descending" else "Ascending",
+                    "sortOrder" to order,
                     "isPlayed" to if (query.unwatched) "false" else null,
                     "genreIds" to query.filters[LibraryFilter.Genre]?.key,
                     "years" to query.filters[LibraryFilter.Year]?.key,

@@ -496,7 +496,9 @@ class Profiles internal constructor(
                 }
             }
         } else {
-            PlayerDialog(::back) { Panel { body() } }
+            // Signing in to Jellyfin mixes typing with lists, so all its steps share one place.
+            val signingIn = current != Page.Accounts && current != Page.Choose && current != Page.Remove
+            PlayerDialog(::back, centred = signingIn) { Panel { body() } }
         }
     }
 }

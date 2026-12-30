@@ -17,8 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -48,6 +51,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.Popover
 import com.sammykins.player.core.designsystem.QrCode
+import com.sammykins.player.core.designsystem.ServerSwitches
 import com.sammykins.player.core.designsystem.ShelfskipMark
 import com.sammykins.player.core.designsystem.ViewerButton
 import com.sammykins.player.core.designsystem.WideRow
@@ -101,6 +105,15 @@ fun OnboardingRoute(
         feedback.action(Cue.Back, model::backToUsers),
     )
     BackHandler((state as? OnboardingState.Users)?.offline == true, feedback.action(Cue.Back, model::retry))
+    var choosingServers by rememberSaveable { mutableStateOf(false) }
+    val directory = session.directory
+    if (choosingServers && directory != null) {
+        val off = directory.off.mapTo(mutableSetOf()) { it.storageId }
+        ServerSwitches(directory.names.mapKeys { it.key.storageId }, off) {
+            choosingServers = false
+            if (it != off) model.turnOff(it)
+        }
+    }
     Box(modifier) {
         OnboardingScreen(
             state,
@@ -111,6 +124,7 @@ fun OnboardingRoute(
             onUser = model::pickUser,
             onUsers = model::backToUsers,
             onKey = model::key,
+            onServers = { choosingServers = true },
         )
         if (onProfiles != null && state != OnboardingState.Starting && state !is OnboardingState.Connecting) {
             Box(Modifier.fillMaxSize().catalogInsets(), contentAlignment = Alignment.TopEnd) {
@@ -130,6 +144,7 @@ internal fun OnboardingScreen(
     onUser: (HomeUser) -> Unit = {},
     onUsers: () -> Unit = {},
     onKey: (Char) -> Unit = {},
+    onServers: () -> Unit = {},
 ) {
     if (state == OnboardingState.Starting || state is OnboardingState.Connecting) {
         Connecting((state as? OnboardingState.Connecting)?.server)
@@ -184,6 +199,7 @@ internal fun OnboardingScreen(
                             PlayerIcons.Offline,
                             listOfNotNull(
                                 ButtonAction("Try again", onRetry, primary = true),
+                                if (state.serversOff) ButtonAction("Plex servers", onServers) else null,
                                 state.server?.let { ButtonAction("Downloads", onDownloads, PlayerIcons.Download) },
                             ),
                         )

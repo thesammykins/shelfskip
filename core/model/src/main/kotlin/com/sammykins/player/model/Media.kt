@@ -24,11 +24,68 @@ data class Title(
     val source: CatalogSource? = null,
     /** False for a Watchlist title this server doesn't have. Its [id] is Plex's own, and there is nothing to open. */
     val available: Boolean = true,
+    /** The viewer's counts for this show or season, never the number of child folders. */
+    val episodeCounts: EpisodeCounts? = null,
 ) {
     val cardId: String get() = source?.let { "${it.storageId}:$id" } ?: id
 
+    val watchProgress: Float?
+        get() =
+            when (kind) {
+                is TitleKind.Show, is TitleKind.Season -> {
+                    episodeCounts?.progress
+                }
+
+                is TitleKind.Movie, is TitleKind.Episode -> {
+                    if (offsetMs in 1 until durationMs) offsetMs.toFloat() / durationMs else null
+                }
+
+                else -> {
+                    null
+                }
+            }
+
+    /** A listing can omit inherited images. Use the server item ID, never a name or a cross-library GUID. */
+    fun withShowLogo(logos: Map<String, Artwork>): Title {
+        if (logo != null || logos.isEmpty()) return this
+        val show =
+            when (kind) {
+                is TitleKind.Episode -> kind.showTitleId
+                is TitleKind.Season -> kind.showTitleId
+                is TitleKind.Show -> id
+                else -> null
+            }
+        return logos[show]?.let { copy(logo = it) } ?: this
+    }
+
     fun caption(detail: String?): String =
         listOfNotNull(source?.name, detail?.takeIf { it.isNotEmpty() }).joinToString(" · ")
+}
+
+/** Jellyfin can report episodes left without telling us how many there are. */
+@ConsistentCopyVisibility
+data class EpisodeCounts private constructor(
+    val total: Int?,
+    val unwatched: Int?,
+) {
+    val progress: Float?
+        get() =
+            if (total != null && unwatched != null && unwatched in 1 until total) {
+                (total - unwatched).toFloat() / total
+            } else {
+                null
+            }
+
+    companion object {
+        fun of(
+            total: Int?,
+            unwatched: Int?,
+        ): EpisodeCounts? {
+            val size = total?.takeIf { it >= 0 }
+            val left = unwatched?.takeIf { it >= 0 && (size == null || it <= size) }
+            return if (size == null && left == null) null else EpisodeCounts(size, left)
+        }
+    }
 }
 
 /** Why a server has nothing on show. */

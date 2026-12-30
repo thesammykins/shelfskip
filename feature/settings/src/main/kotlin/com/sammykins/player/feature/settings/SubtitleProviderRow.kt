@@ -48,7 +48,7 @@ internal fun SubtitleProviderRow(
     PreferenceRow("Subtitle provider", name, { open = true })
     if (open) {
         val cancel = { open = false }
-        PlayerDialog(cancel) {
+        PlayerDialog(cancel, centred = true) {
             ProviderEditor(provider.address, cancel) {
                 choose(it)
                 open = false

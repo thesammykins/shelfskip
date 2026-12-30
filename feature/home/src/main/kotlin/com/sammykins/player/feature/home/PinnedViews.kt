@@ -30,13 +30,18 @@ import com.sammykins.player.plex.ShelfPage as LibraryTitles
 
 private const val SHOWN = 20
 
-/** Titles in [view], or none once this viewer can't open its library. */
-internal fun PlexShelf.titles(view: LibraryView): ReadShelf {
+/** Titles in [view], or none once this viewer can't open its library. [owner] is the server it was pinned under. */
+internal fun PlexShelf.titles(
+    view: LibraryView,
+    owner: String,
+): ReadShelf {
+    val id = view.section.from(owner).id
     val library = ShelfLibrary(this)
     var read: LibraryTitles? = null
     return { start ->
         withContext(Dispatchers.IO) {
-            val section = library.browseSections().find { it.id == view.section.id }
+            library.browseSections()
+            val section = library.section(id)
             if (section == null) {
                 emptyList<Nothing>() to null
             } else {

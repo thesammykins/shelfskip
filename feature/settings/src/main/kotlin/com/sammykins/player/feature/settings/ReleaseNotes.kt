@@ -340,7 +340,7 @@ internal fun ReleaseNotes(
     }
     dialog?.let { shown ->
         val close = { dialog = null }
-        PlayerDialog(close) { LinkDialogContent(shown, close) }
+        PlayerDialog(close, centred = shown is LinkDialog.Scan) { LinkDialogContent(shown, close) }
     }
 }
 

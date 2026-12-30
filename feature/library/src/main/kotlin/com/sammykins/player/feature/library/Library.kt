@@ -391,8 +391,7 @@ private class LibraryViewModel(
 
     /** Details can choose another library while this page waits behind it. */
     fun follow() {
-        val last = preferences.all["lastSection"]
-        (mutableState.value as? LibraryState.Browse)?.sections?.find { it.id == last }?.let(::select)
+        server.section(preferences.all["lastSection"] as? String)?.let(::select)
     }
 
     fun loadSections() {
@@ -432,7 +431,10 @@ private class LibraryViewModel(
 
     private fun openLast(sections: List<LibrarySection>) {
         val last = preferences.all["lastSection"] as? String
-        open(sections, sections.firstOrNull { it.id == last } ?: sections.first())
+        val section = server.section(last)?.takeIf { it in sections }
+        // The menu writes a pin's ID. The library picker matches the section's own.
+        if (section != null && section.id != last) preferences.edit { putString("lastSection", section.id) }
+        open(sections, section ?: sections.first())
     }
 
     /** What has answered once one server has, and the others have had a moment. A page that opens whole never shifts. */
@@ -828,6 +830,7 @@ fun LibraryRoute(
         onList = model::showAsList,
         pins = pins,
         library = library,
+        opens = { model.server.section(it)?.id ?: it },
     ) { title ->
         title.destination?.let {
             val source = shelf.server(title.source?.storageId) ?: return@let
@@ -862,11 +865,13 @@ internal fun LibraryScreen(
     pins: LibraryPins? = null,
     /** The library opened from the menu. Its item stays selected there, and its first title takes the remote. */
     library: String? = null,
+    /** The section a library on the menu opens. */
+    opens: (String) -> String = { it },
     onOpenTitle: (Title) -> Unit,
 ) {
-    val open = (state as? LibraryState.Browse)?.section?.id ?: library
+    val open = (state as? LibraryState.Browse)?.section?.id ?: library?.let(opens)
     val place =
-        if (library == null) -1 else destinations.indexOfFirst { it.library != null && it.library == open }
+        if (library == null) -1 else destinations.indexOfFirst { it.library != null && it.library?.let(opens) == open }
     var entered by rememberSaveable { mutableStateOf(library == null) }
     val titles = ((state as? LibraryState.Browse)?.page as? LibraryState.Page.Titles)?.items.orEmpty()
     var focused by remember(titles.isEmpty()) { mutableStateOf<Pair<Int, String>?>(null) }
@@ -1113,6 +1118,8 @@ internal fun LibraryScreen(
                                             modifier = Modifier.slides(slide, item.cardId),
                                             asRow = rows,
                                             rowPoster = if (list) listPoster else 75.dp,
+                                            unwatchedEpisodes = item.episodeCounts?.unwatched,
+                                            progress = item.watchProgress,
                                             subtitle =
                                                 item
                                                     .caption(

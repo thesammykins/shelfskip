@@ -1,8 +1,10 @@
 package com.sammykins.player.core.designsystem
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +33,12 @@ fun Panel(
     shape: PanelShape = PanelShape.Default,
     content: @Composable () -> Unit,
 ) {
+    if (LocalPanelHost.current) {
+        CompositionLocalProvider(LocalPanelHost provides false) {
+            Box(modifier, propagateMinConstraints = true) { content() }
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val tonal =
         when (level) {

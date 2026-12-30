@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -76,6 +79,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Precision
+import kotlin.math.roundToInt
 
 @Composable
 internal fun rememberThumbnailRequest(
@@ -278,6 +282,49 @@ fun CatalogThumbnail(
 }
 
 @Composable
+fun EpisodesLeft(
+    count: Int?,
+    modifier: Modifier = Modifier,
+) {
+    if (count == null || count <= 0) return
+    PlayerText(
+        count.toString(),
+        modifier
+            .background(Color.Black.copy(alpha = 0.82f), CircleShape)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
+            .clearAndSetSemantics {
+                contentDescription = if (count == 1) "1 episode left" else "$count episodes left"
+            },
+        style = PlayerTheme.type.readout,
+        color = Color.White,
+        maxLines = 1,
+    )
+}
+
+@Composable
+fun PosterProgress(
+    fraction: Float?,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    if (fraction == null) return
+    val inset = if (compact) 4.dp else 8.dp
+    Box(
+        modifier
+            .padding(horizontal = inset, vertical = inset)
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.76f), CircleShape),
+    ) {
+        Spacer(
+            Modifier
+                .fillMaxWidth(fraction)
+                .height(if (compact) 4.dp else 6.dp)
+                .background(PlayerTheme.colors.primary, CircleShape),
+        )
+    }
+}
+
+@Composable
 fun CatalogPoster(
     title: String,
     subtitle: String?,
@@ -292,10 +339,16 @@ fun CatalogPoster(
     rowPoster: Dp = 75.dp,
     /** For a title that can't be opened. */
     dimmed: Boolean = false,
+    unwatchedEpisodes: Int? = null,
+    progress: Float? = null,
 ) {
     val picture = if (dimmed) Modifier.alpha(0.35f) else Modifier
     val label = if (subtitle == null) title else "$title, $subtitle"
-    val target = focusModifier.fillMaxWidth().semantics { contentDescription = label }
+    val target =
+        focusModifier.fillMaxWidth().semantics {
+            contentDescription =
+                if (progress == null) label else "$label, ${(progress * 100).roundToInt().coerceIn(1, 99)}% watched"
+        }
     if (asRow) {
         val shape = RoundedCornerShape(10.dp)
         val colors = MaterialTheme.colorScheme
@@ -324,12 +377,14 @@ fun CatalogPoster(
                             .background(colors.primaryContainer),
                     ) {
                         CatalogThumbnail(url, onImage)
+                        PosterProgress(progress, Modifier.align(Alignment.BottomCenter), compact = true)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val visual = Modifier.clearAndSetSemantics {}
                         PlayerText(title, visual, style = PlayerTheme.type.label)
                         if (subtitle != null) PlayerText(subtitle, visual, style = PlayerTheme.type.caption)
                     }
+                    EpisodesLeft(unwatchedEpisodes, Modifier.align(Alignment.Top).padding(top = 4.dp, end = 6.dp))
                 }
             }
         }
@@ -353,6 +408,8 @@ fun CatalogPoster(
                     maxLines = 3,
                 )
                 CatalogThumbnail(url, onImage)
+                EpisodesLeft(unwatchedEpisodes, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                PosterProgress(progress, Modifier.align(Alignment.BottomCenter))
             }
         }
         PlayerText(

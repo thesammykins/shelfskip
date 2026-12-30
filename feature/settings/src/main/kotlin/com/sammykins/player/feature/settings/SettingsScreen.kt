@@ -63,6 +63,7 @@ import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.ProfileSetting
 import com.sammykins.player.core.designsystem.RowGroup
 import com.sammykins.player.core.designsystem.ScreenShell
+import com.sammykins.player.core.designsystem.ServerSwitches
 import com.sammykins.player.core.designsystem.ToggleRow
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WideRow
@@ -140,6 +141,10 @@ internal fun SettingsScreen(
     onClearArtwork: () -> Unit = {},
     report: ReportState = ReportState.Loading,
     onReport: (ReportAction) -> Unit = {},
+    /** The viewer's Plex servers by storage ID, and the ones turned off. */
+    servers: Map<String, String> = emptyMap(),
+    serversOff: Set<String> = emptySet(),
+    onServersOff: (Set<String>) -> Unit = {},
 ) {
     val cog = remember { FocusRequester() }
     val categories = remember { FocusRequester() }
@@ -278,14 +283,29 @@ internal fun SettingsScreen(
                             }
 
                             Category.Account -> {
+                                var choosingServers by rememberSaveable { mutableStateOf(false) }
                                 RowGroup(
                                     buildList {
                                         add { PreferenceRow("Switch user", userName, onSwitchUser) }
                                         if (askAtLaunch != null) {
                                             add { ToggleRow("Ask at launch", askAtLaunch, onClick = onAskAtLaunch) }
                                         }
+                                        if (servers.size > 1) {
+                                            add {
+                                                val on = servers.keys.count { it !in serversOff }
+                                                val value =
+                                                    if (on == servers.size) "All on" else "$on of ${servers.size} on"
+                                                PreferenceRow("Plex servers", value, { choosingServers = true })
+                                            }
+                                        }
                                     },
                                 )
+                                if (choosingServers) {
+                                    ServerSwitches(servers, serversOff) {
+                                        choosingServers = false
+                                        if (it != serversOff) onServersOff(it)
+                                    }
+                                }
                                 if (onParty != null) {
                                     RowGroup(
                                         buildList {

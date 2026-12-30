@@ -630,7 +630,7 @@ class PlexServer internal constructor(
                     if (shuffle) {
                         addQueryParameter("sort", "random")
                     } else if (merged || query.sort != LibrarySort.Title || query.descending) {
-                        addQueryParameter("sort", query.sort.field + if (query.descending) ":desc" else "")
+                        addQueryParameter("sort", query.order)
                     }
                     if (query.unwatched) addQueryParameter(if (shows) "unwatchedLeaves" else "unwatched", "1")
                     if (matches != null) addQueryParameter("id", matches) else query.applyFormat(this, shows)
@@ -1504,6 +1504,7 @@ class PlexServer internal constructor(
     private data class CopyIndex(
         val groups: Map<String, List<String>>,
         val identities: Map<String, List<String>>,
+        val logos: Map<String, Artwork>,
     ) {
         private val created = System.nanoTime()
 
@@ -1515,8 +1516,9 @@ class PlexServer internal constructor(
     }
 
     private val copyIndexes = ConcurrentHashMap<String, CopyIndex>()
+    private val showLogos get() = copyIndexes["show"]?.takeIf(CopyIndex::isFresh)?.logos.orEmpty()
 
-    /** Only identities, never progress or playable files. A real lookup joins the same per-kind compute. */
+    /** Only identities and show logos, never progress or playable files. A lookup joins the same per-kind compute. */
     fun prepareDetails(title: Title) {
         if (title.guid == null) return
         val kind =
@@ -1528,7 +1530,7 @@ class PlexServer internal constructor(
         copyIndexes.compute(kind) { _, existing -> existing ?: readCopyIndex(kind, firstPageOnly = true) }
     }
 
-    // Plex filters only primary GUIDs. Read secondary IDs too, without artwork, files or summaries.
+    // Plex filters only primary GUIDs. Read secondary IDs too, without files or summaries.
     private fun copyIndex(
         kind: String,
         records: List<LibraryRecord> = emptyList(),
@@ -1575,6 +1577,7 @@ class PlexServer internal constructor(
     ) {
         val id = requireNotNull(row.text("ratingKey"))
         val identities = row.identities()
+        val logo = if (row.text("type") == "show") row.logoArtwork() else null
     }
 
     private fun readCopyIndex(
@@ -1609,7 +1612,9 @@ class PlexServer internal constructor(
                 identities[copy.id] = copy.identities
             }
         }
-        return CopyIndex(groups, identities)
+        // Keep single-library shows too. An episode may carry just its grandparentRatingKey.
+        val logos = records.mapNotNull { row -> row.logo?.let { row.id to it } }.toMap()
+        return CopyIndex(groups, identities, logos)
     }
 
     private fun copies(row: JsonObject): List<String> {
@@ -1621,10 +1626,12 @@ class PlexServer internal constructor(
             }
 
             "season", "episode" -> {
-                val parent = row.text("parentRatingKey") ?: return listOf(id)
+                val parent = row.text("parentRatingKey")
+                if (parent == null && row.logoArtwork() != null) return listOf(id)
                 // Only shows with copies can have matching seasons or episodes in another library.
                 val show = if (kind == "season") parent else row.text("grandparentRatingKey")
                 if (!show.isNullOrBlank() && show !in copyIndex("show")) return listOf(id)
+                if (parent == null) return listOf(id)
                 val parentRow = metadata(parent).single()
                 val parentType = if (kind == "season") "show" else "season"
                 if (parentRow.text("type") != parentType || parentRow.text("ratingKey") != parent) return listOf(id)
@@ -1647,7 +1654,7 @@ class PlexServer internal constructor(
             .flatMap { metadata(requireNotNull(it.text("ratingKey")), true) }
             .childGroups()
             .sortedBy { it.first().text("index")?.toIntOrNull() }
-            .map { it.mergedTitle() }
+            .map { it.mergedTitle().withShowLogo(showLogos) }
 
     /** Every episode of show [id], including those that exist in only one of the matched libraries. */
     fun episodes(id: String): List<Title> =
@@ -1667,7 +1674,7 @@ class PlexServer internal constructor(
                     { it.first().text("parentIndex")?.toIntOrNull() },
                     { it.first().text("index")?.toIntOrNull() },
                 ),
-            ).map { it.mergedTitle() }
+            ).map { it.mergedTitle().withShowLogo(showLogos) }
 
     /**
      * The episode after [id] in its show: the next in its season, else the first of the next season.
@@ -1983,7 +1990,8 @@ class PlexServer internal constructor(
                     // Keep the place without guessing a finish. A failed lazy read retries on the next details call.
                     null
                 }
-            return row.details(currentCopies(row), settings)
+            val copies = currentCopies(row)
+            return row.details(copies, settings, showLogos)
         } catch (_: IllegalArgumentException) {
             // Missing fields and invalid numbers in a successful response are server failures too.
             throw IOException("Invalid Plex title metadata")

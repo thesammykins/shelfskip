@@ -53,6 +53,7 @@ import com.sammykins.player.core.designsystem.CatalogStatus
 import com.sammykins.player.core.designsystem.CatalogTheme
 import com.sammykins.player.core.designsystem.CatalogThumbnail
 import com.sammykins.player.core.designsystem.Cue
+import com.sammykins.player.core.designsystem.EpisodesLeft
 import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.PlayerBackground
 import com.sammykins.player.core.designsystem.PlayerButton
@@ -60,6 +61,7 @@ import com.sammykins.player.core.designsystem.PlayerIcon
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.PosterProgress
 import com.sammykins.player.core.designsystem.PrefetchArtwork
 import com.sammykins.player.core.designsystem.SaveDialog
 import com.sammykins.player.core.designsystem.ToolbarButton
@@ -783,6 +785,8 @@ private fun Ready(
                         focusModifier = focus,
                         onLongClick = holdMenu(item),
                         onImage = receive,
+                        unwatchedEpisodes = item.episodeCounts?.unwatched,
+                        progress = item.watchProgress,
                     )
                 }
                 if (requester != null) LaunchedEffect(Unit) { if (!placed) placed = requester.requestFocus() }
@@ -834,7 +838,10 @@ private fun QueueEntry(
     ) {
         PlayerText("$number", Modifier.widthIn(min = 20.dp), style = PlayerTheme.type.readout)
         if (url != null) {
-            Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) { CatalogThumbnail(url, receive) }
+            Box(Modifier.size(42.dp, 63.dp).clip(RoundedCornerShape(8.dp))) {
+                CatalogThumbnail(url, receive)
+                PosterProgress(title.watchProgress, Modifier.align(Alignment.BottomCenter), compact = true)
+            }
         }
         Column(Modifier.weight(1f)) {
             PlayerText(title.name, style = PlayerTheme.type.title, maxLines = 2)
@@ -856,6 +863,7 @@ private fun QueueEntry(
             val meta = listOfNotNull(title.subtitle(), duration).joinToString(" · ")
             if (meta.isNotEmpty()) PlayerText(meta, style = PlayerTheme.type.body)
         }
+        EpisodesLeft(title.episodeCounts?.unwatched)
         if (title.kind is TitleKind.Movie || title.kind is TitleKind.Episode) {
             PlayerIcon(PlayerIcons.Play, "Play")
         }

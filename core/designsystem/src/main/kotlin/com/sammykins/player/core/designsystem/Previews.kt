@@ -92,9 +92,44 @@ private fun ResultRowFocus(
         val focus = remember { FocusRequester() }
         PlayerBackground {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                CatalogPoster("After the Signal", "Movie · 2025", null, {
-                }, focusModifier = Modifier.focusRequester(focus), asRow = true)
+                CatalogPoster(
+                    "After the Signal",
+                    "2025",
+                    null,
+                    {},
+                    focusModifier = Modifier.focusRequester(focus),
+                    asRow = true,
+                    rowPoster = listPoster,
+                    unwatchedEpisodes = 38,
+                    progress = 0.6f,
+                )
                 CatalogPoster("Signal Fire", "Movie · 2023", null, {}, asRow = true)
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+@Preview(widthDp = 320, heightDp = 310)
+@Composable
+private fun LibraryPosterFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) {
+    PlayerTheme(look.profile, panelTheme = look.theme) {
+        val focus = remember { FocusRequester() }
+        PlayerBackground {
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CatalogPoster(
+                    "Quiet Hours",
+                    "2025",
+                    null,
+                    {},
+                    Modifier.weight(1f),
+                    focusModifier = Modifier.focusRequester(focus),
+                    unwatchedEpisodes = 4,
+                    progress = 0.6f,
+                )
+                CatalogPoster("Night Current", "2024", null, {}, Modifier.weight(1f), unwatchedEpisodes = 138)
             }
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -207,6 +242,29 @@ private fun LongLanguage() =
     DialogPreview {
         val language = "Chinese (Traditional, Hong Kong)"
         ChoiceMenu("Subtitle language", listOf(language, "English", "Portuguese (Brazil)"), language, { it }) {}
+    }
+
+/** The surface a pop-up slides in on, where it comes to rest. */
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun CornerFocus(
+    @PreviewParameter(LookProvider::class) look: PreviewLook,
+) = PlayerTheme(look.profile, panelTheme = look.theme) { CornerScene() }
+
+@Preview(widthDp = 840, heightDp = 870)
+@Preview(widthDp = 840, heightDp = 870, fontScale = 2f)
+@Composable
+private fun CornerTouch() = PlayerTheme(input = Input.Touch) { CornerScene() }
+
+@Composable
+private fun CornerScene() =
+    PlayerBackground {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+            PopoverPanel(sheet = false) {
+                val sorts = listOf("Title", "Added", "Released", "Rating")
+                ChoiceMenu("Sort by", sorts, "Added", { it }) {}
+            }
+        }
     }
 
 @Composable

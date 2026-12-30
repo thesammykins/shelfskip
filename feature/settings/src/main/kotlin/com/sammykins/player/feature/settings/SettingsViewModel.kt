@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
@@ -277,13 +278,19 @@ fun SettingsRoute(
     trailers: Boolean = false,
     /** Its player has no swipes for levels and never asks whether anyone is watching. */
     quest: Boolean = false,
+    servers: Map<String, String> = emptyMap(),
+    serversOff: Set<String> = emptySet(),
+    onServersOff: (Set<String>) -> Unit = {},
 ) {
     val context = LocalContext.current
     val model =
         viewModel(key = serverId) {
             SettingsViewModel(settings, LanguagePreferences(context, serverId), onDownloadNetworkChange, artwork)
         }
-    val values by model.values.collectAsStateWithLifecycle()
+    val loaded by model.values.collectAsStateWithLifecycle()
+    // Turning off the server in use brings a new model. Its values are the same, so keep the page on screen.
+    var values by remember { mutableStateOf(loaded) }
+    if (loaded != null) values = loaded
     LaunchedEffect(model) { model.loadReport(context) }
     val detected: DisplayProfile = ProfileSetting.Automatic.resolve(rememberAttachedDisplay())
     SettingsScreen(
@@ -324,5 +331,8 @@ fun SettingsRoute(
         onReport = { model.onReport(it, context) },
         onAirPlay = if (airPlay) model::setAirPlay else null,
         onPlayWithScreenOff = if (screenOffPlayback) model::setPlayWithScreenOff else null,
+        servers = servers,
+        serversOff = serversOff,
+        onServersOff = onServersOff,
     )
 }

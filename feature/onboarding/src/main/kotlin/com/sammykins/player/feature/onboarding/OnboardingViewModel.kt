@@ -13,7 +13,6 @@ import com.sammykins.player.plex.PlexServer
 import com.sammykins.player.plex.PlexSignInRequired
 import com.sammykins.player.plex.ServerChoice
 import com.sammykins.player.plex.ServerUnreachable
-import com.sammykins.player.plex.directory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -130,6 +129,11 @@ internal class OnboardingViewModel(
         step { connect(choice) }
     }
 
+    fun turnOff(servers: Set<String>) {
+        session.turnOff(servers, null)
+        retry()
+    }
+
     /** Runs one step of sign-in, replacing any step still running. */
     private fun step(block: suspend () -> Unit) {
         job?.cancel()
@@ -153,7 +157,15 @@ internal class OnboardingViewModel(
                     cachedHome.value = CachedHome(offlineId = offlineId)
                     val reason = if (e is PlexHttpException) "HTTP ${e.status}" else e.javaClass.simpleName
                     Log.w(TAG, "Sign-in step failed: $reason")
-                    mutableState.value = OnboardingState.Unreachable(offlineServerName())
+                    mutableState.value =
+                        OnboardingState.Unreachable(
+                            offlineServerName(),
+                            serversOff =
+                                session.directory
+                                    ?.off
+                                    .orEmpty()
+                                    .isNotEmpty(),
+                        )
                 }
             }
     }
@@ -276,11 +288,11 @@ internal class OnboardingViewModel(
     ) {
         viewer = account
         monitor("plex-discovery-start")
-        val directory = io { account.directory(session.home.memberId(selected)) }
-        session.replaceDirectory(directory)
+        val directory = io { session.openDirectory(account, selected) }
         choices = directory.choices
         monitor("plex-discovery-end")
-        val choice = choices.firstOrNull { it.identifier == preferred }
+        val turnedOff = directory.off.any { it.machine == preferred }
+        val choice = choices.firstOrNull { turnedOff || it.identifier == preferred }
         if (preferred != null && choice == null) revokeCachedHome()
         when {
             choice != null -> {

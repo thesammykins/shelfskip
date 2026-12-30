@@ -62,6 +62,9 @@ internal val LiveChannel<*>.key: String
             else -> error("Unknown channel")
         }
 
+/** Section IDs repeat across Plex servers. A bare one is [server]'s. */
+fun LibrarySection.from(server: String): LibrarySection = if (':' in id) this else copy(id = "$server:$id")
+
 internal data class HomeLayout(
     val menu: Boolean = false,
     val shelves: Map<String, Shelf> = emptyMap(),
@@ -107,6 +110,28 @@ internal data class HomeLayout(
         val rest = views.filterNot { it.id == view.id }
         if (rest.size < views.size) return copy(views = rest, order = order - view.id, shelves = shelves - view.id)
         return copy(views = views + view, order = placed(view.id))
+    }
+
+    /**
+     * [view] as its pin is saved, naming the [server] it was seen on. Older pins have a bare section ID, which belongs
+     * to [owner], the server this layout is for.
+     */
+    fun saved(
+        view: LibraryView,
+        server: String,
+        owner: String,
+    ): LibraryView {
+        val full = view.copy(section = view.section.from(server))
+        return views.find { it.copy(section = it.section.from(owner)).id == full.id } ?: full
+    }
+
+    fun saved(
+        library: LibrarySection,
+        server: String,
+        owner: String,
+    ): LibrarySection {
+        val full = library.from(server)
+        return libraries.find { it.from(owner).id == full.id } ?: full
     }
 
     fun toggled(library: LibrarySection): HomeLayout {
@@ -313,6 +338,17 @@ class HomePreferences internal constructor(
     fun isOnMenu(library: LibrarySection) = libraries.any { it.id == library.id }
 
     fun toggleOnMenu(library: LibrarySection) = update(layout.toggled(library))
+
+    /** [view] as its pin is saved when Library shows only [server]. */
+    fun saved(
+        view: LibraryView,
+        server: String,
+    ) = layout.saved(view, server, storageId)
+
+    fun saved(
+        library: LibrarySection,
+        server: String,
+    ) = layout.saved(library, server, storageId)
 
     fun moveUp(library: LibrarySection) = update(layout.raised(library.id))
 

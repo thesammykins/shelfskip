@@ -130,7 +130,7 @@ fun ShelfRoute(
         remember(plex, shelf.id) {
             preferences.layout.views
                 .find { it.id == shelf.id }
-                ?.let { return@remember plex.titles(it) }
+                ?.let { return@remember plex.titles(it, preferences.storageId) }
             val listing = PlexHubListing(plex, shelf.id)
             val read: ReadShelf = { start ->
                 if (shelf.id == WATCHLIST) {

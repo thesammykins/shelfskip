@@ -20,6 +20,7 @@ fun Map<Int, List<Title>>.seasons(show: Title): List<Title> =
             0,
             0,
             TitleKind.Season(show.name, number, show.id),
+            logo = show.logo,
             watched = episodes.all { it.watched },
         )
     }

@@ -55,6 +55,8 @@ Downloads groups matching Jellyfin series across libraries. Older Plex downloads
 
 On Android, [browse several Plex servers together](docs/android.md#several-plex-servers) in Home, Library and Search. Choose **All servers** or filter to one. Each copy keeps its own place.
 
+**In the next Android update:** [turn off a Plex server](docs/android.md#turn-a-plex-server-off-unreleased) for your profile without losing completed downloads. [Library](docs/android.md#library-progress-unreleased) shows how many episodes you have left and how far you’ve watched.
+
 In **Settings → Appearance → [Home shelves](docs/android.md#home-shelves)**, you can drag rows into order, hide them, choose wide cards or posters and add Watchlist to the menu. On Jellyfin, you can also choose what each library shows first. On supported displays, **Appearance** also lets you switch between **Grain** and **Frosted** poster backgrounds.
 
 **Suggested for you** on Home lists titles your server relates to what you last played. In Library, you can [play or shuffle a whole library and pin a filtered view to Home](docs/android.md#library). On TV, tablets and open foldables, you can pin a library to the menu too. You can also [make and change playlists and collections](docs/android.md#playlists-and-collections).

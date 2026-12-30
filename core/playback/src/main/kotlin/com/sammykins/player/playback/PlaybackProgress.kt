@@ -125,13 +125,25 @@ class PlaybackProgress(
         synchronized(LOCK) {
             val key = "$prefix$titleId"
             val local = pending(key) ?: return null
-            if (local.guid != remote.guid || newer(key, remote, local.at)) return null
+            if (local.guid != remote.guid) return null
+            if (newer(key, remote, local.at)) {
+                // Plex may have counted our finish before we could send the later rewatch.
+                val target = store.getLong("$key$TARGET", -1)
+                if (jellyfin || target <= 0 || conflictsWithFinish(key, remote, target)) return null
+            }
             if (local.position == WATCHED) {
                 Unsent.Watched(local.at, finishes(key))
             } else {
                 Unsent.Position(local.position.coerceAtLeast(0), local.at)
             }
         }
+
+    private fun conflictsWithFinish(
+        key: String,
+        remote: RemoteProgress,
+        target: Long,
+    ) = remote.offsetMs != 0L || remote.playCount.toLong() != target ||
+        (remote.lastViewedAtMs ?: 0) > store.getLong("$key$ATTEMPT", -1)
 
     private fun newer(
         key: String,
@@ -400,11 +412,7 @@ class PlaybackProgress(
                     ) {
                         return null
                     }
-                } else if (newer && (
-                        remote.offsetMs != 0L || remote.playCount.toLong() != target ||
-                            (remote.lastViewedAtMs ?: 0) > store.getLong("$key$ATTEMPT", -1)
-                    )
-                ) {
+                } else if (newer && conflictsWithFinish(key, remote, target)) {
                     break
                 }
                 synchronized(LOCK) {

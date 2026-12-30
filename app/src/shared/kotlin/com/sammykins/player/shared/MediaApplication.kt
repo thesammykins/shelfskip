@@ -137,9 +137,14 @@ abstract class MediaApplication :
     }
 
     /** This box's Plex sign-in, shared by the activity and download jobs. */
-    val session: PlexSession by lazy { PlexSession(this, onSignOut = ::onSignOut) }
+    val session: PlexSession by lazy { PlexSession(this, onSignOut = ::onSignOut, onServerOff = ::pauseDownloads) }
 
     protected abstract fun onSignOut()
+
+    private fun pauseDownloads(storageId: String) {
+        val downloads = downloads(storageId)
+        CoroutineScope(Dispatchers.IO).launch { downloads.pauseAll() }
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -15,19 +15,47 @@ import kotlin.time.Duration
 
 /** One authenticated viewer's resource listing. A new listing or viewer retires the old routes. */
 class PlexDirectory internal constructor(
-    val choices: List<ServerChoice>,
+    private val granted: List<ServerChoice>,
     private val member: String?,
+    off: Set<PlexScope>,
 ) {
     private val latest = mutableMapOf<PlexScope, Discovery>()
     private val pending = mutableMapOf<PlexScope, Any>()
     private var closed = false
-    private val labels = choices.associate { scope(it) to it.name }.serverLabels()
-    private val mutableListing = MutableStateFlow(PlexListing(labels, emptyMap()))
+
+    /** Every server this viewer can use, on or off. A name keeps its number when another server is turned off. */
+    val names: Map<PlexScope, String> = granted.associate { scope(it) to it.name }.serverLabels()
+
+    /** Servers the viewer turned off. Never contact one. */
+    @Volatile
+    var off: Set<PlexScope> = usable(off)
+        private set
+    private val mutableListing = MutableStateFlow(PlexListing(names - this.off, emptyMap()))
     val listing = mutableListing.asStateFlow()
 
+    /** The servers that are on. */
+    val choices: List<ServerChoice> get() = granted.filter { scope(it) !in off }
+
     fun scope(choice: ServerChoice): PlexScope {
-        require(choice in choices)
+        require(choice in granted)
         return PlexScope(choice.identifier, member)
+    }
+
+    // One server always stays on, even when the account loses the others.
+    private fun usable(off: Set<PlexScope>) = off.intersect(names.keys).takeIf { it.size < names.size }.orEmpty()
+
+    /** Retires the routes of [servers] at once, and drops any check still under way. */
+    @Synchronized
+    fun turnOff(servers: Set<PlexScope>) {
+        if (closed) return
+        off = usable(servers)
+        pending -= off
+        latest -= off
+        publish()
+    }
+
+    private fun publish() {
+        mutableListing.value = PlexListing(names - off, latest.toMap())
     }
 
     /** Only resolve a published route. Never switch viewer or use the preferred machine as a fallback. */
@@ -56,7 +84,7 @@ class PlexDirectory internal constructor(
         if (server(scope) !== server) return
         pending.remove(scope)
         latest[scope] = Discovery.Unavailable(scope, cause)
-        mutableListing.value = PlexListing(labels, latest.toMap())
+        publish()
     }
 
     inner class PlexListing internal constructor(
@@ -137,7 +165,7 @@ class PlexDirectory internal constructor(
         val attempt = Any()
         val previous =
             synchronized(this) {
-                if (closed) return null
+                if (closed || scope in off) return null
                 pending[scope] = attempt
                 server(scope)
             }
@@ -165,12 +193,13 @@ class PlexDirectory internal constructor(
         return synchronized(this) {
             // A slower success must not undo a newer denial or a viewer change.
             if (!pending.remove(scope, attempt)) return null
-            if (latest.put(scope, result) != result) {
-                mutableListing.value = PlexListing(labels, latest.toMap())
-            }
+            if (latest.put(scope, result) != result) publish()
             result
         }
     }
 }
 
-fun PlexAccount.directory(member: String?): PlexDirectory = PlexDirectory(servers(), member)
+fun PlexAccount.directory(
+    member: String?,
+    off: Set<PlexScope> = emptySet(),
+): PlexDirectory = PlexDirectory(servers(), member, off)

@@ -138,6 +138,17 @@ private fun OnboardingUnreachableGlassesPreview() =
 @Composable
 private fun OnboardingUnreachableFirstServerPreview() = OnboardingPreview(OnboardingState.Unreachable(null))
 
+private val serversOff = OnboardingState.Unreachable("Living room", serversOff = true)
+
+@Preview(device = "id:tv_1080p")
+@Composable
+private fun OnboardingServersOffPreview() = OnboardingPreview(serversOff)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Preview(widthDp = 320, heightDp = 480, fontScale = 1.6f)
+@Composable
+private fun OnboardingServersOffPhonePreview() = OnboardingPreview(serversOff, input = Input.Touch)
+
 private val relink = OnboardingState.SignInRequired(canOpenDownloads = true)
 
 @Preview(device = "id:tv_1080p")

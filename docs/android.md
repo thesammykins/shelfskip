@@ -2,6 +2,20 @@
 
 These steps cover [Android 0.1.588](https://github.com/thesammykins/shelfskip/releases/tag/build-588). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
+## Turn a Plex server off (unreleased)
+
+If you have several Plex servers, open **More → Settings → Account → Plex servers**. Leave at least one on. Close the list to apply your choices to Home, Library, Search and Live TV. Each viewer has their own choices on this device. Signing out resets them. New servers start on.
+
+Turning a server off stops playback from it. Shelfskip may send a few last requests, including where you stopped. Completed downloads still play. Progress waits until you turn the server back on. Unfinished downloads disappear until then and stay paused until you resume them. **All servers** doesn’t combine the download lists of all your active servers.
+
+Pins for that server disappear and come back with it. If a pin saved in 0.1.588 or earlier opens the wrong library, remove it, select the right server and pin the library again. If none of the servers you left on will answer, choose **Plex servers** on the connection screen.
+
+## Library progress (unreleased)
+
+On Plex and Jellyfin, the number in the top right of a show or season poster tells you how many episodes you have left. In list view, look on the right of the row. The bar along the bottom shows how far you’ve watched. You won’t see a bar if the server doesn’t know the total, or a number if there’s nothing left.
+
+Choose **Release date** for the newest films and shows first. **Date added** puts recent additions first, even if they came out years ago. Choose the same order again to reverse it.
+
 ## Find an episode’s season
 
 On Plex or Jellyfin, open an episode and choose **Go to series**. The show opens on that episode. Choose another season to browse its episodes. Use **Back** on your device or remote to return.

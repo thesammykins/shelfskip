@@ -68,7 +68,7 @@ fun Jellyfin.groupSize(id: String): Int {
 }
 
 private fun Jellyfin.groupItems(id: String): List<JsonObject> =
-    items("Items", "parentId" to id, "recursive" to "false", "fields" to "Overview,ProviderIds")
+    items("Items", "parentId" to id, "recursive" to "false", "fields" to "Overview,ProviderIds,RecursiveItemCount")
         .filter { it.text("Type") in videoTypes }
         .distinctBy { it.required("Id") }
         .toList()

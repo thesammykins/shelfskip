@@ -9,6 +9,7 @@ import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PreviewDestinations
 import com.sammykins.player.core.designsystem.ServerFilter
 import com.sammykins.player.model.CatalogSource
+import com.sammykins.player.model.EpisodeCounts
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySection
 import com.sammykins.player.model.LibrarySort
@@ -31,10 +32,38 @@ private val sampleTitles =
         index,
         name,
         ->
-        Title("$index", name, 0, 0, TitleKind.Movie(2024 - index), watched = index == 1)
+        Title(
+            "$index",
+            name,
+            6_000_000,
+            if (index ==
+                0
+            ) {
+                2_400_000
+            } else {
+                0
+            },
+            TitleKind.Movie(2024 - index),
+            watched = index == 1,
+        )
     }
 
 private fun browse(page: LibraryState.Page) = LibraryState.Browse(sampleSections, sampleSections.first(), page)
+
+private val shows =
+    sampleTitles
+        .mapIndexed { index, title ->
+            val left = listOf(4, 0, 38, null, 997, 1, 5)[index]
+            val total = listOf(10, 7, 38, 24, 1200, 6, null)[index]
+            title.copy(kind = TitleKind.Show(2024 - index), episodeCounts = EpisodeCounts.of(total, left))
+        }.let {
+            LibraryState.Browse(
+                sampleSections,
+                sampleSections.last(),
+                LibraryState.Page.Titles(it, LibraryState.More.End),
+                LibraryQuery(LibrarySort.Released),
+            )
+        }
 
 @Composable
 private fun LibraryPreview(
@@ -42,8 +71,13 @@ private fun LibraryPreview(
     profile: DisplayProfile = DisplayProfile.Tv,
     input: Input = Input.Remote,
     servers: ServerFilter? = null,
+    list: Boolean = false,
 ) {
-    PlayerTheme(profile = profile, input = input) {
+    PlayerTheme(
+        profile = profile,
+        input = input,
+        backButton = profile == DisplayProfile.Glasses && input == Input.Touch,
+    ) {
         LibraryScreen(
             state,
             PreviewDestinations,
@@ -55,10 +89,24 @@ private fun LibraryPreview(
             onRetry = {},
             restore = null,
             servers = servers,
+            list = list,
             onOpenTitle = {},
         )
     }
 }
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun LibraryListPreview() = LibraryPreview(shows, list = true)
+
+@Preview(widthDp = 960, heightDp = 600)
+@Composable
+private fun LibraryHeadsetPreview() = LibraryPreview(shows, DisplayProfile.Glasses, Input.Touch)
+
+@Preview(widthDp = 360, heightDp = 760)
+@Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
+@Composable
+private fun LibraryShowsPreview() = LibraryPreview(shows, input = Input.Touch)
 
 @Preview(widthDp = 320, heightDp = 640, fontScale = 2f)
 @Preview(widthDp = 390, heightDp = 820)

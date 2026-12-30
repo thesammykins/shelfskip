@@ -5,6 +5,7 @@ import com.sammykins.player.model.AudioFormat
 import com.sammykins.player.model.Chapter
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.EpisodeCounts
 import com.sammykins.player.model.MediaPart
 import com.sammykins.player.model.MediaVersion
 import com.sammykins.player.model.Sidecar
@@ -30,7 +31,7 @@ import kotlin.math.abs
 
 internal const val TICKS_PER_MS = 10_000L
 
-internal fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull
+internal fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 
 internal fun JsonObject.required(key: String) = requireNotNull(text(key)) { "Missing Jellyfin field: $key" }
 
@@ -45,12 +46,22 @@ internal fun JsonObject.positionMs(key: String): Long? =
         ?.takeIf { it >= 0 }
         ?.div(TICKS_PER_MS)
 
+internal fun JsonObject.logoArtwork(): Artwork? {
+    val own = (get("ImageTags") as? JsonObject)?.text("Logo")?.takeIf(String::isNotBlank)
+    if (own != null) return Artwork("${required("Id")}/Logo/$own")
+    val tag = text("ParentLogoImageTag")?.takeIf(String::isNotBlank) ?: return null
+    val parent = text("ParentLogoItemId")?.takeIf(String::isNotBlank) ?: text("SeriesId")?.takeIf(String::isNotBlank)
+    return parent?.let { Artwork("$it/Logo/$tag") }
+}
+
 internal fun JsonObject.title(): Title {
     val id = required("Id")
     val data = get("UserData") as? JsonObject
+    val watched = data?.text("Played") == "true"
     val duration = positionMs("RunTimeTicks") ?: 0L
     val primary = (get("ImageTags") as? JsonObject)?.text("Primary")?.let { Artwork("$id/Primary/$it") }
-    val episode = text("Type") == "Episode"
+    val type = text("Type")
+    val episode = type == "Episode"
     val series = text("SeriesId")?.takeIf(String::isNotBlank)
     val backdrop = (get("BackdropImageTags") as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull
     return Title(
@@ -59,7 +70,7 @@ internal fun JsonObject.title(): Title {
         durationMs = duration,
         offsetMs = data?.positionMs("PlaybackPositionTicks")?.coerceAtMost(duration) ?: 0L,
         kind =
-            when (text("Type")) {
+            when (type) {
                 "Series" -> {
                     TitleKind.Show(number("ProductionYear"))
                 }
@@ -101,13 +112,16 @@ internal fun JsonObject.title(): Title {
                 primary
             },
         still = primary.takeIf { episode },
-        logo =
-            (get("ImageTags") as? JsonObject)?.text("Logo")?.let { Artwork("$id/Logo/$it") }
-                ?: text("ParentLogoItemId")?.let { parent ->
-                    text("ParentLogoImageTag")?.let { Artwork("$parent/Logo/$it") }
-                },
+        logo = logoArtwork(),
         backdrop = backdrop?.let { Artwork("$id/Backdrop/$it") },
-        watched = data?.text("Played") == "true",
+        watched = watched,
+        episodeCounts =
+            if (type == "Series" || type == "Season") {
+                val left = data?.number("UnplayedItemCount")?.takeUnless { watched && it > 0 }
+                EpisodeCounts.of(number("RecursiveItemCount"), left)
+            } else {
+                null
+            },
         playCount = data?.number("PlayCount") ?: 0,
         lastViewedAtMs = data?.text("LastPlayedDate")?.let { Instant.parse(it).toEpochMilli() },
         // The viewer and server already scope this ID. Keep it identical to an episode's SeriesId.
@@ -141,8 +155,8 @@ private fun JsonObject.trickplay(): Trickplay? {
     return Trickplay(sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5])
 }
 
-internal fun JsonObject.details(): TitleDetails {
-    val title = title()
+internal fun JsonObject.details(showLogos: Map<String, Artwork>): TitleDetails {
+    val title = title().withShowLogo(showLogos)
     val trickplay = get("Trickplay") as? JsonObject
     val chapters =
         (get("Chapters") as? JsonArray)

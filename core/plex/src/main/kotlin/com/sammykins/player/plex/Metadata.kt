@@ -5,6 +5,7 @@ import com.sammykins.player.model.AudioFormat
 import com.sammykins.player.model.Chapter
 import com.sammykins.player.model.Credit
 import com.sammykins.player.model.DynamicRange
+import com.sammykins.player.model.EpisodeCounts
 import com.sammykins.player.model.Extra
 import com.sammykins.player.model.ExtraKind
 import com.sammykins.player.model.Marker
@@ -24,13 +25,13 @@ import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.model.isCommentary
 import com.sammykins.player.model.mergedTitle
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.security.MessageDigest
 
-internal fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
+internal fun JsonObject.text(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
 
 internal fun JsonObject.rows(name: String) = get(name)?.jsonArray.orEmpty().map { it.jsonObject }
 
@@ -46,12 +47,16 @@ private fun JsonObject.artwork(vararg names: String) =
             text(name)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
         }?.let(::Artwork)
 
-/** Plex gives an episode its show's logo here. */
+/** Some servers include a show's logo on each season and episode too. */
 internal fun JsonObject.logo() = rows("Image").firstOrNull { it.text("type") == "clearLogo" }
 
+internal fun JsonObject.logoArtwork() = logo()?.artwork("url")
+
 internal fun JsonObject.title(): Title {
-    val episode = text("type") == "episode"
-    val leaves = number("leafCount") ?: 0
+    val type = text("type")
+    val episode = type == "episode"
+    val leaves = number("leafCount")?.takeIf { it >= 0 }
+    val viewed = number("viewedLeafCount")
     return Title(
         id = required("ratingKey"),
         name = required("title"),
@@ -59,7 +64,7 @@ internal fun JsonObject.title(): Title {
         durationMs = text("duration")?.toLong() ?: 0,
         offsetMs = text("viewOffset")?.toLong() ?: 0,
         kind =
-            when (text("type")) {
+            when (type) {
                 "movie" -> {
                     TitleKind.Movie(number("year"))
                 }
@@ -95,7 +100,7 @@ internal fun JsonObject.title(): Title {
 
                 // Music and photo playlists are left as Other, which no screen shows.
                 "playlist" -> {
-                    if (text("playlistType") == "video") TitleKind.Playlist(leaves) else TitleKind.Other
+                    if (text("playlistType") == "video") TitleKind.Playlist(leaves ?: 0) else TitleKind.Other
                 }
 
                 else -> {
@@ -107,8 +112,14 @@ internal fun JsonObject.title(): Title {
         poster = if (episode) artwork("grandparentThumb", "parentThumb") else artwork("thumb", "composite"),
         backdrop = if (episode) artwork("grandparentArt", "art") else artwork("art"),
         still = if (episode) artwork("thumb") else null,
-        logo = logo()?.artwork("url"),
-        watched = if (leaves > 0) number("viewedLeafCount") == leaves else (number("viewCount") ?: 0) > 0,
+        logo = logoArtwork(),
+        watched = if (leaves != null && leaves > 0) viewed == leaves else (number("viewCount") ?: 0) > 0,
+        episodeCounts =
+            if (leaves != null && (type == "show" || type == "season")) {
+                EpisodeCounts.of(leaves, viewed?.takeIf { it in 0..leaves }?.let { leaves - it })
+            } else {
+                null
+            },
         playCount = number("viewCount") ?: 0,
         lastViewedAtMs = text("lastViewedAt")?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000),
     )
@@ -136,10 +147,11 @@ internal fun JsonObject.extra() =
 internal fun JsonObject.details(
     copies: List<JsonObject>,
     completion: VideoCompletion?,
+    showLogos: Map<String, Artwork> = emptyMap(),
 ): TitleDetails {
     val titles =
         copies.map { row ->
-            val title = row.title()
+            val title = row.title().withShowLogo(showLogos)
             title.copy(completionMs = completion?.position(title.durationMs, row.serverMarkers()))
         }
     return TitleDetails(

@@ -50,8 +50,12 @@ sealed interface OnboardingState {
         val canOpenDownloads: Boolean,
     ) : OnboardingState
 
-    /** Plex or the server did not answer. [server] names the saved server, if there is one. */
+    /**
+     * Plex or the server did not answer. [server] names the saved server, if there is one. [serversOff] means the
+     * viewer turned off others that could stand in.
+     */
     data class Unreachable(
         val server: String?,
+        val serversOff: Boolean = false,
     ) : OnboardingState
 }

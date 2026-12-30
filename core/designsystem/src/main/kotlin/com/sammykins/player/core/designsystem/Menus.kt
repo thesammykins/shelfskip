@@ -2,7 +2,6 @@
 
 package com.sammykins.player.core.designsystem
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,12 +11,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,10 +44,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
@@ -77,7 +81,7 @@ fun Popover(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    BoxWithConstraints(modifier.popoverSize()) {
+    BoxWithConstraints(modifier.popoverSize(), propagateMinConstraints = true) {
         // Scale controls, spacing and type together, independently of the user's text size.
         val scale = if (touch()) 1f else (maxWidth / 672.dp).coerceIn(0.9f, 1.25f)
         val base = LocalDensity.current
@@ -142,12 +146,60 @@ fun PopoverActions(
     }
 }
 
-/** Dialogs have a separate Android view and focus manager, but share the activity's voice. */
+/** True where a corner or sheet already draws the surface, so the first panel inside it draws none. */
+internal val LocalPanelHost = compositionLocalOf { false }
+
+/** A pop-up's surface in a bottom corner, or its contents across a phone's sheet. */
+@Composable
+internal fun PopoverPanel(
+    sheet: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val profile = LocalDisplayProfile.current
+    val isTouch = touch()
+    val hosted = @Composable {
+        CompositionLocalProvider(
+            LocalPanelHost provides true,
+            LocalPopover provides true,
+            LocalRowShape provides null,
+            content = content,
+        )
+    }
+    when {
+        sheet -> {
+            Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { hosted() }
+        }
+
+        isTouch -> {
+            Panel(Modifier.widthIn(min = 380.dp, max = 640.dp), content = hosted)
+        }
+
+        // The surface reaches the screen's edge. Its contents keep to the safe margins, counting their own 24 dp.
+        else -> {
+            Panel(Modifier.widthIn(min = 380.dp)) {
+                Box(
+                    Modifier.padding(end = profile.safeHorizontal - 24.dp, bottom = profile.safeVertical - 24.dp),
+                    propagateMinConstraints = true,
+                ) { Popover(content = hosted) }
+            }
+        }
+    }
+}
+
+/**
+ * A question or a list of values, in the bottom corner or a phone's sheet. One the viewer types in or scans is
+ * [centred]. Dialogs have a separate Android view and focus manager, but share the activity's voice.
+ */
 @Composable
 fun PlayerDialog(
     onDismissRequest: (() -> Unit)?,
+    centred: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    if (!centred) {
+        CornerWindow(onDismissRequest) { sheet -> PopoverPanel(sheet, content) }
+        return
+    }
     val feedback = PlayerTheme.feedback
     val dismiss = {
         if (onDismissRequest != null) {
@@ -155,17 +207,18 @@ fun PlayerDialog(
             onDismissRequest()
         }
     }
+    val isTouch = touch()
+    val page = LocalView.current
     Dialog(
         onDismissRequest = dismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = !isTouch),
     ) {
+        if (isTouch) KeepBarsHidden(page)
         FeedbackWindow {
-            Box(contentAlignment = Alignment.Center) {
-                // The safe margins are inside the dialog window, outside the panel.
-                if (touch() && onDismissRequest != null) {
-                    Box(Modifier.matchParentSize().pointerInput(dismiss) { detectTapGestures { dismiss() } })
-                }
-                Popover(content = content)
+            // Fills a touch screen, because Compose closes a smaller window on any drag that ends outside it.
+            Box(if (isTouch) Modifier.fillMaxSize() else Modifier, contentAlignment = Alignment.Center) {
+                if (isTouch) Box(Modifier.matchParentSize().closeOnTap(dismiss) { dismiss() })
+                Popover(if (isTouch) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier, content)
             }
         }
     }

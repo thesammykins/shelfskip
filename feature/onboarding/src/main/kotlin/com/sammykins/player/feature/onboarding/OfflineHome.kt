@@ -27,6 +27,11 @@ internal class OfflineHome(
         get() = store.getBoolean("ask", false)
         set(value) = store.edit { putBoolean("ask", value) }
 
+    /** The servers each viewer turned off. A storage ID names both the machine and the viewer. */
+    var off: Set<String>
+        get() = store.getStringSet("off", null).orEmpty().toSet()
+        set(value) = store.edit { putStringSet("off", value) }
+
     // Older builds set "connected" even when the installation had never shown the reveal.
     var welcomeShown: Boolean
         get() = store.getBoolean("welcomeShown", false)
@@ -153,6 +158,7 @@ internal class OfflineHome(
             remove("linked")
             remove("last")
             remove("member")
+            remove("off")
             store.all.keys
                 .filter { it.startsWith("pin:") }
                 .forEach { remove(it) }

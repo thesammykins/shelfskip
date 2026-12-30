@@ -67,31 +67,17 @@ class ShelfPage internal constructor(
                 .flatMap { (source, page) ->
                     page.records.map { "${source.server.storageId}:${it.title.id}" to it }
                 }.toMap()
-        val order =
+        val byTitle =
+            compareBy<Title, String>(String.CASE_INSENSITIVE_ORDER) { records[it.cardId]?.sortTitle ?: it.name }
+        val byField =
             when (query.sort) {
-                LibrarySort.Title -> {
-                    compareBy<Title, String>(String.CASE_INSENSITIVE_ORDER) {
-                        records[it.cardId]?.sortTitle
-                            ?: it.name
-                    }
-                }
-
-                LibrarySort.Added -> {
-                    compareBy { title: Title -> records[title.cardId]?.added }
-                }
-
-                LibrarySort.Released -> {
-                    compareBy { title: Title -> records[title.cardId]?.released }
-                }
-
-                LibrarySort.Rating -> {
-                    compareBy { title: Title -> records[title.cardId]?.rating }
-                }
-
-                LibrarySort.LastWatched -> {
-                    compareBy(Title::lastViewedAtMs)
-                }
+                LibrarySort.Title -> byTitle
+                LibrarySort.Added -> compareBy { title: Title -> records[title.cardId]?.added }
+                LibrarySort.Released -> compareBy { title: Title -> records[title.cardId]?.released }
+                LibrarySort.Rating -> compareBy { title: Title -> records[title.cardId]?.rating }
+                LibrarySort.LastWatched -> compareBy(Title::lastViewedAtMs)
             }.let { if (query.descending) it.reversed() else it }
+        val order = if (query.sort == LibrarySort.Released) byField.then(byTitle) else byField
         // Don't expose the tail of one page ahead of unseen rows on another server.
         val boundary =
             pages
@@ -159,6 +145,20 @@ class ShelfLibrary(
         withContext(Dispatchers.IO) { read(if (combined) PATIENCE else Duration.ZERO, load) }
 
     fun visibleSections(): List<LibrarySection> = combine().keys.toList()
+
+    /**
+     * The library a pin names. Its ID changes with the number of servers in use, so a machine's own section, written
+     * `storageId:key`, also finds the combined view that holds it, and a combined view finds the only server's.
+     */
+    fun section(id: String?): LibrarySection? {
+        val sections = combine()
+        return sections.keys.find { it.id == id }
+            ?: sections.entries
+                .lastOrNull { (section, held) ->
+                    (!combined && id == "all:${section.kind}") ||
+                        held.any { (source, local) -> id == "${source.server.storageId}:${local.id}" }
+                }?.key
+    }
 
     /** The servers that hold [section], among those that have listed their libraries. */
     fun holders(section: LibrarySection): Set<PlexSource> = local(section).keys
@@ -328,14 +328,12 @@ class ShelfLibrary(
         limit: Int = LIBRARY_PAGE,
     ): LibraryPage {
         // Collection and genre keys are local to PMS. Resolve the chosen label on each machine.
+        // A view pinned from several servers has only labels.
         val filters =
-            if (!combined) {
-                query.filters
-            } else {
-                query.filters.mapValues { (filter, choice) ->
-                    server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
-                        ?: return LibraryPage(emptyList(), null)
-                }
+            query.filters.mapValues { (filter, choice) ->
+                if (!combined && choice.key != choice.label) return@mapValues choice
+                server.libraryChoices(local, filter).firstOrNull { it.label == choice.label }
+                    ?: return LibraryPage(emptyList(), null)
             }
         return server.libraryPage(local, before, query.copy(filters = filters), shuffle, limit)
     }

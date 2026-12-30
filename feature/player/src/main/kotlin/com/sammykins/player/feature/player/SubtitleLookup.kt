@@ -287,7 +287,7 @@ private fun BrowserSearch(
     })
     if (scan) {
         val done = { scan = false }
-        PlayerDialog(done) { BrowserCode(url, done) }
+        PlayerDialog(done, centred = true) { BrowserCode(url, done) }
     }
 }
 

@@ -156,7 +156,8 @@ internal fun AddToGroup(
     val scope = rememberCoroutineScope()
     val adding = remember { Adding(title, editor, scope).apply { load() } }
     val state = adding.state
-    PlayerDialog({ if (state is AddState.Naming) adding.state = state.from else close() }) {
+    val naming = state is AddState.Naming
+    PlayerDialog({ if (state is AddState.Naming) adding.state = state.from else close() }, centred = naming) {
         AddPanel(
             title,
             state,

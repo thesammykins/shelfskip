@@ -233,6 +233,9 @@ class Downloads(
         }
     }
 
+    suspend fun pauseAll() =
+        pause(engine.list().filter { it.part.serverId == storageId }.mapTo(mutableSetOf()) { it.id })
+
     /** Carries on from what is on disk. Call it while the app is visible, as for [start]. */
     suspend fun resume(ids: Set<Int>) {
         queueLock.withLock { release(mine(ids).filter { it.state is DownloadState.Paused }) }

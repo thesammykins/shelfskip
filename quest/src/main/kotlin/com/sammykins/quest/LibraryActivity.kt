@@ -472,8 +472,8 @@ open class LibraryActivity : ComponentActivity() {
                         }
                     }
                     entry<Downloads> {
-                        DownloadsRoute(downloads, tabs, 3, select, { session.server(storageId).sections() }) {
-                            app.video = Video.Download(storageId, it, server)
+                        DownloadsRoute(downloads, tabs, 3, select, { session.server(storageId).sections() }) { _, id ->
+                            app.video = Video.Download(storageId, id, server)
                         }
                     }
                     if (server != null) {

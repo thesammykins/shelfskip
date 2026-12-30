@@ -72,6 +72,7 @@ import com.sammykins.player.feature.home.JellyfinHome
 import com.sammykins.player.feature.home.JellyfinShelf
 import com.sammykins.player.feature.home.ShelfRoute
 import com.sammykins.player.feature.home.WatchlistRoute
+import com.sammykins.player.feature.home.from
 import com.sammykins.player.feature.home.rememberHomePreferences
 import com.sammykins.player.feature.library.JellyfinLibrary
 import com.sammykins.player.feature.library.LibraryPicker
@@ -232,9 +233,18 @@ private fun MutableList<Pair<Any, NavDestination>>.addLiveTv(preferences: HomePr
             ),
     )
 
-/** The viewer's libraries. The menu shows them between Home and Library, wherever they are in this list. */
-private fun MutableList<Pair<Any, NavDestination>>.addLibraries(preferences: HomePreferences) =
-    preferences.libraries.forEachIndexed { index, library ->
+/**
+ * The viewer's libraries, without those of the Plex servers in [off]. The menu shows them between Home and Library,
+ * wherever they are in this list. [owner] is the Plex server they were pinned under.
+ */
+private fun MutableList<Pair<Any, NavDestination>>.addLibraries(
+    preferences: HomePreferences,
+    owner: String? = null,
+    off: List<String> = emptyList(),
+) = preferences.libraries
+    .filter { it.id.substringBefore(':') !in off }
+    .forEachIndexed { index, library ->
+        val id = if (owner == null) library.id else library.from(owner).id
         val up = ButtonAction("Move up", { preferences.moveUp(library) }, PlayerIcons.Up)
         val remove = ButtonAction("Remove from menu", { preferences.toggleOnMenu(library) }, PlayerIcons.Pin)
         val icon =
@@ -245,10 +255,19 @@ private fun MutableList<Pair<Any, NavDestination>>.addLibraries(preferences: Hom
                 SectionKind.Playlists -> PlayerIcons.List
             }
         val actions = listOfNotNull(up.takeIf { index > 0 }, remove)
-        add(Library(library.id) to NavDestination(library.name, icon, library = library.id, actions = actions))
+        add(Library(id) to NavDestination(library.name, icon, library = id, actions = actions))
     }
 
 private fun HomePreferences.pins() = LibraryPins(::isOnHome, ::toggleOnHome, ::isOnMenu, ::toggleOnMenu)
+
+/** Pins for a Library that shows [server] alone, or several servers, whose sections already name theirs. */
+private fun HomePreferences.pins(server: String) =
+    LibraryPins(
+        { isOnHome(saved(it, server)) },
+        { toggleOnHome(saved(it, server)) },
+        { isOnMenu(saved(it, server)) },
+        { toggleOnMenu(saved(it, server)) },
+    )
 
 /** Whether [tab] is already on screen. A library on the menu always opens again, on its first title. */
 private fun shows(
@@ -437,6 +456,7 @@ class MainActivity : ComponentActivity() {
                 fun openVideo(
                     route: Video,
                     source: PlexServer? = null,
+                    storage: String? = source?.storageId,
                     launch: (Intent, Long) -> Unit,
                 ) {
                     if (!separatePlayer) {
@@ -444,7 +464,7 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     // Resume from Home can set storageId and start playback before recomposition.
-                    val files = app.downloads(jellyfin?.storageId ?: source?.storageId ?: storageId)
+                    val files = app.downloads(jellyfin?.storageId ?: storage ?: storageId)
                     val request =
                         TouchPlayback(route, source, jellyfin, files, settings, qualityFor(source), headset, handoff)
                     app.playback = request
@@ -811,8 +831,8 @@ class MainActivity : ComponentActivity() {
                                             onConnect = {
                                                 downloads.refreshSeries(jellyfin::seriesLinks)
                                             },
-                                        ) {
-                                            playVideo(LocalPlayer(it))
+                                        ) { _, id ->
+                                            playVideo(LocalPlayer(id))
                                         }
                                     }
                                     jellyfinPlayers(
@@ -866,8 +886,10 @@ class MainActivity : ComponentActivity() {
                 var switchServer by retain(applied, viewerSession) { mutableStateOf<(() -> Unit)?>(null) }
                 var cached by retain(applied, viewerSession) { mutableStateOf<HomeSnapshot?>(null) }
                 val actions = remember(viewerSession) { HomeActions() }
-                val directory = session.directory?.takeIf { connected != null && it.choices.size > 1 }
-                val listing = directory?.listing?.collectAsState()?.value
+                val granted = session.directory?.takeIf { connected != null }
+                val listed = granted?.listing?.collectAsState()?.value
+                val directory = granted?.takeIf { listed != null && listed.names.size > 1 }
+                val listing = listed.takeIf { directory != null }
                 var selected by retain(directory) { mutableStateOf<PlexScope?>(null) }
                 var probes by remember(directory) { mutableIntStateOf(0) }
                 val shelf = remember(listing, selected) { listing?.shelf(selected) }
@@ -928,6 +950,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                /** Connects from the start, as after a launch. */
+                fun startAgain() {
+                    app.playback = null
+                    app.tvHome.connect(null)
+                    app.artworkServer = null
+                    connected = null
+                    picked = SystemClock.elapsedRealtime()
+                    storageId = ""
+                    userName = ""
+                    watchIntent = null
+                    viewerSession++
+                    back.clear()
+                    back.add(HomeSession(viewerSession))
+                }
+
+                fun turnOff(servers: Set<String>) {
+                    if (app.playback?.server?.storageId in servers) app.playback = null
+                    if (selected?.storageId in servers) selected = null
+                    switchServer = null
+                    val next = session.turnOff(servers, connected) ?: return startAgain()
+                    if (next !== connected) {
+                        connected = next
+                        app.artworkServer = next
+                        app.tvHome.connect(LauncherSource(next))
+                    }
+                    storageId = selected?.storageId ?: next.storageId
+                }
+
                 fun resolve(id: String?): PlexServer? = id?.let(PlexScope::read)?.let { session.directory?.server(it) }
 
                 fun cardServer(id: String?) = if (shelf == null) connected else shelf.server(id)
@@ -946,6 +996,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var playing by retain(applied, viewerSession) { mutableStateOf<PlexServer?>(null) }
+                var playingStorage by retain(applied, viewerSession) { mutableStateOf<String?>(null) }
                 // A title whose Details opens on its version picker, after the player couldn't show one.
                 var pickVersion by retain(applied, viewerSession) { mutableStateOf<Details?>(null) }
                 var advance by retain(applied, viewerSession) { mutableStateOf<Advance?>(null) }
@@ -987,10 +1038,12 @@ class MainActivity : ComponentActivity() {
                 fun play(
                     route: Video,
                     source: PlexServer? = connected,
+                    storage: String? = source?.storageId,
                 ) {
                     if (source != null && resolve(source.storageId) !== source) return
                     playing = source
-                    openVideo(route, source) { intent, id ->
+                    playingStorage = storage
+                    openVideo(route, source, storage) { intent, id ->
                         launched = id to back.last()
                         playback.launch(intent)
                     }
@@ -1099,7 +1152,9 @@ class MainActivity : ComponentActivity() {
                     setIntent(Intent(Intent.ACTION_MAIN))
                     watchIntent = null
                 }
-                val homePreferences = rememberHomePreferences(cached?.storageId ?: connected?.storageId ?: storageId)
+                val pinOwner = cached?.storageId ?: connected?.storageId ?: storageId
+                val homePreferences = rememberHomePreferences(pinOwner)
+                val offServers = remember(pinOwner, listed) { session.offServers(pinOwner) }
                 val activeParty = party?.takeIf { it.active }
                 val partyLabel = party?.label
                 val liveSources = listing?.shelf(null)?.sources?.map { it.server } ?: listOfNotNull(connected)
@@ -1111,13 +1166,14 @@ class MainActivity : ComponentActivity() {
                         homePreferences.showWatchlist,
                         homePreferences.liveTvPinned,
                         homePreferences.libraries,
+                        offServers,
                         liveTv,
                         partyLabel,
                     ) {
                         buildList {
                             for (tab in allTabs) {
                                 if (tab.first == WatchlistPage && !homePreferences.showWatchlist) continue
-                                if (tab.first == DownloadsPage) addLibraries(homePreferences)
+                                if (tab.first == DownloadsPage) addLibraries(homePreferences, pinOwner, offServers)
                                 if (tab.first == DownloadsPage && liveTv) addLiveTv(homePreferences)
                                 if (tab.first == SettingsPage && partyLabel != null) {
                                     add(PartyPage to NavDestination(partyLabel, PlayerIcons.Party))
@@ -1129,7 +1185,14 @@ class MainActivity : ComponentActivity() {
                 val catalogDestinations = remember(catalogTabs) { catalogTabs.map { it.second } }
                 val addTab: (Any) -> Unit = { key ->
                     if (key is Library) {
-                        key.section?.let { openLibraryOn(shelf ?: PlexShelf(server()), it) }
+                        key.section?.let { section ->
+                            // A filter on another server would hide this library.
+                            val hidden =
+                                selected != null && section.substringBefore(':') !in setOf("all", selected?.storageId)
+                            if (hidden) selectServer(null)
+                            val target = if (hidden) listing?.shelf(null) else shelf
+                            openLibraryOn(target ?: PlexShelf(server()), section)
+                        }
                         back.add(Library(key.section))
                     } else {
                         back.add(key)
@@ -1337,7 +1400,7 @@ class MainActivity : ComponentActivity() {
                                             } else {
                                                 null
                                             },
-                                        pins = homePreferences.pins(),
+                                        pins = homePreferences.pins(shelf?.members?.singleOrNull() ?: pinOwner),
                                         library = route.section,
                                         onWatchChange = ::setWatched,
                                     )
@@ -1393,7 +1456,8 @@ class MainActivity : ComponentActivity() {
                                         catalogTabs.indexOfTab(DownloadsPage),
                                         selectCatalogTab,
                                         checkServer = { session.server(storageId).sections() },
-                                        onPlay = { play(LocalPlayer(it), resolve(storageId)) },
+                                        off = session.offServers(storageId).map(app::downloads),
+                                        onPlay = { storage, id -> play(LocalPlayer(id), resolve(storage), storage) },
                                     )
                                 }
                                 entry<Details> { route ->
@@ -1525,7 +1589,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 players(
                                     playing,
-                                    playing?.let { app.downloads(it.storageId) } ?: downloads,
+                                    playingStorage?.let(app::downloads) ?: downloads,
                                     currentSettings,
                                     qualityFor(playing),
                                     handoff,
@@ -1569,19 +1633,12 @@ class MainActivity : ComponentActivity() {
                                             session.askAtLaunch = askAtLaunch
                                         },
                                         onSwitchUser = {
-                                            app.playback = null
                                             session.switchUser()
-                                            app.tvHome.connect(null)
-                                            app.artworkServer = null
-                                            connected = null
-                                            picked = SystemClock.elapsedRealtime()
-                                            storageId = ""
-                                            userName = ""
-                                            watchIntent = null
-                                            viewerSession++
-                                            back.clear()
-                                            back.add(HomeSession(viewerSession))
+                                            startAgain()
                                         },
+                                        servers = granted?.names.orEmpty().mapKeys { it.key.storageId },
+                                        serversOff = granted?.off.orEmpty().mapTo(mutableSetOf()) { it.storageId },
+                                        onServersOff = ::turnOff,
                                         onDownloadNetworkChange = { app.downloads(storageId).updateNetworkPolicy() },
                                         artwork = app.artwork,
                                         homeSettings = { close -> HomeSettings(homePreferences, close) },

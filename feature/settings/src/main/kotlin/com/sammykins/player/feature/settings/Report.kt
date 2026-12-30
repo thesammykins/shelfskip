@@ -120,7 +120,7 @@ internal fun ReportSection(
         PlayerText(state.text, style = PlayerTheme.type.label.copy(fontFamily = FontFamily.Monospace))
     }
     state.phonePage?.let { url ->
-        PlayerDialog({ onAction(ReportAction.HideCode) }) {
+        PlayerDialog({ onAction(ReportAction.HideCode) }, centred = true) {
             PhoneCode(url)
         }
     }

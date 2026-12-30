@@ -44,6 +44,7 @@ import okio.BufferedSink
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -664,8 +665,9 @@ class Jellyfin private constructor(
                 emptyMap()
             }
         val local = shows.copyLinks()
+        val logos = showLogos
         return cards(rows, index, paged = paged)
-            .map { (_, title) -> title }
+            .map { (_, title) -> title.withShowLogo(logos) }
             .map { title ->
                 // Search appends pages by item ID. Keep the same representative across page boundaries.
                 val first = index[title.id]?.first()
@@ -681,20 +683,23 @@ class Jellyfin private constructor(
 
     private class CopyIndex(
         val links: Map<String, List<String>>,
+        val logos: Map<String, Artwork>,
     ) {
         private val created = System.nanoTime()
         val isFresh get() = System.nanoTime() - created < 300_000_000_000L
     }
 
-    private val indexes = mutableMapOf<String, CopyIndex>()
+    private val indexes = ConcurrentHashMap<String, CopyIndex>()
+    private val showLogos get() = indexes["Series"]?.takeIf(CopyIndex::isFresh)?.logos.orEmpty()
 
     private val linkFields = setOf("Id", "ProviderIds")
 
-    // Per login, cache only the links. Never cache progress, permissions or media sources.
+    // Keep the logo tags alongside the links so opening a season never needs one request per episode.
     @Synchronized
     internal fun copyIndex(type: String): Map<String, List<String>> {
         indexes[type]?.takeIf { it.isFresh }?.let { return it.links }
         val rows = mutableListOf<JsonObject>()
+        val logos = mutableMapOf<String, Artwork>()
         optionalCopy {
             var read = 0
             do {
@@ -704,7 +709,8 @@ class Jellyfin private constructor(
                         "recursive" to "true",
                         "includeItemTypes" to type,
                         "fields" to "ProviderIds",
-                        "enableImages" to "false",
+                        "enableImages" to (type == "Series").toString(),
+                        "enableImageTypes" to "Logo".takeIf { type == "Series" },
                         "enableUserData" to "false",
                         "startIndex" to read.toString(),
                         // Most of the time goes on each request, not on its rows: 10,500 films take 2.0 s this way and 4.9 s by 500.
@@ -715,12 +721,14 @@ class Jellyfin private constructor(
                 read += batch.size
                 // Keep only what links copies, not every title's whole response.
                 for (row in batch) {
-                    if (row.text("Type") == type) rows += JsonObject(row.filterKeys(linkFields::contains))
+                    if (row.text("Type") != type) continue
+                    rows += JsonObject(row.filterKeys(linkFields::contains))
+                    if (type == "Series") row.logoArtwork()?.let { logos[row.required("Id")] = it }
                 }
             } while (read < page.required("TotalRecordCount").toInt())
         } ?: return emptyMap()
         val links = rows.copyLinks()
-        indexes[type] = CopyIndex(links)
+        indexes[type] = CopyIndex(links, logos)
         return links
     }
 
@@ -768,10 +776,11 @@ class Jellyfin private constructor(
     fun episodes(seriesId: String): List<Title> {
         val index = currentSeries(listOf(seriesId))
         val rows = episodeRows(seriesId)
-        val others = index[seriesId] ?: return rows.map { it.title() }
+        val logos = showLogos
+        val others = index[seriesId] ?: return rows.map { it.title().withShowLogo(logos) }
         return (rows + others.filter { it != seriesId }.flatMap { optionalCopy { episodeRows(it) }.orEmpty() })
             .episodeGroups(index)
-            .map { it.mergedTitle(JsonObject::title) }
+            .map { it.mergedTitle(JsonObject::title).withShowLogo(logos) }
             .sortedWith(
                 compareBy({ (it.kind as TitleKind.Episode).season }, { (it.kind as TitleKind.Episode).episode }),
             )
@@ -803,7 +812,8 @@ class Jellyfin private constructor(
     internal fun combinedDetails(item: JsonObject): TitleDetails = copies(item).combined()
 
     private fun List<JsonObject>.combined(): TitleDetails {
-        val copies = map { it.details() }
+        val logos = showLogos
+        val copies = map { it.details(logos) }
         if (copies.size == 1) return copies.single()
         return copies.first().copy(
             title = copies.mergedTitle(TitleDetails::title),
@@ -831,9 +841,14 @@ class Jellyfin private constructor(
             val links = rows.copyLinks()[id] ?: return alone
             return rows.filter { it.required("Id") in links }
         }
-        val episode = item.title().kind as? TitleKind.Episode ?: return alone
-        val show = episode.showTitleId ?: return alone
-        val season = episode.season ?: return alone
+        val title = item.title()
+        val kind = title.kind
+        // Direct season links and unnumbered episodes don't go through episode matching below.
+        val unnumbered = kind is TitleKind.Episode && kind.season == null && kind.showTitleId != null
+        if (title.logo == null && (kind is TitleKind.Season || unnumbered)) copyIndex("Series")
+        if (kind !is TitleKind.Episode) return alone
+        val show = kind.showTitleId ?: return alone
+        val season = kind.season ?: return alone
         val index = currentSeries(listOf(show))
         val shows = index[show] ?: return alone
         val candidates =

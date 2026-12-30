@@ -103,7 +103,15 @@ fun CatalogStatus(
                 contentAlignment = Alignment.Center,
             ) { Icon(icon, null, Modifier.size(44.dp), tint = colors.onSecondaryContainer) }
             PlayerText(text, style = PlayerTheme.type.headline.copy(textAlign = TextAlign.Center))
-            if (actions.isNotEmpty()) ButtonGroup(actions, Modifier.focusRequester(focus))
+            // Three buttons don't fit across a phone.
+            val rows = if (touch() && actions.size > 2) listOf(actions.take(1), actions.drop(1)) else listOf(actions)
+            if (actions.isNotEmpty()) {
+                Column(
+                    Modifier.focusRequester(focus),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) { rows.forEach { ButtonGroup(it) } }
+            }
         }
     }
     if (takeFocus && actions.isNotEmpty()) LaunchedEffect(Unit) { focus.requestFocus() }
