@@ -184,6 +184,8 @@ adb install -r quest/build/outputs/apk/debug/quest-debug.apk
 
 Use debug builds for development only. Run `./gradlew verify` to check compilation, Android lint, formatting and module boundaries.
 
+Source builds of Android and Quest now include [Shelfskip Cue](tools/cue/README.md), our typeface and icons. The [offline review example](tools/cue/example.html) includes the editor and artwork sources. These changes aren’t in the published APKs yet.
+
 ## Licence
 
 Shelfskip’s source is licensed under [GPL-3.0-or-later](LICENSE). The immersive Quest APK also includes Meta Spatial SDK 0.15.0. See the [SDK licence](quest/src/main/assets/licenses/meta-spatial-sdk/LICENSE) and [third-party notices](quest/src/main/assets/licenses/meta-spatial-sdk/notices.html). Shelfskip is an independent client and isn’t affiliated with Plex.

@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-/** Glyphs the design system draws itself. Paths are Material Symbols (Apache 2.0). */
+/** The Shelfskip mark and Cue controls. Keep spoken names here, separate from the drawings. */
 object PlayerIcons {
     internal val Shelfskip =
         ImageVector
@@ -24,404 +24,95 @@ object PlayerIcons {
                     )
                 }
             }.build()
-    val Clock =
-        icon(
-            "Time available",
-            "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16M11 6v7l5 3 1-1.7-4-2.4V6z",
-        )
-    val More =
-        icon(
-            "More",
-            "M4 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M20 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4",
-        )
-    val Back = icon("Back", "M20,12v-1H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20z")
-    val Backspace =
-        icon(
-            "Delete digit",
-            "M22 3H7.5c-.69 0-1.23.35-1.59.88L0 12l5.91 8.12c.36.53.9.88 1.59.88H22c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" +
-                "M19 15.59 17.59 17 14 13.41 10.41 17 9 15.59 12.59 12 9 8.41 10.41 7 14 10.59 17.59 7 19 8.41 15.41 12z",
-        )
-    val Chevron = icon("Open", "M10 6l6 6-6 6-1.4-1.4 4.6-4.6-4.6-4.6z")
-    val Down = icon("Jump down", "M11 4h2v12.2l5.6-5.6L20 12l-8 8-8-8 1.4-1.4 5.6 5.6z")
-    val Account = icon("Account", "M12,12a4,4 0 1,0 0,-8 4,4 0 1,0 0,8zM4,20v-2c0,-2.67 5.33,-4 8,-4s8,1.33 8,4v2z")
-    val Appearance = icon("Appearance", "M12,2a10,10 0 1,0 0,20 10,10 0 1,0 0,-20zM12,4a8,8 0 0,1 0,16z")
-    val Refresh = icon("Refresh", "M17.65,6.35A8,8 0 1,0 20,13h-2.02a6,6 0 1,1 -1.75,-5.23L13,11h7V4z")
-    val Refreshing = icon("Refreshing", "M6,2v6l4,4 -4,4v6h12v-6l-4,-4 4,-4V2zM8,4h8v3l-4,4 -4,-4zM8,17l4,-4 4,4v3H8z")
-    val Play = icon("Play", "M8,5v14l11,-7z")
-    val Back5 =
-        icon(
-            "Back 5 seconds",
-            "M12,5V1L7,6l5,5V7c3.31,0,6,2.69,6,6s-2.69,6-6,6s-6-2.69-6-6H4c0,4.42,3.58,8,8,8s8-3.58,8-8" +
-                "S16.42,5,12,5zM10.69,13.9l0.25-2.17h2.39v0.71h-1.7l-0.11,0.92c0.03-0.02,0.07-0.03,0.11-0.05" +
-                "s0.09-0.04,0.15-0.05s0.12-0.03,0.18-0.04s0.13-0.02,0.2-0.02c0.21,0,0.39,0.03,0.55,0.1" +
-                "s0.3,0.16,0.41,0.28s0.2,0.27,0.25,0.45s0.09,0.38,0.09,0.6c0,0.19-0.03,0.37-0.09,0.54" +
-                "s-0.15,0.32-0.27,0.45s-0.27,0.24-0.45,0.31s-0.39,0.12-0.64,0.12c-0.18,0-0.36-0.03-0.53-0.08" +
-                "s-0.32-0.14-0.46-0.24s-0.24-0.24-0.32-0.39s-0.13-0.33-0.13-0.53h0.84c0.02,0.18,0.08,0.32,0.19,0.41" +
-                "s0.25,0.15,0.42,0.15c0.11,0,0.2-0.02,0.27-0.06s0.14-0.1,0.18-0.17s0.08-0.15,0.11-0.25" +
-                "s0.03-0.2,0.03-0.31s-0.01-0.21-0.04-0.31s-0.07-0.17-0.13-0.24s-0.13-0.12-0.21-0.15" +
-                "s-0.19-0.05-0.3-0.05c-0.08,0-0.15,0.01-0.2,0.02s-0.11,0.03-0.15,0.05s-0.08,0.05-0.12,0.07" +
-                "s-0.07,0.06-0.1,0.09L10.69,13.9z",
-        )
-    val Back10 =
-        icon(
-            "Back 10 seconds",
-            "M11.99,5V1l-5,5l5,5V7c3.31,0,6,2.69,6,6s-2.69,6-6,6s-6-2.69-6-6h-2c0,4.42,3.58,8,8,8s8-3.58,8-8" +
-                "S16.41,5,11.99,5zM10.89,16h-0.85v-3.26l-1.01,0.31v-0.69l1.77-0.63h0.09V16z" +
-                "M15.17,14.24c0,0.32-0.03,0.6-0.1,0.82s-0.17,0.42-0.29,0.57s-0.28,0.26-0.45,0.33" +
-                "s-0.37,0.1-0.59,0.1s-0.41-0.03-0.59-0.1s-0.33-0.18-0.46-0.33s-0.23-0.34-0.3-0.57" +
-                "s-0.11-0.5-0.11-0.82V13.5c0-0.32,0.03-0.6,0.1-0.82s0.17-0.42,0.29-0.57s0.28-0.26,0.45-0.33" +
-                "s0.37-0.1,0.59-0.1s0.41,0.03,0.59,0.1c0.18,0.07,0.33,0.18,0.46,0.33s0.23,0.34,0.3,0.57" +
-                "s0.11,0.5,0.11,0.82V14.24zM14.32,13.38c0-0.19-0.01-0.35-0.04-0.48s-0.07-0.23-0.12-0.31" +
-                "s-0.11-0.14-0.19-0.17s-0.16-0.05-0.25-0.05s-0.18,0.02-0.25,0.05s-0.14,0.09-0.19,0.17" +
-                "s-0.09,0.18-0.12,0.31s-0.04,0.29-0.04,0.48v0.97c0,0.19,0.01,0.35,0.04,0.48s0.07,0.24,0.12,0.32" +
-                "s0.11,0.14,0.19,0.17s0.16,0.05,0.25,0.05s0.18-0.02,0.25-0.05s0.14-0.09,0.19-0.17" +
-                "s0.09-0.19,0.11-0.32s0.04-0.29,0.04-0.48V13.38z",
-        )
-    val Back30 =
-        icon(
-            "Back 30 seconds",
-            "M12,5V1L7,6l5,5V7c3.31,0,6,2.69,6,6s-2.69,6-6,6s-6-2.69-6-6H4c0,4.42,3.58,8,8,8s8-3.58,8-8" +
-                "S16.42,5,12,5zM9.56,13.49h0.45c0.21,0,0.37-0.05,0.48-0.16s0.16-0.25,0.16-0.43" +
-                "c0-0.08-0.01-0.15-0.04-0.22s-0.06-0.12-0.11-0.17s-0.11-0.09-0.18-0.11s-0.16-0.04-0.25-0.04" +
-                "c-0.08,0-0.15,0.01-0.22,0.03s-0.13,0.05-0.18,0.1s-0.09,0.09-0.12,0.15s-0.05,0.13-0.05,0.2H8.65" +
-                "c0-0.18,0.04-0.34,0.11-0.48s0.17-0.27,0.3-0.37s0.27-0.18,0.44-0.23s0.35-0.08,0.54-0.08" +
-                "c0.21,0,0.41,0.03,0.59,0.08s0.33,0.13,0.46,0.23s0.23,0.23,0.3,0.38s0.11,0.33,0.11,0.53" +
-                "c0,0.09-0.01,0.18-0.04,0.27s-0.07,0.17-0.13,0.25s-0.12,0.15-0.2,0.22s-0.17,0.12-0.28,0.17" +
-                "c0.24,0.09,0.42,0.21,0.54,0.39s0.18,0.38,0.18,0.61c0,0.2-0.04,0.38-0.12,0.53s-0.18,0.29-0.32,0.39" +
-                "s-0.29,0.19-0.48,0.24s-0.38,0.08-0.6,0.08c-0.18,0-0.36-0.02-0.53-0.07s-0.33-0.12-0.46-0.23" +
-                "s-0.25-0.23-0.33-0.38s-0.12-0.34-0.12-0.55h0.85c0,0.08,0.02,0.15,0.05,0.22s0.07,0.12,0.13,0.17" +
-                "s0.12,0.09,0.2,0.11s0.16,0.04,0.25,0.04c0.1,0,0.19-0.01,0.27-0.04s0.15-0.07,0.2-0.12" +
-                "s0.1-0.11,0.13-0.18s0.04-0.15,0.04-0.24c0-0.11-0.02-0.21-0.05-0.29s-0.08-0.15-0.14-0.2" +
-                "s-0.13-0.09-0.22-0.11s-0.18-0.04-0.29-0.04H9.56V13.49zM15.3,14.24c0,0.32-0.03,0.6-0.1,0.82" +
-                "s-0.17,0.42-0.29,0.57s-0.28,0.26-0.45,0.33s-0.37,0.1-0.59,0.1s-0.41-0.03-0.59-0.1" +
-                "s-0.33-0.18-0.46-0.33s-0.23-0.34-0.3-0.57s-0.11-0.5-0.11-0.82V13.5c0-0.32,0.03-0.6,0.1-0.82" +
-                "s0.17-0.42,0.29-0.57s0.28-0.26,0.45-0.33s0.37-0.1,0.59-0.1s0.41,0.03,0.59,0.1s0.33,0.18,0.46,0.33" +
-                "s0.23,0.34,0.3,0.57s0.11,0.5,0.11,0.82V14.24zM14.45,13.38c0-0.19-0.01-0.35-0.04-0.48" +
-                "c-0.03-0.13-0.07-0.23-0.12-0.31s-0.11-0.14-0.19-0.17s-0.16-0.05-0.25-0.05s-0.18,0.02-0.25,0.05" +
-                "s-0.14,0.09-0.19,0.17s-0.09,0.18-0.12,0.31s-0.04,0.29-0.04,0.48v0.97c0,0.19,0.01,0.35,0.04,0.48" +
-                "s0.07,0.24,0.12,0.32s0.11,0.14,0.19,0.17s0.16,0.05,0.25,0.05s0.18-0.02,0.25-0.05" +
-                "s0.14-0.09,0.19-0.17s0.09-0.19,0.11-0.32c0.03-0.13,0.04-0.29,0.04-0.48V13.38z",
-        )
-    val Forward5 =
-        icon(
-            "Forward 5 seconds",
-            "M18,13c0,3.31-2.69,6-6,6s-6-2.69-6-6s2.69-6,6-6v4l5-5l-5-5v4c-4.42,0-8,3.58-8,8c0,4.42,3.58,8,8,8" +
-                "c4.42,0,8-3.58,8-8H18zM12.03,15.38c-0.44,0-0.58-0.31-0.6-0.56h-0.84c0.03,0.85,0.79,1.25,1.44,1.25" +
-                "c0.93,0,1.44-0.63,1.44-1.43c0-1.33-0.97-1.44-1.3-1.44c-0.2,0-0.43,0.05-0.64,0.16l0.11-0.92h1.7" +
-                "v-0.71h-2.39l-0.25,2.17l0.67,0.17c0.13-0.13,0.28-0.23,0.57-0.23c0.4,0,0.69,0.23,0.69,0.75" +
-                "C12.62,14.64,12.65,15.38,12.03,15.38z",
-        )
-    val Forward10 =
-        icon(
-            "Forward 10 seconds",
-            "M18,13c0,3.31-2.69,6-6,6s-6-2.69-6-6s2.69-6,6-6v4l5-5l-5-5v4c-4.42,0-8,3.58-8,8c0,4.42,3.58,8,8,8" +
-                "s8-3.58,8-8H18zM10.86,15.94V11.67H10.77L9,12.3V12.99L10.01,12.68V15.94z" +
-                "M12.25,13.44v0.74c0,1.9,1.31,1.82,1.44,1.82c0.14,0,1.44,0.09,1.44-1.82v-0.74" +
-                "c0-1.9-1.31-1.82-1.44-1.82C13.55,11.62,12.25,11.53,12.25,13.44zM14.29,13.32v0.97" +
-                "c0,0.77-0.21,1.03-0.59,1.03c-0.38,0-0.6-0.26-0.6-1.03v-0.97c0-0.75,0.22-1.01,0.59-1.01" +
-                "C14.07,12.3,14.29,12.57,14.29,13.32z",
-        )
-    val Forward30 =
-        icon(
-            "Forward 30 seconds",
-            "M18,13c0,3.31-2.69,6-6,6s-6-2.69-6-6s2.69-6,6-6v4l5-5l-5-5v4c-4.42,0-8,3.58-8,8c0,4.42,3.58,8,8,8" +
-                "s8-3.58,8-8H18zM10.06,15.38c-0.29,0-0.62-0.17-0.62-0.54H8.59c0,0.97,0.9,1.23,1.45,1.23" +
-                "c0.87,0,1.51-0.46,1.51-1.25c0-0.66-0.45-0.9-0.71-1c0.11-0.05,0.65-0.32,0.65-0.92" +
-                "c0-0.21-0.05-1.22-1.44-1.22c-0.62,0-1.4,0.35-1.4,1.16h0.85c0-0.34,0.31-0.48,0.57-0.48" +
-                "c0.59,0,0.58,0.5,0.58,0.54c0,0.52-0.41,0.59-0.63,0.59H9.56v0.66h0.45c0.65,0,0.7,0.42,0.7,0.64" +
-                "C10.71,15.11,10.5,15.38,10.06,15.38zM13.85,11.68c-0.14,0-1.44-0.08-1.44,1.82v0.74" +
-                "c0,1.9,1.31,1.82,1.44,1.82c0.14,0,1.44,0.09,1.44-1.82V13.5C15.3,11.59,13.99,11.68,13.85,11.68z" +
-                "M14.45,14.35c0,0.77-0.21,1.03-0.59,1.03c-0.38,0-0.6-0.26-0.6-1.03v-0.97c0-0.75,0.22-1.01,0.59-1.01" +
-                "c0.38,0,0.6,0.26,0.6,1.01V14.35z",
-        )
-    val Brightness =
-        icon(
-            "Brightness",
-            "M20 15.31L23.31 12 20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20" +
-                "H20v-4.69zM12 18V6c3.31 0 6 2.69 6 6s-2.69 6-6 6z",
-        )
-    val Volume =
-        icon(
-            "Volume",
-            "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23" +
-                "v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z",
-        )
-    val PictureInPicture =
-        icon(
-            "Picture-in-picture",
-            "M19,11h-8v6h8v-6zM23,19V4.98C23,3.88,22.1,3,21,3H3c-1.1,0-2,0.88-2,1.98V19c0,1.1,0.9,2,2,2h18" +
-                "c1.1,0,2-0.9,2-2zM21,19.02H3V4.97h18v14.05z",
-        )
-    val Cast =
-        icon(
-            "Cast",
-            "M3 3h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7v-2h7V5H3v3H1V5a2 2 0 0 1 2-2Z" +
-                "M1 10a11 11 0 0 1 11 11h-2a9 9 0 0 0-9-9ZM1 14a7 7 0 0 1 7 7H6a5 5 0 0 0-5-5ZM1 18a3 3 0 0 1 3 3H1Z",
-        )
-    val Pause = icon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
-    val ShowPassword =
-        icon(
-            "Show password",
-            "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5z" +
-                "M12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z" +
-                "M12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z",
-        )
-    val HidePassword =
-        icon(
-            "Hide password",
-            "M12,7c2.76,0 5,2.24 5,5 0,0.65 -0.13,1.26 -0.36,1.83l2.92,2.92c1.51,-1.26 2.7,-2.89 3.43,-4.75" +
-                " -1.73,-4.39 -6,-7.5 -11,-7.5 -1.4,0 -2.74,0.25 -3.98,0.7l2.16,2.16C10.74,7.13 11.35,7 12,7z" +
-                "M2,4.27l2.28,2.28 0.46,0.46C3.08,8.3 1.78,10.02 1,12c1.73,4.39 6,7.5 11,7.5" +
-                " 1.55,0 3.03,-0.3 4.38,-0.84" +
-                "l0.42,0.42L19.73,22 21,20.73 3.27,3 2,4.27z" +
-                "M7.53,9.8l1.55,1.55c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.66 1.34,3 3,3 0.22,0 0.44,-0.03 0.65,-0.08" +
-                "l1.55,1.55c-0.67,0.33 -1.41,0.53 -2.2,0.53 -2.76,0 -5,-2.24 -5,-5 0,-0.79 0.2,-1.53 0.53,-2.2z" +
-                "M11.84,9.02l3.15,3.15 0.02,-0.16c0,-1.66 -1.34,-3 -3,-3l-0.17,0.01z",
-        )
-    val LockTouch =
-        icon(
-            "Lock touch controls",
-            "M18,8h-1V6a5,5 0 0,0 -10,0v2H6a2,2 0 0,0 -2,2v10a2,2 0 0,0 2,2h12a2,2 0 0,0 2,-2V10a2,2 0 0,0 -2,-2zM9,6a3,3 0 0,1 6,0v2H9zM12,17a2,2 0 1,1 0,-4 2,2 0 0,1 0,4z",
-        )
-    val ClosePlayer =
-        icon(
-            "Close player",
-            "M18.3,5.71L12,12l6.3,6.29-1.41,1.42L10.59,13.41 4.3,19.71l-1.42,-1.42L9.18,12l-6.3,-6.29L4.3,4.29l6.29,6.3 6.3,-6.3z",
-        )
-    val SignOut =
-        icon(
-            "Sign out",
-            "M17,7l-1.41,1.41L18.17,11H8v2h10.17l-2.58,2.58L17,17l5,-5z" +
-                "M4,5h8V3H4c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h8v-2H4V5z",
-        )
-    val Shuffle =
-        icon(
-            "Shuffle",
-            "M10.59,9.17L5.41,4 4,5.41l5.17,5.17 1.42,-1.41z" +
-                "M14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5V4h-5.5z" +
-                "M14.83,13.41l-1.41,1.41 3.13,3.13L14.5,20H20v-5.5l-2.04,2.04 -3.13,-3.13z",
-        )
-    val Check = icon("Check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
-    val Watched =
-        icon("Watched", "M12,2a10,10 0,1 0,0 20a10,10 0,1 0,0 -20M10,17l-5,-5 1.4,-1.4 3.6,3.6 7.6,-7.6 1.4,1.4z")
-    val Unwatched =
-        icon(
-            "Mark watched",
-            "M12,2a10,10 0,1 0,0 20a10,10 0,1 0,0 -20M12,4a8,8 0,1 1,0 16a8,8 0,1 1,0 -16" +
-                "M10.5,16.5L6.5,12.5 7.9,11.1 10.5,13.7 16.1,8.1 17.5,9.5z",
-        )
-    val SkipPrevious = icon("Previous chapter", "M6,6h2v12H6zM9.5,12l8.5,6V6z")
-    val SkipNext = icon("Next chapter", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")
-    val Stats = icon("Stats for nerds", "M3,20V10h4v10zM10,20V4h4v16zM17,20V13h4v7z")
-    val Subtitles =
-        icon(
-            "Subtitles",
-            "M20,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2z" +
-                "M4,12h4v2H4v-2z" +
-                "M14,18H4v-2h10v2zM20,18h-4v-2h4v2zM20,14H10v-2h10v2z",
-        )
-    val Audio = icon("Audio", "M7,18h2V6H7v12zM11,22h2V2h-2v20zM3,14h2v-4H3v4zM15,18h2V6h-2v12zM19,10v4h2v-4h-2z")
-    val Chapters =
-        icon(
-            "Chapters and info",
-            "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z",
-        )
-    val HomeOutline =
-        icon("Not on Home", "M12,5.69l5,4.5V18h-2v-6H9v6H7v-7.81l5,-4.5M12,3L2,12h3v8h6v-6h2v6h6v-8h3L12,3z")
-    val Home = icon("Home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
-    val Party =
-        icon(
-            "Watch party",
-            "M9 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8M18 6a3 3 0 1 0 0 6a3 3 0 1 0 0 -6" +
-                "M1 20v-2c0-6 16-6 16 0v2zM19 20v-2q0-3-3-4q7 0 7 4v2z",
-        )
-    val Library =
-        icon(
-            "Library",
-            "M4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 " +
-                "2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2z",
-        )
-    val List = icon("Show as a list", "M3,13h2v-2H3zM3,17h2v-2H3zM3,9h2V7H3zM7,13h14v-2H7zM7,17h14v-2H7zM7,7v2h14V7z")
-    val Grid =
-        icon(
-            "Show as posters",
-            "M3,3v8h8V3zM9,9H5V5h4zM3,13v8h8v-8zM9,19H5v-4h4zM13,3v8h8V3zM19,9h-4V5h4zM13,13v8h8v-8zM19,19h-4v-4h4z",
-        )
-    val Search =
-        icon(
-            "Search",
-            "M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 " +
-                "5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 " +
-                "5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z",
-        )
-    val Download = icon("Download", "M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z")
-    val BookmarkAdd = icon("Add to Watchlist", "M5 3h9v2H7v13l5-2 5 2v-8h2v11l-7-3-7 3zM18 1h2v3h3v2h-3v3h-2V6h-3V4h3z")
-    val LiveTv =
-        icon(
-            "Live TV",
-            "M21,6h-7.59l3.29,-3.29L16,2l-4,4 -4,-4 -0.71,0.71L10.59,6H3c-1.1,0 -2,0.89 -2,2v12c0,1.1 0.9,2 2,2h18" +
-                "c1.1,0 2,-0.9 2,-2V8c0,-1.11 -0.9,-2 -2,-2zM21,20H3V8h18v12zM9,10v8l7,-4z",
-        )
-    val Movies =
-        icon(
-            "Films",
-            "M18,4l2,4h-3l-2,-4h-2l2,4h-3l-2,-4H8l2,4H7L5,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16" +
-                "c1.1,0 2,-0.9 2,-2V4h-4z",
-        )
-    val Shows =
-        icon(
-            "TV shows",
-            "M21,3H3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h5v2h8v-2h5c1.1,0 1.99,-0.9 1.99,-2L23,5c0,-1.1 -0.9,-2 " +
-                "-2,-2zM21,17H3V5h18v12z",
-        )
-    val Up = icon("Move up", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z")
-    val Pin =
-        icon(
-            "Pinned",
-            "M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2" +
-                "h5.97v7l1,1 1,-1v-7H19v-2C17.34,12 16,10.66 16,9z",
-        )
-    val PinOutline =
-        icon(
-            "Not pinned",
-            "M14,4v5c0,1.12 0.37,2.16 1,3H9c0.65,-0.86 1,-1.9 1,-3V4h4M17,2H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5" +
-                "c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3V4h1c0.55,0 1,-0.45 1,-1" +
-                "S17.55,2 17,2z",
-        )
-    val Bookmark = icon("On Watchlist", "M5 3h14v18l-7-3-7 3z")
-    val BookmarkPending = icon("Checking Watchlist", "M5 3h14v18l-7-3-7 3zM7 5v13l5-2 5 2V5z")
-    val BookmarkError = icon("Check Watchlist again", "M5 3h14v18l-7-3-7 3zM11 6v6h2V6zM11 13v2h2v-2z")
-    val Delete = icon("Delete", "M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z")
-    val Offline =
-        icon(
-            "Offline",
-            "M19.35,10.04C18.67,6.59 15.64,4 12,4c-1.48,0 -2.85,0.43 -4.01,1.17l1.46,1.46C10.21,6.23 11.08,6 " +
-                "12,6c3.04,0 5.5,2.46 5.5,5.5v0.5H19c1.66,0 3,1.34 3,3 0,1.13 -0.64,2.11 -1.56,2.62l1.45,1.45C23.16," +
-                "18.16 24,16.68 24,15c0,-2.64 -2.05,-4.78 -4.65,-4.96zM3,5.27l2.75,2.74C2.56,8.15 0,10.77 0,14c0," +
-                "3.31 2.69,6 6,6h11.73l2,2L21,20.73 4.27,4 3,5.27zM7.73,10l8,8H6c-2.21,0 -4,-1.79 -4,-4s1.79,-4 " +
-                "4,-4h1.73z",
-        )
 
-    val Settings =
-        icon(
-            "Settings",
-            "M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 " +
-                "0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 " +
-                "-1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 " +
-                "-0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22" +
-                "L2.74,8.87" +
-                "C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58" +
-                "c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 " +
-                "1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41" +
-                "l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32" +
-                "c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 " +
-                "3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z",
-        )
+    val Clock by icon("Time available", CuePaths.CLOCK)
+    val More by icon("More", CuePaths.MORE)
+    val Back by icon("Back", CuePaths.BACK)
+    val Backspace by icon("Delete digit", CuePaths.BACKSPACE)
+    val Chevron by icon("Open", CuePaths.CHEVRON)
+    val Down by icon("Jump down", CuePaths.DOWN)
+    val Account by icon("Account", CuePaths.ACCOUNT)
+    val Appearance by icon("Appearance", CuePaths.APPEARANCE)
+    val Refresh by icon("Refresh", CuePaths.REFRESH)
+    val Refreshing by icon("Refreshing", CuePaths.REFRESHING)
+    val Play by icon("Play", CuePaths.PLAY)
+    val Back5 by icon("Back 5 seconds", CuePaths.BACK_5)
+    val Back10 by icon("Back 10 seconds", CuePaths.BACK_10)
+    val Back30 by icon("Back 30 seconds", CuePaths.BACK_30)
+    val Forward5 by icon("Forward 5 seconds", CuePaths.FORWARD_5)
+    val Forward10 by icon("Forward 10 seconds", CuePaths.FORWARD_10)
+    val Forward30 by icon("Forward 30 seconds", CuePaths.FORWARD_30)
+    val Brightness by icon("Brightness", CuePaths.BRIGHTNESS)
+    val Volume by icon("Volume", CuePaths.VOLUME)
+    val PictureInPicture by icon("Picture-in-picture", CuePaths.PICTURE_IN_PICTURE)
+    val Cast by icon("Cast", CuePaths.CAST)
+    val Pause by icon("Pause", CuePaths.PAUSE)
+    val ShowPassword by icon("Show password", CuePaths.SHOW_PASSWORD)
+    val HidePassword by icon("Hide password", CuePaths.HIDE_PASSWORD)
+    val LockTouch by icon("Lock touch controls", CuePaths.LOCK_TOUCH)
+    val ClosePlayer by icon("Close player", CuePaths.CLOSE_PLAYER)
+    val SignOut by icon("Sign out", CuePaths.SIGN_OUT)
+    val Shuffle by icon("Shuffle", CuePaths.SHUFFLE)
+    val Check by icon("Check", CuePaths.CHECK)
+    val Watched by icon("Watched", CuePaths.WATCHED)
+    val Unwatched by icon("Mark watched", CuePaths.UNWATCHED)
+    val SkipPrevious by icon("Previous chapter", CuePaths.SKIP_PREVIOUS)
+    val SkipNext by icon("Next chapter", CuePaths.SKIP_NEXT)
+    val Stats by icon("Stats for nerds", CuePaths.STATS)
+    val Subtitles by icon("Subtitles", CuePaths.SUBTITLES)
+    val Audio by icon("Audio", CuePaths.AUDIO)
+    val Chapters by icon("Chapters and info", CuePaths.CHAPTERS)
+    val HomeOutline by icon("Not on Home", CuePaths.HOME_OUTLINE)
+    val Home by icon("Home", CuePaths.HOME)
+    val Party by icon("Watch party", CuePaths.PARTY)
+    val Library by icon("Library", CuePaths.LIBRARY)
+    val List by icon("Show as a list", CuePaths.LIST)
+    val Grid by icon("Show as posters", CuePaths.GRID)
+    val Search by icon("Search", CuePaths.SEARCH)
+    val Download by icon("Download", CuePaths.DOWNLOAD)
+    val BookmarkAdd by icon("Add to Watchlist", CuePaths.BOOKMARK_ADD)
+    val LiveTv by icon("Live TV", CuePaths.LIVE_TV)
+    val Movies by icon("Films", CuePaths.MOVIES)
+    val Shows by icon("TV shows", CuePaths.SHOWS)
+    val Up by icon("Move up", CuePaths.UP)
+    val Pin by icon("Pinned", CuePaths.PIN)
+    val PinOutline by icon("Not pinned", CuePaths.PIN_OUTLINE)
+    val Bookmark by icon("On Watchlist", CuePaths.BOOKMARK)
+    val BookmarkPending by icon("Checking Watchlist", CuePaths.BOOKMARK_PENDING)
+    val BookmarkError by icon("Check Watchlist again", CuePaths.BOOKMARK_ERROR)
+    val Delete by icon("Delete", CuePaths.DELETE)
+    val Offline by icon("Offline", CuePaths.OFFLINE)
+    val Settings by icon("Settings", CuePaths.SETTINGS)
+    val Info by icon("More info", CuePaths.INFO)
+    val Mic by icon("Voice search", CuePaths.MIC)
+    val DownloadDone by icon("Downloaded", CuePaths.DOWNLOAD_DONE)
+    val StartOver by icon("Start over", CuePaths.START_OVER)
+    val Star by icon("Star", CuePaths.STAR)
+    val StarHalf by icon("Half star", CuePaths.STAR_HALF)
+    val StarOutline by icon("Empty star", CuePaths.STAR_OUTLINE)
+    val Versions by icon("Play Version", CuePaths.VERSIONS)
+    val Genre by icon("Genre", CuePaths.GENRE)
+    val Add by icon("Add", CuePaths.ADD)
+    val Edit by icon("Edit", CuePaths.EDIT)
+    val Handle by icon("Move", CuePaths.HANDLE)
+    val UpDown by icon("Moving", CuePaths.UP_DOWN)
+    val Undo by icon("Undo", CuePaths.UNDO)
+    val Wide by icon("Wide", CuePaths.WIDE)
+    val Poster by icon("Posters", CuePaths.POSTER)
+    val Released by icon("Recently released", CuePaths.RELEASED)
+    val NotWatched by icon("Unwatched", CuePaths.NOT_WATCHED)
+    val Alphabet by icon("A–Z", CuePaths.ALPHABET)
 
-    val Info =
-        symbol(
-            "More info",
-            "M440-280h80v-240h-80v240Zm40-320q17 0 28.5-11.5T520-640q0-17-11.5-28.5T480-680q-17 0-28.5 " +
-                "11.5T440-640q0 17 11.5 28.5T480-600Zm0 520q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 " +
-                "31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 " +
-                "156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 " +
-                "93t-93 227q0 134 93 227t227 93Zm0-320Z",
-        )
-    val Mic =
-        symbol(
-            "Voice search",
-            "M480-400q-50 0-85-35t-35-85v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q0 50-35 85t-85 35Zm-40 " +
-                "280v-123q-104-14-172-93t-68-184h80q0 83 58.5 141.5T480-320q83 0 141.5-58.5T680-520h80q0 105-68 " +
-                "184t-172 93v123h-80Z",
-        )
-    val DownloadDone =
-        symbol("Downloaded", "M382-320 155-547l57-57 170 170 366-366 57 57-423 423ZM200-160v-80h560v80H200Z")
-    val StartOver =
-        icon(
-            "Start over",
-            "M12,5V1L7,6l5,5V7c3.31,0 6,2.69 6,6s-2.69,6 -6,6 -6,-2.69 -6,-6H4c0,4.42 3.58,8 8,8s8,-3.58 8,-8 -3.58,-8 -8,-8z",
-        )
-    val Star =
-        icon("Star", "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z")
-    val StarHalf =
-        icon(
-            "Half star",
-            "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24z" +
-                "M12,15.4V6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z",
-        )
-    val StarOutline =
-        icon(
-            "Empty star",
-            "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24z" +
-                "M12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z",
-        )
-    val Versions =
-        icon(
-            "Play Version",
-            "M11.99,18.54l-7.37,-5.73L3,14.07l9,7 9,-7 -1.63,-1.27 -7.38,5.74zM12,16l7.36,-5.73L21,9l-9,-7 -9,7 1.63,1.27L12,16z",
-        )
-    val Genre =
-        icon(
-            "Genre",
-            "M17.63,5.84C17.27,5.33 16.67,5 16,5L5,5.01C3.9,5.01 3,5.9 3,7v10c0,1.1 0.9,1.99 2,1.99L16,19c0.67,0 1.27,-0.33 1.63,-0.84L22,12l-4.37,-6.16z",
-        )
-    val Add = icon("Add", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
-    val Edit =
-        icon(
-            "Edit",
-            "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z",
-        )
-    val Handle =
-        icon(
-            "Move",
-            "M9 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M15 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M9 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4" +
-                "M15 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M9 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4M15 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4",
-        )
-    val UpDown = icon("Moving", "M13,6.99h3L12,3 8,6.99h3v10.02H8L12,21l4,-3.99h-3z")
-    val Undo =
-        icon(
-            "Undo",
-            "M12.5,8c-2.65,0 -5.05,0.99 -6.9,2.6L2,7v9h9l-3.62,-3.62c1.39,-1.16 3.16,-1.88 5.12,-1.88 " +
-                "3.54,0 6.55,2.31 7.6,5.5l2.37,-0.78C21.08,11.03 17.15,8 12.5,8z",
-        )
-    val Wide =
-        icon(
-            "Wide",
-            "M19,6H5c-1.1,0 -2,0.9 -2,2v8c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2zM19,16H5V8h14v8z",
-        )
-    val Poster =
-        icon(
-            "Posters",
-            "M17,3H7c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM17,19H7V5h10v14z",
-        )
-    val Released =
-        icon(
-            "Recently released",
-            "M19,4h-1V2h-2v2H8V2H6v2H5C3.89,4 3,4.9 3,6v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6" +
-                "C21,4.9 20.1,4 19,4zM19,20H5V10h14V20zM19,8H5V6h14V8z",
-        )
-    val NotWatched =
-        icon(
-            "Unwatched",
-            "M12,2a10,10 0 1,0 0,20a10,10 0 1,0 0,-20M12,4a8,8 0 1,1 0,16a8,8 0 1,1 0,-16" +
-                "M12,8a4,4 0 1,0 0,8a4,4 0 1,0 0,-8",
-        )
-    val Alphabet =
-        icon(
-            "A–Z",
-            "M14.94,4.66h-4.72l2.36,-2.36zM10.25,19.37h4.66l-2.33,2.33zM6.1,6.27L1.6,17.73h1.84l0.92,-2.45h5.11" +
-                "l0.92,2.45h1.84L7.74,6.27H6.1zM4.97,13.64l1.94,-5.18 1.94,5.18H4.97z" +
-                "M15.73,16.14h6.12v1.59h-8.53v-1.29l5.92,-8.56h-5.88v-1.6h8.3v1.26l-5.93,8.6z",
-        )
-
+    // Only parse the paths a screen needs. Controls can compare the cached vectors by identity.
     private fun icon(
         name: String,
         path: String,
-    ): ImageVector =
+    ) = lazy {
         ImageVector
             .Builder(name, 24.dp, 24.dp, 24f, 24f)
             .addPath(pathData = PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
             .build()
+    }
 }
 
 /**

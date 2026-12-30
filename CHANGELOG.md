@@ -1,5 +1,9 @@
 # Shelfskip changes
 
+## Unreleased (Android and Quest)
+
+- Both themes use [Shelfskip Cue](tools/cue/README.md) for text and controls. The digits in the clock stay the same width as the time changes. The skip arrows leave more room for the 5, 10 or 30 underneath.
+
 ## [0.1.588](https://github.com/thesammykins/shelfskip/releases/tag/build-588) (Android)
 
 **Jellyfin**

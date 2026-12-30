@@ -1,0 +1,43 @@
+<style>
+main{max-width:960px;padding:32px clamp(14px,5vw,64px) 180px}h1{font-size:clamp(40px,8vw,78px);font-weight:800;margin-bottom:5px}h2{font-weight:700;font-size:clamp(23px,4vw,33px);margin:32px 0 12px}.count{font-size:16px;color:#c3ceff}.hero{background:linear-gradient(180deg,#070b1900,#0d101a99 45%,#10121a 100%),url(ORION) center 43%/cover;display:flex;flex-direction:column;justify-content:flex-end;padding:0 clamp(13px,3vw,28px) 22px;height:clamp(245px,40vw,385px);border-radius:32px 32px 0 0}.hero .ops{margin-top:22px;gap:clamp(9px,2vw,24px)}.hero .ops svg{width:clamp(20px,5vw,33px);height:auto}.hero .ops svg:nth-child(3){color:#c1cbff}.chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));font-weight:500;line-height:1.6;font-size:26px;letter-spacing:0;text-align:center}.chars span{border-radius:12px}.cell{padding:8px 2px;border-radius:14px}.cell small{color:#c1c7dd}.grid{gap:15px 4px}.sample{font-size:clamp(16px,3.25vw,28px);line-height:1.45}.sample span{width:2.6em}.mix{font-size:clamp(19px,3vw,26px)}.screen{gap:10px}.screen .desk,.screen .phone{flex:1 1 285px;width:auto}.delaybox{margin:20px 0}.delaybox .delay{margin:12px 0;gap:14px;font-size:clamp(16px,3.4vw,30px)}.delaybox .delay b{font-size:inherit}.delaybox .delay svg{width:1.7em;height:1.7em}.screen .tv{width:100%}.delay .big{font-size:1.45em;font-weight:600}.delaybox .delay .minus{color:#bdc4dd}.note{font-size:14px;line-height:1.52;max-width:70ch}.delaybox p{font-family:system-ui;font-size:14px;color:#d1d5e9}.sample,.ops,.mix{padding:8px 4px;border-radius:10px}.sample,.ops,.mix,.screen,.delaybox,.cell,.chars{scroll-margin:24px 0 190px}.grid{grid-template-columns:repeat(auto-fit,minmax(92px,1fr))}
+body{color-scheme:dark}#notes{position:fixed;z-index:5;bottom:0;inset-inline:0;background:#171c2e;padding:11px max(14px,calc((100% - 800px)/2)) max(12px,env(safe-area-inset-bottom));font:14px/1.4 system-ui;color:#fafaff;box-shadow:0 -4px 24px #07091366}#notes label,#where{display:block;color:#d3d9ef;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#notes button,#notes input,#notes textarea{border:0;font:inherit;color:inherit;border-radius:14px;background:#303751;padding:10px 12px;min-width:0}#notes input{font-size:16px;flex:1}#notes input::placeholder{color:#bbc0d5}#notes button{cursor:pointer;min-height:42px}#notes button:hover{background:#3a445f}#notes .row{gap:7px}#notes button[aria-pressed=true]{background:#ffbcc2;color:#3d1113}#notes :is(#submit,#copy){margin-left:auto;background:#c3cbff;color:#161a31;font-weight:600}#notes button:disabled{opacity:.55;cursor:default}#notes .row+.row{margin-top:8px}#notes [hidden]{display:none!important}#manual{width:100%;max-height:80px}#msg{font-size:13px}#notes [data-draft]{flex:1}#where{max-width:min(75%,535px)}#notes:focus-within{background:#1b2035}#notes :focus-visible,[data-target]:focus-visible{outline:2px solid #c5d3ff;outline-offset:2px}[data-target]{scroll-margin:18px 0 181px;cursor:crosshair}[data-target].selected{outline:2px solid #ffda90;outline-offset:3px}[data-target].flag{background:#6a243f}[data-target].noted:not(.flag){background-color:#364162}.chars [data-target].selected{outline-offset:-1px}.cell.selected{outline-offset:-2px}.row.wrap{flex-wrap:nowrap}#notes #where{margin-right:auto}#notes button#undo{background:none;font-size:13px;padding:2px;min-height:24px}#proofRefs{font:13px/1.45 system-ui;color:#bdc4dd;margin:24px 0 12px}#notes #msg:not(:empty){margin-top:8px;display:block}.heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}#intro{margin:0 0 8px;color:#c3cbe2;font-family:system-ui;font-size:13px}
+@media(hover:hover){[data-target]:hover:not(.selected){outline:1px solid #bfcaff;outline-offset:2px}}
+@media(max-width:500px){main{padding-top:12px}.hero .ops{gap:11px}.hero{padding-bottom:16px}.screen .desk,.screen .phone{width:100%}.sample{font-size:clamp(13px,4.15vw,18px)}.delaybox{padding:16px}.hero .ops svg{width:5.1vw}.grid{grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}#notes .row button{font-size:13px;padding:9px}#notes .row{gap:5px}.chars{grid-template-columns:repeat(auto-fill,minmax(38px,1fr))}}
+</style>
+<aside id="notes" aria-label="Feedback on generated artwork">
+ <div class="heading"><label for="note" id="where">Tap any drawing to annotate it</label><button id="undo" hidden>Clear this note</button></div>
+ <div class="row wrap"><input type="text" id="note" maxlength="200" placeholder="Add a note" autocomplete="off"><button id="flag" aria-pressed="false">Needs changes</button><button id="submit" disabled>Submit</button><button id="copy" hidden>Copy</button></div>
+ <span id="msg" role="status"></span><textarea id="manual" readonly hidden aria-label="Copy feedback"></textarea>
+</aside>
+<script>
+{
+const $=id=>document.getElementById(id),note=$('note'),flag=$('flag'),all=new Map();let active=null,sending=false;
+const title=()=>active?.dataset.target||'Whole family';
+function update(){
+ const t=title(),entry=all.get(t);$('where').textContent=(active||entry?t:'Tap any drawing to annotate it')+(all.size?' · '+all.size+' noted':'');
+ $('undo').hidden=!entry;$('submit').disabled=!all.size||sending;flag.setAttribute('aria-pressed',String(!!entry?.flag));
+ if(active){active.classList.toggle('noted',!!entry);active.classList.toggle('flag',!!entry?.flag)}
+}
+function pick(el){if(sending)return;active?.classList.remove('selected');active=el;el?.classList.add('selected');note.value=all.get(title())?.note||'';update()}
+function edit(needs){
+ const t=title(),entry={flag:needs,note:note.value};const previous=all.get(t);
+ if(needs||entry.note.trim())all.set(t,entry);else all.delete(t);
+ if(message().length>3950){if(previous)all.set(t,previous);else all.delete(t);note.value=previous?.note||'';$('msg').textContent='Submit these notes before adding more.';return}
+ $('msg').textContent='';$('submit').hidden=false;$('copy').hidden=$('manual').hidden=true;update();
+}
+function message(){return ['Shelfskip Cue · artwork feedback only. Leave production and releases unchanged.',...Array.from(all,([k,v])=>`${v.flag?'Changes required':'Note'} · ${k}${v.note.trim()?': '+v.note.trim():''}`)].join('\n')}
+function mark(el,name){
+ el.dataset.target=name;el.tabIndex=0;el.setAttribute('role','button');el.setAttribute('aria-label','Annotate '+name);
+ el.onclick=()=>{pick(el);if(el.getBoundingClientRect().bottom>$('notes').getBoundingClientRect().top)el.scrollIntoView({block:'nearest'})};
+ el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(el);note.focus({preventScroll:true})}};
+}
+for(const el of document.querySelectorAll('.cell'))mark(el,'Icon: '+el.id.slice(5));
+for(const el of document.querySelectorAll('.chars span')){const ch=el.textContent;if(ch.trim())mark(el,'Glyph '+ch+' (U+'+ch.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')+')')}
+for(const el of document.querySelectorAll('.sample'))mark(el,'Weight '+el.firstElementChild.textContent);
+for(const el of document.querySelectorAll('.tv,.desk,.phone'))mark(el,({tv:'TV',desk:'Desktop',phone:'Phone'})[el.className]+' at '+Number(el.parentElement.dataset.scale)*100+'%');
+for(const [selector,label] of [['h1','Display title'],['.ops','Transport controls'],['.delaybox','Audio delay example'],['div.mix','Timecodes'],['p.mix','Fallback languages']])mark(document.querySelector(selector),label);
+note.oninput=()=>edit(!!all.get(title())?.flag);flag.onclick=()=>edit(!all.get(title())?.flag);$('undo').onclick=()=>{note.value='';edit(false);pick(null)};
+document.onkeydown=e=>{if(e.key==='Escape')pick(null)};
+/*BRIDGE*/
+}
+</script>

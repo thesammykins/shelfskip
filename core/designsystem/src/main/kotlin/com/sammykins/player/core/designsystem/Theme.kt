@@ -38,7 +38,6 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,19 +52,16 @@ import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 /** The seed used until a screen supplies a poster's colour. */
 internal val DefaultSeed = Color(0xFF5B6CB2)
 
-/** Google Sans Flex with width, roundness and slant fixed at their defaults (see GOOGLE-SANS-FLEX-OFL.txt). */
-private val GoogleSansFlex =
+private val ShelfskipCue =
     FontFamily(
-        listOf(400, 500, 600, 700, 800).map { weight ->
-            Font(
-                resId = R.font.google_sans_flex,
-                weight = FontWeight(weight),
-                variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
-            )
-        },
+        Font(R.font.shelfskip_cue_400, FontWeight.Normal),
+        Font(R.font.shelfskip_cue_500, FontWeight.Medium),
+        Font(R.font.shelfskip_cue_600, FontWeight.SemiBold),
+        Font(R.font.shelfskip_cue_700, FontWeight.Bold),
+        Font(R.font.shelfskip_cue_800, FontWeight.ExtraBold),
     )
 
-private val MaterialTypography = Typography(fontFamily = GoogleSansFlex)
+private val MaterialTypography = Typography(fontFamily = ShelfskipCue)
 
 internal val LocalDisplayProfile = staticCompositionLocalOf { DisplayProfile.Tv }
 internal val LocalLayout = staticCompositionLocalOf { Layout.Backdrop }

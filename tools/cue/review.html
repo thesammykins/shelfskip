@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en"><head>
+<!--KIT-->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shelfskip Cue · Artwork review</title>
+<style>
+/*FONTS*/
+:root{color-scheme:light dark;--fg:var(--foreground,light-dark(#191921,#f6f6fa));--fine:var(--muted-foreground,light-dark(#60606a,#bdbdc9));--wash:var(--muted,light-dark(#f0f1f5,#30303a));--base:var(--background,light-dark(#fff,#18181b));--blue:light-dark(#445793,#c4ccff);--ink:#f6f6ff;--fog:#c4c8db;--lav:#bcc7ff;--coal:#171b35;--no:light-dark(#cc2448,#ff6985);--yes:light-dark(#00805b,#40e7ac);--photo:url(ORION);--centre:url(CENTRE);--planets:url(PLANETS)}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 var(--font-sans,system-ui),sans-serif;color:var(--fg);background:var(--base)}[hidden]{display:none!important}button,input,textarea{font:inherit;color:inherit;border:0;background:none}button{cursor:pointer;touch-action:manipulation;font-weight:550}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px}button:active:not(:disabled){transform:scale(.96)}
+main{width:min(100%,496px);margin:auto;padding:0 10px 10px}.clip{overflow:clip}.ui-header,header,.row,.actions,.note,.heading,.send{display:flex;align-items:center;gap:12px}header.ui-header{height:44px;margin:0 1px 6px;gap:10px}h1.ui-title{font:600 15px/1.3 var(--font-sans,system-ui),sans-serif;margin:0 auto 0 0}#count{font-size:13px;color:var(--fine);font-variant-numeric:tabular-nums}#undo,.text{font-size:13px;padding:0 8px;height:40px;border-radius:12px;display:flex;align-items:center;gap:6px}#undo svg{width:17px;height:17px}
+#pile{position:relative;isolation:isolate;height:clamp(355px,102vw,398px);margin:8px 0 0}#pile:before,#pile:after{content:'';position:absolute;border-radius:26px;z-index:-1;inset:-6px 11px 6px;background:#787e98}#pile:before{inset:-12px 24px 12px;background:#adb0bf}#face{position:absolute;inset:0;border-radius:24px;overflow:hidden;color:var(--ink);background:#11131f var(--photo) center 35%/cover;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;container-type:inline-size;transform-origin:50% 85%}#face:active{cursor:grabbing}#face[data-scene="night"]{background-position:76% 2%}#face[data-scene="fire"]{background-image:var(--centre)}#face[data-scene="earth"]{background-image:var(--planets);background-position:50% 34%}#face:before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#0d122245 0%,#090e20e8 46%,#0a0d19 100%)}#face[data-scene="cover"]:before{background:linear-gradient(178deg,#22173014,#0b0e1c05 21%,#0b0e1cbd 50%,#0b0e1c 88%)}
+#scene{position:absolute;inset:16px 7% 54px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;font:500 16px/1.33 Cue,system-ui,sans-serif;font-synthesis:none;gap:17px;pointer-events:auto}#scene>*{max-width:100%}#scene svg{display:block;flex:none}#scene svg use{pointer-events:none}.heading{position:absolute;bottom:0;left:0;right:0;height:50px;padding:0 6%;font-weight:600;font-size:15px;color:#fff}#hint{margin-left:auto;font-size:12px;color:#d8dcf0;font-weight:500}#badge{font-weight:500;font-size:12px;margin-left:auto;color:#d8dcf0}.mark{outline:1.5px solid #aebeff;outline-offset:8px;border-radius:9px}.focus{display:flex;align-items:center;justify-content:center;color:var(--coal);background:var(--lav);border-radius:90px;padding:10px 17px;gap:9px;white-space:nowrap;font-weight:700}.title{font-size:min(12.5cqw,56px);font-weight:800;line-height:1.15}.muted{color:var(--fog)}.rail{width:100%;height:5px;border-radius:6px;background:linear-gradient(to right,var(--lav) var(--fill,36.735%),#555870 var(--fill,36.735%))}.end{margin-left:auto}.bar{width:100%;font-size:14px;font-weight:600}.bar .row{margin-top:7px}.small{font:500 12px/1.35 var(--font-sans,system-ui),sans-serif;color:var(--fog)}.feature{font-weight:700;font-size:min(8.3cqw,36px);line-height:1.25}.footer{font-size:13px;color:var(--fog);font-weight:400;line-height:1.45}.space{height:40px}.cover{justify-content:flex-end!important;padding-bottom:18px}.cover .row{gap:18px}.cover .tiny{font-size:15px;color:#f3f3ff}.cover .focus svg{width:19px;height:19px}.cover .rtime{flex:1}.cover .rail{margin-top:6px}.clockgrid{display:grid;grid-template-columns:auto auto;justify-content:space-between;font-size:min(6cqw,26px);gap:6px;align-items:center;width:100%;font-weight:600;padding:5px 2px}.clockgrid .small{font-size:13px;justify-self:end}.digits{color:var(--lav);display:flex;justify-content:space-between;width:100%;font-size:min(7.4cqw,30px);font-weight:600}.spot{width:100%;border-radius:22px;padding:16px;background:#212539f5}.nav{display:grid;grid-template-columns:1fr 1fr;gap:15px 7px;font-size:min(4cqw,17px);font-weight:600}.nav>span,.aux>span{display:flex;align-items:center;gap:10px}.nav .focus{justify-content:flex-start;padding:7px 9px;margin:-7px -9px;width:max-content}.nav svg{width:22px;height:22px}.transport{width:100%;justify-content:space-between;gap:2cqw}.transport svg{height:7cqw;width:7cqw}.transport .focus{padding:3cqw 5cqw}.transport .focus svg{width:10cqw;height:10cqw}.keys{display:flex;width:100%;gap:24px;flex-direction:column}.keys .row{gap:6px;justify-content:space-between}.keys svg{width:min(11cqw,44px);height:min(11cqw,44px)}.keys .real svg{width:22px;height:22px}.aux{display:grid;gap:12px;width:100%;font-size:min(4.5cqw,18px);font-weight:600}.aux svg{width:22px;height:22px}.aux .end{color:var(--fog);font-size:14px;font-weight:400}.tv{font-size:11.18px;display:grid;gap:9px;width:100%;font-weight:600}.tv b{font-size:28.76px;line-height:1.3}.tv .row{gap:14px}.tv svg{width:17.57px;height:17.57px}.tv .focus{padding:8px 15px}.tv .focus svg{width:25.56px;height:25.56px}.rule{width:96px;height:7px;border:solid var(--fog);border-width:0 1px 1px;display:block;margin-top:4px}.desk{display:grid;width:min(100%,326px);gap:9px;align-self:center}.desk strong{font-size:16px;font-weight:700}.desk .row{font-size:13px;gap:11px}.desk .meta{font-size:12px;color:var(--fog);font-weight:400;margin-top:2px}.desk .thumb{display:block;height:49px;width:39px;background:var(--photo) center/cover;border-radius:6px}.desk .row:nth-child(3) .thumb{background-image:var(--planets)}.desk .row:nth-child(4) .thumb{background-image:var(--centre)}.desk svg{width:18px;height:18px}.ramp{display:grid;gap:20px;width:100%}.ramp .row{gap:10px;font-weight:400;line-height:1.4}.ramp svg{height:22px;width:22px}.ramp p{margin:0;font-size:12px;font-family:system-ui;color:var(--fog)}.mixed{font-weight:400;font-size:min(5.6cqw,23px);line-height:1.5;display:grid;gap:5px;width:100%}.mixed .row{justify-content:space-between}.delay{font-weight:600;font-size:min(6.7cqw,27px);width:100%;justify-content:space-between}.gl{font-size:min(22cqw,96px);line-height:1.12;font-weight:600;align-self:center}.delayIcon{justify-content:space-between;width:100%;padding:10px}.delayIcon svg{width:7cqw;height:7cqw}.delayIcon svg:nth-child(2){width:12cqw;height:12cqw}.delayIcon svg:nth-child(3){width:19cqw;height:19cqw}
+#pin{position:absolute;width:18px;height:18px;transform:translate(-50%,-50%);border-radius:100%;background:#ffd086;box-shadow:0 0 0 3px #171926;pointer-events:none}.stamp{position:absolute;top:11%;border:5px solid currentColor;border-radius:12px;padding:3px 10px;letter-spacing:.04em;font:900 40px/1.1 system-ui;opacity:0;background:#0a1025c7;pointer-events:none}.keep{left:9%;color:#47f9af;transform:rotate(-13deg)}.nope{right:9%;color:#ff6482;transform:rotate(13deg)}
+.note{margin:12px 2px 0;height:42px;border-radius:18px;padding:0 12px;gap:6px;background:var(--wash)}.note input{min-width:0;flex:1;height:100%;padding:0 2px;font-size:16px;outline:none}.note:focus-within{box-shadow:0 0 0 2px var(--blue)}.note input::placeholder{color:var(--fine);font-size:14px}.note button{font-size:13px;color:var(--blue);height:42px;padding:0 2px}.note svg{height:18px;width:18px;color:var(--fine)}.actions{justify-content:center;gap:38px;padding:12px 0 4px}.actions button{width:60px;height:60px;border-radius:50%;background:var(--base);box-shadow:0 2px 10px #0002,inset 0 0 0 1px var(--wash);display:grid;place-items:center}.actions svg{width:32px;height:32px;fill:currentColor}#keep,.kept{color:var(--yes)}#no,.flagged{color:var(--no)}@media(hover:hover){button:hover:not(:disabled){background:var(--wash)}.actions button:hover{box-shadow:inset 0 0 0 2px currentColor}}
+#result{padding:12px 6px 14px}h2{font-size:20px;margin:4px 0 15px}#summary{display:grid;gap:6px;font-size:13px}.decision{display:grid;grid-template-columns:1fr auto;column-gap:8px}.decision p{margin:2px 0;color:var(--fine);overflow-wrap:anywhere;grid-column:span 2}.send{margin-top:15px;flex-wrap:wrap}.send button{border-radius:21px;padding:10px 22px;background:var(--fg);color:var(--base)}#msg{font-size:13px;color:var(--fine)}textarea{resize:none;width:100%;height:12em;background:var(--wash);padding:12px;border-radius:12px;margin-top:10px}#msg:empty{display:none}
+@media(max-width:358px){.heading{font-size:14px;gap:5px}#hint,#badge{font-size:11px}.nav{padding:14px 8px}.nav>span{gap:6px}.aux{gap:10px}#scene{gap:14px}.tv .row{gap:10px}.desk{padding:12px}.desk .row{gap:8px}}
+.delay.spot{font-size:min(5.1cqw,21px);gap:6px;white-space:nowrap;padding-inline:3.6cqw}.title,.gl{line-height:1.29}.tv .rail{--fill:min(100%,253.6px)!important}.tv .row .row{gap:6px}#totals:focus{outline:none}
+@media(max-width:335px){.tv .row{gap:8px}.tv .row .row{gap:4px}.cover .row{gap:10px}.heading{font-size:13px}.desk{padding:10px}.delay.spot svg{width:20px}.aux{gap:10px}}
+:where(svg[data-icon-id]){width:24px;height:24px;fill:currentColor}
+.transport .mark{color:var(--ink);border-radius:50%;outline-offset:2.5cqw}.transport .focus{opacity:.73}
+.keys.sizes{display:grid;grid-template-columns:36px repeat(6,minmax(0,1fr));gap:23px 0;align-items:center;justify-items:center;padding:10px 0}.sizes .small{justify-self:start}.keys.sizes svg{width:var(--n);height:var(--n)}
+</style></head>
+<body><div class="clip"><main>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0"><defs><!--ICONS--></defs></svg>
+<header class="ui-header"><h1 class="ui-title">Shelfskip Cue</h1><span id="count"></span><button id="undo" aria-label="Undo last choice" disabled>@{undo} Undo</button></header>
+<section id="review">
+ <div id="pile"><article id="face" aria-labelledby="decision">
+  <div id="scene"></div><div class="heading"><span id="decision" aria-live="polite"></span><span id="hint">← Nope · Keep →</span><span id="badge"></span></div>
+  <div id="pin" hidden></div><div class="stamp keep" aria-hidden="true">KEEP</div><div class="stamp nope" aria-hidden="true">NOPE</div>
+ </article></div>
+ <div class="note">@{edit}<input id="note" type="text" maxlength="180" autocomplete="off" aria-label="Annotation for this artwork" placeholder="Add a note or tap a detail"><button id="clear" hidden>Clear pin</button></div>
+ <div class="actions"><button id="no" aria-label="Nope, mark changes required" title="Changes required (←)"><svg viewBox="0 0 32 32"><path d="M6 6L26 26M26 6L6 26" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></button><button id="keep" aria-label="Keep as drawn" title="Keep (→)"><svg viewBox="0 0 32 32"><path d="M16 28C13 25 2 18 2 10.5A7.6 7.6 0 0 1 16 6.7A7.6 7.6 0 0 1 30 10.5C30 18 19 25 16 28Z"/></svg></button></div>
+</section>
+<section id="result" hidden><h2 id="totals" tabindex="-1"></h2><div id="summary"></div>
+ <div class="send"><button id="submit">Submit</button><button id="copy" hidden>Copy</button><span role="status" id="msg"></span></div><textarea id="manual" readonly hidden aria-label="Copy review text"></textarea>
+</section>
+</main></div>
+<template data-label="Title lettering" data-scene="cover">
+ <div class="tiny">2025 · 49:00</div><strong class="title mark">Inside Orion</strong>
+ <div class="row" style="width:100%"><div class="focus">@{play} Resume</div><div class="rtime tiny">31:00 left<div class="rail"></div></div></div>
+</template>
+<template data-label="Timecode digits" data-detail="Fixed-width digits" data-scene="fire">
+ <div class="feature">Low Tide</div><div class="bar"><div class="rail" style="--fill:64%"></div><div class="row">1:11:40 <span class="end muted">Ends 8:42 pm</span>40:20 left</div></div>
+ <div class="clockgrid mark"><span>1:11:11</span><span>9:59</span><span>8:28:08</span><span>10:00</span><span>1:59:59</span><span>1:00:00</span></div>
+</template>
+<template data-label="Navigation icons" data-detail="22 px" data-scene="earth">
+ <div class="feature">Shelfskip</div><div class="spot nav mark">
+ <span class="focus">@{home}Home</span><span>@{library}Library</span><span>@{search}Search</span><span>@{live-tv}Live TV</span>
+ <span>@{download}Downloads</span><span>@{bookmark}Watchlist</span><span>@{account}Profiles</span><span>@{settings}Settings</span></div>
+</template>
+<template data-label="10 in the player" data-scene="night">
+ <div class="feature">Inside Orion</div><div class="bar"><div class="rail"></div><div class="row">18:00 <span class="end">31:00 left</span></div></div>
+ <div class="row transport muted">@{skip-previous}<span class="mark">@{back-10}</span><span class="focus">@{play}</span>@{forward-30}@{skip-next}</div>
+ <div class="row transport muted">@{skip-previous}<span class="mark">@{back-10}</span><span class="focus">@{pause}</span>@{forward-30}@{skip-next}</div>
+</template>
+<template data-label="Seek numerals" data-detail="5, 10 and 30 seconds" data-scene="fire">
+ <div class="feature">Skip by</div>
+ <div class="keys sizes mark"><span class="small">16 px</span><span class="small">18 px</span><span class="small">22 px</span><span class="small">32 px</span>@{back-5}@{back-10}@{back-30}@{forward-5}@{forward-10}@{forward-30}</div>
+</template>
+<template data-label="Player tools" data-detail="22 px" data-scene="night">
+ <div class="spot aux mark"><span>@{audio}Audio <span class="end">English</span></span><span>@{subtitles}Subtitles <span class="end">Off</span></span><span>@{chapters}Chapters and info</span><span>@{stats}Stats for nerds</span><span>@{settings}Settings</span><span>@{close-player}Close player</span></div>
+</template>
+<template data-label="TV at 3 m" data-detail="55″ screen · crop" data-scene="cover">
+ <div class="tv mark"><b>Inside Orion</b><div class="rail" style="--fill:82%"></div><div>18:00</div><div class="row">@{skip-previous}<span class="focus">@{pause}</span>@{skip-next}<span class="row">@{audio} English</span><span class="row">@{subtitles} Off</span></div></div>
+ <div class="small">View from 50 cm if this line measures 25.4 mm.<span class="rule"></span></div>
+</template>
+<template data-label="Desktop labels" data-detail="12 and 13 px" data-scene="earth">
+ <div class="spot desk mark"><strong>Continue Watching</strong>
+ <div class="row"><i class="thumb"></i><div>Inside Orion<div class="meta">2025 · 31:00 left</div></div><span class="end">18:00</span>@{play}</div>
+ <div class="row"><i class="thumb"></i><div>Earth and Moon<div class="meta">2024 · 18:00 left</div></div><span class="end">32:00</span>@{play}</div>
+ <div class="row"><i class="thumb"></i><div>Galactic Centre<div class="meta">2023 · 39:00 left</div></div><span class="end">12:00</span>@{play}</div></div>
+</template>
+<template data-label="Phone text scaling" data-detail="14 to 28 px" data-scene="night">
+ <div class="feature">Audio</div><div class="ramp mark">
+ <div><p>100%</p><div class="row" style="font-size:14px">@{audio} English · 5.1</div></div>
+ <div><p>150%</p><div class="row" style="font-size:21px">@{audio} English · 5.1</div></div>
+ <div><p>200%</p><div class="row" style="font-size:28px">@{audio} English · 5.1</div></div></div>
+</template>
+<template data-label="Script fallback" data-detail="Device fonts" data-scene="fire">
+ <div class="feature">Subtitles</div><div class="mixed spot mark"><div class="row"><span lang="fr">Français</span><span lang="es">Español</span></div><div class="row">Japanese<bdi lang="ja">日本語</bdi></div><div class="row">Arabic<bdi lang="ar" dir="rtl">العربية</bdi></div><div class="row">Russian<bdi lang="ru">Русский</bdi></div></div>
+</template>
+<template data-label="Plus or minus sign" data-detail="Audio delay example" data-scene="night">
+ <div class="gl mark">±</div><div class="row delay"><span>Audio delay</span><span>±100 ms</span></div>
+</template>
+<template data-label="Audio delay icon" data-detail="New drawing" data-scene="earth">
+ <div class="row delayIcon mark">@{audio-delay}@{audio-delay}@{audio-delay}</div><div class="row delay spot">@{audio-delay}<span>Audio delay</span><span>±100 ms</span></div>
+</template>
+<script>
+{
+const $=s=>document.getElementById(s),cards=[...document.querySelectorAll('template[data-label]')],face=$('face'),scene=$('scene'),note=$('note'),pin=$('pin');
+const choices=[],comments=cards.map(()=>({note:'',pin:null})),motion=matchMedia('(prefers-reduced-motion:reduce)');
+let hand=null,busy=false,sending=false;
+const current=()=>comments[choices.length];
+function position(x=0,y=0){
+ face.style.transform=x||y?`translate(${x}px,${y}px) rotate(${x/face.clientWidth*14}deg)`:'none';
+ for(const sign of [1,-1])face.querySelector(sign===1?'.keep':'.nope').style.opacity=Math.min(1,Math.max(0,sign*x/(face.clientWidth*.19)));
+}
+function showPin(){const p=current().pin;pin.hidden=$('clear').hidden=!p;if(p){pin.style.left=p.x+'%';pin.style.top=p.y+'%'}}
+function draw(){
+ const n=choices.length,card=cards[n];$('count').textContent=card?`${n+1} / ${cards.length}`:'';$('undo').disabled=!n||sending;
+ $('review').hidden=!card;$('result').hidden=!!card;hand=null;face.style.transition='none';position();
+ if(!card){finish();return}
+ const {label,detail,scene:look}=card.dataset;scene.replaceChildren(card.content.cloneNode(true));face.dataset.scene=look;scene.className=look==='cover'?'cover':'';
+ for(const grid of scene.querySelectorAll('.sizes')){
+  const cells=grid.querySelectorAll('svg'),sizes=grid.querySelectorAll('.small');grid.replaceChildren();
+  for(const text of sizes){
+   grid.append(text);
+   for(const cell of cells){const icon=cell.cloneNode(true);icon.style.setProperty('--n',text.textContent.replace(' ',''));grid.append(icon)}
+  }
+ }
+ $('decision').textContent=label;$('hint').hidden=n!==0;$('badge').hidden=!detail;$('badge').textContent=detail||'';note.value=current().note;showPin();
+}
+function choose(keep){
+ if(busy||!current()||hand||sending)return;
+ busy=true;note.blur();const done=()=>{choices.push(keep);draw();busy=false};
+ if(motion.matches)return done();
+ face.style.transition='transform 170ms ease-out';position((keep?1:-1)*Math.max(innerWidth,face.clientWidth)*.92,-24);setTimeout(done,180);
+}
+function undo(){if(busy||sending||hand||!choices.length)return;choices.pop();draw();if(!choices.length)$('no').focus({preventScroll:true})}
+note.oninput=()=>{current().note=note.value};note.onkeydown=e=>{if(e.key==='Enter'||e.key==='Escape')note.blur()};
+$('clear').onclick=()=>{current().pin=null;showPin()};$('keep').onclick=()=>choose(true);$('no').onclick=()=>choose(false);$('undo').onclick=undo;
+face.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0||busy||hand)return;
+ const icon=e.target.closest('[data-icon-id]');
+ const item=icon?`${icon.dataset.iconId} (${Math.round(icon.getBoundingClientRect().width)} px)`:'';
+ hand={id:e.pointerId,x:e.clientX,y:e.clientY,item};face.style.transition='none';face.setPointerCapture(e.pointerId);
+};
+face.onpointermove=e=>{if(e.pointerId===hand?.id)position(e.clientX-hand.x,e.clientY-hand.y)};
+face.onpointercancel=face.onlostpointercapture=e=>{if(e.pointerId===hand?.id){hand=null;position()}};
+face.onpointerup=e=>{
+ if(hand?.id!==e.pointerId)return;const {x,y,item}=hand;hand=null;const dx=e.clientX-x,dy=e.clientY-y;
+ if(Math.abs(dx)>face.clientWidth*.2&&Math.abs(dx)>Math.abs(dy)*.65)return choose(dx>0);
+ face.style.transition=motion.matches?'none':'transform 140ms ease-out';position();
+ if(Math.hypot(dx,dy)<6){const box=face.getBoundingClientRect();current().pin={x:Math.round((x-box.left)*100/box.width),y:Math.round((y-box.top)*100/box.height),item,width:Math.round(box.width)};showPin();note.focus({preventScroll:true})}
+};
+document.addEventListener('keydown',e=>{
+ if(e.repeat||e.target.matches('input,textarea,[contenteditable]'))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();choose(e.key==='ArrowRight')}
+ else if(e.key==='Backspace'||(e.key.toLowerCase()==='z'&&(e.metaKey||e.ctrlKey))){e.preventDefault();undo()}
+});
+function annotation(i){const {pin:p,note}=comments[i];return [p?`${p.item||'Pin'} at ${p.x}% across, ${p.y}% down (${p.width}px card)`:'',note.trim()].filter(Boolean).join(': ')}
+function message(){return ['Shelfskip Cue artwork review only. Keep production screens and releases unchanged.',...cards.map((t,i)=>[choices[i]?'Keep':'Changes required',t.dataset.label,annotation(i)].filter(Boolean).join(': '))].join('\n')}
+function finish(){
+ const kept=choices.filter(Boolean).length;$('totals').textContent=`${kept} kept · ${cards.length-kept} to change`;$('summary').replaceChildren();
+ cards.forEach((t,i)=>{const line=document.createElement('div');line.className='decision';line.append(t.dataset.label);const b=document.createElement('span');b.textContent=choices[i]?'Keep':'Nope · change';b.className=choices[i]?'kept':'flagged';line.append(b);if(annotation(i)){const p=document.createElement('p');p.textContent=annotation(i);line.append(p)}$('summary').append(line)});
+ $('msg').textContent='';$('copy').hidden=$('manual').hidden=true;$('submit').hidden=false;$('submit').disabled=false;$('totals').focus({preventScroll:true});
+}
+function viaParent(text){return new Promise(resolve=>{
+ const id='cue-'+Date.now()+'-'+Math.random();
+ function end(ok){clearTimeout(timer);removeEventListener('message',receive);resolve(ok)}
+ function receive(e){const d=e.data;if(e.source===parent&&d?.jsonrpc==='2.0'&&d.id===id&&('error' in d||'result' in d))end(!d.error&&!d.result?.isError)}
+ const timer=setTimeout(()=>end(false),3000);addEventListener('message',receive);
+ parent.postMessage({jsonrpc:'2.0',id,method:'ui/message',params:{role:'user',content:[{type:'text',text}]}},'*');
+})}
+$('submit').onclick=async()=>{
+ if(sending)return;sending=true;$('submit').disabled=$('undo').disabled=note.disabled=true;if($('flag'))$('flag').disabled=true;let ok=false;
+ try{const text=message(),a=window.amp;
+  if(typeof a?.draft==='function'||typeof a?.send==='function'){
+   const response=await (typeof a.draft==='function'?a.draft(text):a.send(text));ok=response!==false&&!response?.error&&!response?.isError&&!response?.result?.isError;
+  }else ok=await viaParent(text);
+ }catch{}
+ $('msg').textContent=ok?'Added to your message box. Press Send.':'Copy the review into the thread.';$('submit').hidden=true;$('copy').hidden=ok;sending=false;$('undo').disabled=note.disabled=false;if($('flag'))$('flag').disabled=false;
+};
+$('copy').onclick=async()=>{const text=message();try{await navigator.clipboard.writeText(text);$('msg').textContent='Copied.'}catch{$('manual').hidden=false;$('manual').value=text;$('manual').select();$('msg').textContent='Select and copy the review.'}};
+draw();
+}
+</script></body></html>
