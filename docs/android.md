@@ -1,12 +1,18 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.588](https://github.com/thesammykins/shelfskip/releases/tag/build-588). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Find an episode’s season
 
-On Plex or Jellyfin, open an episode and select the series name above the title. The show opens at that season. Choose another season to browse its episodes. Use the back arrow or **Back** on the remote to return.
+On Plex or Jellyfin, open an episode and choose **Go to series**. The show opens on that episode. Choose another season to browse its episodes. Use **Back** on your device or remote to return.
 
-On a phone, tap the menu beside a Plex show’s season names to mark the selected season watched or download it.
+On an open foldable or a tablet, the episodes are listed on the left and the one you choose opens beside them. For the show’s summary, choose **… → Show details**.
+
+On a phone, tap **…** beside a show’s season names to mark the selected season watched or download it.
+
+## Hold a title
+
+Hold a film, show or episode, or hold **OK** on the remote, to open its menu. You can mark it watched, start it over or download it. An episode’s menu also has **Go to series**. A show’s has **Play next episode** and **Shuffle episodes**. The menu only lists what you can do with that title, and holding never plays it.
 
 ## Separate HD and UHD libraries
 
@@ -39,7 +45,9 @@ You can’t download a split film.
 
 ## Continue Watching
 
-To take a title off Continue Watching, select the cross on its card. On a remote, press Down on the card, then Right. Choose **Undo** to bring it back before you move to another card. The cross appears on wide cards only.
+On an episode’s card, **Series** opens the show on that episode. A film has **Details** instead.
+
+To take a title off Continue Watching, choose **…** on its card, then **Remove from Continue Watching**. On a remote, press Down on the card, then Right to reach **…**. You can also [hold the card](#hold-a-title). Choose **Undo** to bring it back before you move to another card.
 
 On Plex, the title goes from Continue Watching on all your devices. On Jellyfin, Shelfskip hides it for this viewer on this device until you play it again.
 
@@ -48,6 +56,7 @@ On Plex, the title goes from Continue Watching on all your devices. On Jellyfin,
 - **Play or shuffle:** choose the play or shuffle icon in a movie library. Both follow your sort order and filters, and take up to 200 titles. In a TV library, shuffle plays one episode from each show. To shuffle a single show, open **More actions → Shuffle episodes**. These are hidden while you’re in a party.
 - **List titles by name:** on TV, choose the list icon to swap posters for two columns of names. Shelfskip remembers this for each viewer.
 - **Keep a view on Home:** apply a filter, then choose the pin. The view becomes a Home shelf with up to 20 titles and **See all**. Take it off with the same pin, or in [Home shelves](#home-shelves).
+- **Keep a library on the menu:** with no filter set, choose the pin. The library sits between Home and Library. Choose the pin again to take it off, or hold the library on the menu to move it up or remove it. This works on TV, tablets and open foldables, and each viewer has their own. The top bar has room for two.
 - **Change library from Details:** open **More actions → Libraries**.
 
 ## Search
@@ -68,7 +77,9 @@ To change one, open it and choose the pencil. You can move titles, remove them o
 
 ## Details
 
-On a TV, long episode titles run onto a second line.
+Films and shows display their logo in place of their name, here and in the player, if your server has one. Downloads keep the name. On a TV, long episode titles run onto a second line.
+
+The page lists cast and crew, extras and similar titles when your server has them. Choose a person to see their other titles.
 
 **More actions → Customise Details** has four options for this viewer on this device. All are off until you turn them on.
 
@@ -78,7 +89,7 @@ On a TV, long episode titles run onto a second line.
 
 On Plex, choose **More actions → Rate** to give a title up to five stars. The rating covers every copy on that server. On Jellyfin, **Info** shows the audience and critics’ scores.
 
-If a Plex title needs subtitles, choose **More actions → Find subtitles** before you press Play. The film opens on its first frame and starts once you’ve picked a file.
+If a title needs subtitles, choose **More actions → Find subtitles** before you press Play. The film opens on its first frame and starts once you’ve picked a file.
 
 ## Personal Live TV
 
@@ -99,7 +110,16 @@ When you leave a Jellyfin channel, Shelfskip frees the tuner and leaves anyone e
 
 If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the picture stops for a few seconds, then returns to live. You can’t rewind past the cut. If it happens again within a minute, the server stays out of reach or something else has taken the tuner, choose **Try again**.
 
-If you can manage Live TV on Jellyfin, choose **Record** in the player or select a future programme in the guide. **Record series** appears for a series that isn’t booked yet. Cancelling one episode keeps the others booked. Open **Recordings** to cancel a booking, play a recording or delete it from the server if you have permission. Shelfskip can’t schedule recordings on Plex.
+If you can manage Live TV on Jellyfin, choose **Record** in the player or select a future programme in the guide. **Record series** appears for a series that isn’t booked yet. Cancelling one episode keeps the others booked. Open **Recordings** to cancel a booking, play a recording or delete it from the server if you have permission.
+
+On Plex, the guide has the same **Record**, **Record series** and **Recordings** when your server lets you record. That needs Plex Pass and, in a Plex Home, DVR access. **We haven’t tested this on a real Plex DVR, so check in Plex that your recording is scheduled.**
+
+- Finished recordings go to your Plex library. **Recordings** lists only what’s scheduled.
+- If every tuner is taken, Shelfskip asks which recording to keep. If you replace one, open **Recordings** afterwards. If the new one says **Won’t record**, Plex still has no tuner for it, and the old booking is already cancelled.
+- You can cancel your own recordings. The server’s owner can cancel anyone’s.
+- If the Plex server restarts before an episode you cancelled, it can schedule that episode again.
+- Starting a recording may end the picture for someone watching on the same tuner.
+- Quality, start and finish times, and priority follow your server’s settings.
 
 When Plex marks an advert break in a library recording, choose **Skip adverts** to jump to the end of the break. New downloads keep these markers.
 
@@ -128,7 +148,9 @@ After Auto quality lowers the bitrate, Shelfskip starts checking again after a m
 
 ## More
 
-Home, Library and Search stay in the main navigation. Choose **More → Profiles** to switch viewers, or **More → Settings** for preferences and updates. On a phone, More opens from the bottom. On a larger screen with a navigation rail, it opens beside the rail. On TV, press OK on More, then use Up and Down to choose a row. Back closes the menu without changing pages.
+Home, Library and Search stay in the main navigation. On TV, that’s a sidebar, which shows names when you move to it. To put it along the top, choose **Backdrop** in **Settings → Appearance → Layout**. On a TV, **Back** goes to the menu, then Home, then leaves Shelfskip.
+
+Choose **More → Profiles** to switch viewers, or **More → Settings** for preferences and updates. On a phone, More opens from the bottom. On a larger screen with a navigation rail, it opens beside the rail. On TV, press OK on More, then use Up and Down to choose a row. Back closes the menu without changing pages.
 
 On both Plex and Jellyfin, **Downloads** comes first in **More**. If Plex is unreachable, you can still open Downloads directly from the connection screen. On Plex, **Party** appears in More when watch parties are enabled. To add **Watchlist**, turn on **More → Settings → Appearance → Home shelves → Watchlist in menu**. Titles your server doesn’t have are dimmed and marked **Unavailable**. Select one to remove it.
 
@@ -171,7 +193,7 @@ On Android TV and Google TV, titles you haven’t finished can appear in the lau
 
 ## Several Plex servers
 
-If your Plex Home user has access to several servers, Home, Library and Search open on **All servers**. Choose a server at the top to filter all three tabs. Press **Back** from a filtered tab to see all servers again. With one server there’s no filter.
+If your Plex Home user has access to several servers, Home, Library and Search open on **All servers**. Choose a server at the top to filter all three tabs. To see them all again, choose **All servers**. With one server there’s no filter.
 
 Library opens as soon as one server answers. Titles from a slower server slide into place when it’s ready, and the title you’re on stays selected. If a server takes more than 30 seconds, the server menu marks it **Not responding**.
 
@@ -196,7 +218,13 @@ Jellyfin’s dashboard shows the audio and subtitles you’re using. If two trac
 
 [Arrange Home](#home-shelves) for this viewer, including what each library shows first. Wide Continue Watching cards use a still or backdrop. Choose **Posters** for covers.
 
-If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card. Search loads more results as you scroll past the first 60.
+If Jellyfin times out or returns a server error, Home keeps the affected rows from this viewer’s last successful load in memory. Stay on Home and it retries once after 15 seconds. A successful empty response clears the row. In Library, **Try again** reloads the failed page. Returning from a title refreshes that card.
+
+Home, Library and a title’s page read the server again when you come back to Shelfskip, so they show what you watched on other devices. While they stay open, Home and a title’s page check every two minutes, and Library every five.
+
+While you move through a film, the timeline shows the picture at that point if your server has made trickplay images. **Chapters** shows the server’s chapter pictures. Downloads don’t save either one.
+
+Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
 
@@ -204,7 +232,7 @@ Continue Watching and Details check the server and any progress still waiting to
 
 In **Library**, choose the sort order again to reverse it. Open **Filters** to combine **Unwatched** and **HDR** with genre, year, resolution or collection. Choose **Apply** to update the posters. To remove the filters, choose **Clear → Apply**.
 
-Hold a poster, or hold Select on the remote, to mark a movie or show watched or unwatched. For one season, use **Choose season**. A change includes matching copies in your other libraries. If Jellyfin stops partway through, the episodes it already updated keep the change.
+[Hold a poster](#hold-a-title) to mark a movie or show watched or unwatched. For one season of a show, choose **Mark watched… → Choose season**. A change includes matching copies in your other libraries. If Jellyfin stops partway through, the episodes it already updated keep the change.
 
 Open **Collections** or **Playlists** to browse the groups Jellyfin shares with you. Play or shuffle the available movies and episodes. A repeated playlist entry plays again even though its poster only appears once.
 
@@ -220,7 +248,7 @@ If you saved a double episode on 0.1.314 or earlier, connect to Plex once after 
 
 If Jellyfin keeps one show in two folders, Shelfskip lists the seasons from both. After you finish a file that covers episodes 1 and 2, Play and Up Next continue to episode 3. For the same order offline, save episode 3 and download the combined file again if you saved it on 0.1.314 or earlier.
 
-If you pause a rewatch, **Play** on the show returns to that episode. Finishing the matching HD or UHD copy removes the older pause from Continue Watching.
+**Play** on a show carries on from the episode you watched last. If you started at season 2, it finishes the later episodes before it offers season 1. If you pause a rewatch, **Play** returns to that episode. Finishing the matching HD or UHD copy removes the older pause from Continue Watching.
 
 ### Skip intros and credits
 
@@ -289,6 +317,8 @@ On Jellyfin, finishing a download updates only the copy you watched. A newer pau
 While watching on this device, open **Subtitles**, or **Audio & subtitles** in a watch party, and choose a track. Shelfskip reads external SRT, WebVTT, ASS, SSA and SMI files that Plex or Jellyfin lists for this copy. ASS and SSA keep their colours and positions. If an SMI file has several languages, Shelfskip uses the one the server lists, or the first one in the file if there’s no match.
 
 On Jellyfin, a subtitle file shows its language, plus its own title if it has one. Copies you’ve already downloaded keep their old names.
+
+To search online, choose **Find subtitles** in the same menu. On Jellyfin, it asks the subtitle plugins on your server. You need to be an administrator or have **Allow this user to edit subtitles**. SRT and WebVTT results play for this viewing and aren’t saved. ASS results aren’t listed.
 
 New [downloads](#watch-offline) keep these tracks. Download an older copy again to pick up missing subtitles or restore ASS and SSA styling. Shelfskip skips files over 4 MiB and external image subtitles.
 

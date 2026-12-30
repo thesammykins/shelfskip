@@ -1,23 +1,21 @@
 # Shelfskip changes
 
-## Unreleased
-
-These changes are in the source but not in a download yet. The latest Android release is [0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557).
+## [0.1.588](https://github.com/thesammykins/shelfskip/releases/tag/build-588) (Android)
 
 **Jellyfin**
 
 - Home, Library and a title’s page now show what you watched on other devices when you come back to Shelfskip. Before, **Continue Watching** and **Next Up** could stay as they were until you played something.
 - **Play** on a show carries on from the episode you watched last. Before, it could offer season 1 when you’d started at season 2.
-- Titles list their cast and crew, extras and similar titles.
-- The timeline and chapter list show pictures if your server has them.
-- Find subtitles searches the subtitle plugins on your server. You need permission to edit subtitles there.
+- Titles list their [cast and crew, extras and similar titles](docs/android.md#details).
+- The timeline and chapter list [show pictures](docs/android.md#jellyfin) if your server has them.
+- [Find subtitles](docs/android.md#external-subtitles) searches the subtitle plugins on your server. You need permission to edit subtitles there.
 
 **Finding your way around**
 
 - On TV, the menu is now a sidebar. It shows names when you move to it. If you chose a layout yourself, you keep it. To go back to the bar along the top, choose **Backdrop** in **Settings → Appearance → Layout**. The sidebar is solid in the Glass theme.
-- Pin a library to the menu on TV, tablets and open foldables.
-- Continue Watching cards have a **Series** button that opens the show on that episode. The cross has moved: choose **…**, then **Remove from Continue Watching**.
-- Hold a title anywhere to mark it watched, download it or start it over. Holding no longer plays it or opens its page.
+- [Pin a library to the menu](docs/android.md#library) on TV, tablets and open foldables.
+- [Continue Watching](docs/android.md#continue-watching) cards have a **Series** button that opens the show on that episode. The cross has moved: choose **…**, then **Remove from Continue Watching**.
+- [Hold a title](docs/android.md#hold-a-title) anywhere to mark it watched, download it or start it over. Holding no longer plays it or opens its page.
 - Menus at the side of the screen, including **Audio** and **Subtitles** in the player, now open in the bottom corner and are only as tall as they need to be.
 - On an open foldable or a tablet, a show lists its episodes beside the one you’ve chosen.
 - Phones, foldables and tablets use Android’s own Back in place of the arrow on most pages.
@@ -26,7 +24,7 @@ These changes are in the source but not in a download yet. The latest Android re
 
 **Live TV**
 
-- On Plex, schedule a recording from the guide if the server has Plex Pass and lets you record. **We haven’t tested this on a real Plex DVR.**
+- On Plex, [schedule a recording from the guide](docs/android.md#personal-live-tv) if the server has Plex Pass and lets you record. **We haven’t tested this on a real Plex DVR.**
 
 **Fixes**
 
@@ -36,7 +34,7 @@ These changes are in the source but not in a download yet. The latest Android re
 - A download that loses its sign-in says **Couldn’t sign in** instead of **Server refused**.
 - Android’s media controls no longer say “by null” after a film’s title.
 - If your server refuses to mark a title finished, Shelfskip asks once when it opens instead of twice.
-- In the Glass theme, menus and dialogs are solid, so their text stays easy to read. Before, some let the page show through.
+- In the Glass theme, menus and dialogs are solid when they open over a page, so their text stays easy to read. Before, some let the page show through.
 - Frosted poster backgrounds are softer.
 
 ## [0.1.557](https://github.com/thesammykins/shelfskip/releases/tag/build-557) (Android)
