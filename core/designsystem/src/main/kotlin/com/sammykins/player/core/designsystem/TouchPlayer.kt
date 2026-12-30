@@ -465,7 +465,7 @@ internal fun TouchPlayerShell(
                 }
             }
             if (sheet != null) {
-                Popover(Modifier.align(Alignment.CenterEnd), sheet)
+                Popover(Modifier.align(Alignment.BottomEnd), sheet)
             }
             if (onTouchLockChange != null && sheet == null && notice == null && (dockVisible || hinge != null)) {
                 Row(

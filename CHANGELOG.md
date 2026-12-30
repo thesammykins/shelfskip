@@ -18,6 +18,7 @@ These changes are in the source but not in a download yet. The latest Android re
 - Pin a library to the menu on TV, tablets and open foldables.
 - Continue Watching cards have a **Series** button that opens the show on that episode. The cross has moved: choose **…**, then **Remove from Continue Watching**.
 - Hold a title anywhere to mark it watched, download it or start it over. Holding no longer plays it or opens its page.
+- Menus at the side of the screen, including **Audio** and **Subtitles** in the player, now open in the bottom corner and are only as tall as they need to be.
 - On an open foldable or a tablet, a show lists its episodes beside the one you’ve chosen.
 - Phones, foldables and tablets use Android’s own Back in place of the arrow on most pages.
 - On TV, Back from a page in the menu goes to the menu first, then Home.

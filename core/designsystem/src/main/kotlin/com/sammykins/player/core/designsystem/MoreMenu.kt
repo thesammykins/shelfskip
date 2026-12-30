@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,16 +42,16 @@ internal fun MoreMenu(
     selected: Int,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
-) = SideMenu(onDismiss, if (touch()) Alignment.CenterStart else Alignment.CenterEnd) {
+) = SideMenu(onDismiss, if (touch()) Alignment.BottomStart else Alignment.BottomEnd) {
     MoreRows(destinations, selected, onSelect)
 }
 
-/** A menu over the page: a panel down one side, or a sheet from the bottom of a phone. */
+/** A menu over the page: a panel in a bottom corner, as tall as its rows, or a sheet from the bottom of a phone. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SideMenu(
     onDismiss: () -> Unit,
-    side: Alignment = Alignment.CenterEnd,
+    corner: Alignment = Alignment.BottomEnd,
     content: @Composable () -> Unit,
 ) {
     val window = LocalWindowInfo.current.containerDpSize
@@ -82,13 +81,13 @@ internal fun SideMenu(
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { dismiss() } })
                 val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-                val from = if (side == Alignment.CenterStart) -1 else 1
+                val from = if (corner == Alignment.BottomStart) -1 else 1
                 AnimatedVisibility(
                     visibleState = visible,
-                    modifier = Modifier.align(side),
+                    modifier = Modifier.align(corner),
                     enter = slideInHorizontally { from * it },
                 ) {
-                    Panel(Modifier.width(380.dp).fillMaxHeight(), level = PanelLevel.High, content = content)
+                    Panel(Modifier.width(380.dp), level = PanelLevel.High, content = content)
                 }
             }
         }

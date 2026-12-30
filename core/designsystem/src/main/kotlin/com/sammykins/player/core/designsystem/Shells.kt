@@ -277,7 +277,7 @@ private fun NavigationShell(
 
 /**
  * The player: [video] with a [dock] of controls shown while [dockVisible], and an optional [sheet],
- * such as audio and subtitle tracks, at the trailing edge. The dock sits on a scrim that fades the
+ * such as audio and subtitle tracks, in the bottom trailing corner. The dock sits on a scrim that fades the
  * bottom of the picture, so no slab covers the film; the dock's own toolbar is its only surface.
  * Floating, for glasses, keeps the video filling the display and narrows the dock to the centre.
  * [corner] sits in the bottom trailing corner over the film, such as a skip button. A [notice],
@@ -366,7 +366,10 @@ fun PlayerShell(
             DockScrim(floating, dock)
         }
         if (sheet != null) {
-            Popover(Modifier.align(Alignment.CenterEnd).offset(x = -profile.safeHorizontal), sheet)
+            Popover(
+                Modifier.align(Alignment.BottomEnd).offset(-profile.safeHorizontal, -profile.safeVertical),
+                sheet,
+            )
         }
         Box(
             Modifier
