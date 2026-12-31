@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -172,6 +173,14 @@ private class AirPlay(
             close = {
                 closed = true
                 attempt?.finish(false)
+            },
+            watch = { found ->
+                try {
+                    receivers.collect { all -> found(all.any { it.isSupported }) }
+                } catch (_: AirkastException) {
+                    found(false)
+                }
+                awaitCancellation()
             },
         )
 

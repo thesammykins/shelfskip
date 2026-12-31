@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import com.sammykins.player.feature.player.CastPlayback
 import com.sammykins.player.feature.player.CastQuality
 import com.sammykins.player.feature.player.CastState
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** One sender is used as it is, so the picker with AirPlay off is Google Cast's own. */
 internal fun senders(all: List<CastPlayback>): CastPlayback? = if (all.size > 1) Senders(all) else all.firstOrNull()
@@ -20,6 +22,19 @@ private class Senders(
         seek = { position -> all.forEach { it.seek(position) } },
         leave = { resume -> all.forEach { it.leave(resume) } },
         close = { all.forEach { it.close() } },
+        watch = { found ->
+            val seen = BooleanArray(all.size)
+            coroutineScope {
+                all.forEachIndexed { index, sender ->
+                    launch {
+                        sender.watch {
+                            seen[index] = it
+                            found(seen.any { one -> one })
+                        }
+                    }
+                }
+            }
+        },
     ) {
     private val merged by derivedStateOf {
         val states = all.map { it.state }

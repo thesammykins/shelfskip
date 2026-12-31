@@ -53,6 +53,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CastPlayer
 import com.sammykins.player.core.designsystem.ChoiceRow
@@ -78,23 +81,33 @@ import kotlinx.coroutines.flow.first
 internal fun castPicker(
     sender: CastPlayback,
     prepare: () -> Unit,
-): () -> Unit {
+): (() -> Unit)? {
     val context = LocalContext.current
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) sender.discover() else sender.state = Failure.Permission
         }
+    // Android 17 lets the app look only once allowed. Until then the button stays, to ask.
+    val allowed =
+        Build.VERSION.SDK_INT < 37 ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     val open = {
         sender.target = null
-        if (Build.VERSION.SDK_INT >= 37 &&
-            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (!allowed) {
             permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else {
             sender.discover()
         }
     }
     val state = sender.state
+    var found by remember(sender) { mutableStateOf(false) }
+    // The picker does its own looking, so this one stops while it is open.
+    if (allowed && state == CastState.Local) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(sender, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { sender.watch { found = it } }
+        }
+    }
     if (state != CastState.Local) {
         val target = sender.target
         val cancel = { sender.leave(true) }
@@ -125,10 +138,11 @@ internal fun castPicker(
             }
         }
     }
-    return {
+    val pick = {
         prepare()
         open()
     }
+    return pick.takeIf { !allowed || found }
 }
 
 @Composable

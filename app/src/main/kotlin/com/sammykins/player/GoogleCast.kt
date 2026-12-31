@@ -3,6 +3,7 @@ package com.sammykins.player
 import android.content.Context
 import android.os.SystemClock
 import androidx.annotation.Keep
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -35,12 +36,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.Inet4Address
+import kotlin.coroutines.resume
 
 @Keep
 class CastOptionsProvider : OptionsProvider {
@@ -95,7 +99,58 @@ private class GoogleCast(
                 closed = true
                 attempt?.finish(false)
             },
+            watch = ::watch,
         )
+
+    /** Passive discovery, on the main thread. The picker asks for its own active scan. */
+    private suspend fun watch(found: (Boolean) -> Unit) {
+        val sdk = shared() ?: return found(false)
+        val selector = sdk.mergedSelector ?: return found(false)
+        val router = MediaRouter.getInstance(context)
+        val changes =
+            object : MediaRouter.Callback() {
+                fun report() = found(router.routes.any { it.plays(selector) })
+
+                override fun onRouteAdded(
+                    router: MediaRouter,
+                    route: MediaRouter.RouteInfo,
+                ) = report()
+
+                override fun onRouteRemoved(
+                    router: MediaRouter,
+                    route: MediaRouter.RouteInfo,
+                ) = report()
+
+                override fun onRouteChanged(
+                    router: MediaRouter,
+                    route: MediaRouter.RouteInfo,
+                ) = report()
+            }
+        router.addCallback(selector, changes, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+        try {
+            changes.report()
+            awaitCancellation()
+        } finally {
+            router.removeCallback(changes)
+        }
+    }
+
+    private suspend fun shared(): CastContext? =
+        suspendCancellableCoroutine { waiting ->
+            try {
+                CastContext
+                    .getSharedInstance(context, Dispatchers.IO.asExecutor())
+                    .addOnSuccessListener { waiting.resume(it) }
+                    .addOnFailureListener { waiting.resume(null) }
+            } catch (_: IllegalStateException) {
+                waiting.resume(null)
+            }
+        }
+
+    /** A receiver this player can put a picture on. */
+    private fun MediaRouter.RouteInfo.plays(selector: MediaRouteSelector) =
+        isEnabled && !isDefault && matchesSelector(selector) &&
+            CastDevice.getFromBundle(extras)?.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT) != false
 
     /** A cancelled picker cannot receive a late session start or load result from a later attempt. */
     private inner class Attempt : SessionManagerListener<CastSession> {
@@ -164,10 +219,8 @@ private class GoogleCast(
                 router
                     ?.routes
                     .orEmpty()
-                    .filter {
-                        it.isEnabled && !it.isDefault && it.matchesSelector(selector) &&
-                            CastDevice.getFromBundle(it.extras)?.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT) != false
-                    }.map { CastState.Device(it.name, it.id, CastProtocol.Google) { select(it) } }
+                    .filter { it.plays(selector) }
+                    .map { CastState.Device(it.name, it.id, CastProtocol.Google) { select(it) } }
             controls.state = CastState.Choosing(devices, searching)
         }
 

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.sammykins.player.jellyfin.JellyfinPlayback
 import com.sammykins.player.playback.CastRelay
 import com.sammykins.player.playback.OriginalPlayback
+import kotlinx.coroutines.awaitCancellation
 import java.io.Closeable
 import java.net.Inet4Address
 
@@ -158,6 +159,8 @@ open class CastPlayback(
     val seek: (Long) -> Unit,
     val leave: (resume: Boolean) -> Unit,
     val close: () -> Unit,
+    /** Looks for receivers without opening the picker, until cancelled, and says whether there is one. */
+    val watch: suspend (found: (Boolean) -> Unit) -> Unit = { awaitCancellation() },
 ) {
     open var state by mutableStateOf<CastState>(CastState.Local)
     open var quality by mutableStateOf(qualities.first())

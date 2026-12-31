@@ -437,6 +437,8 @@ Shelfskip uses the server’s original audio flag or original language. If the p
 
 Start a Plex or Jellyfin stream on an Android phone, foldable or tablet with Google Play services. Downloads can’t cast, even when Shelfskip picks a saved copy automatically. Keep the sender and Cast receiver on the same Wi-Fi. The sender relays the stream so the receiver never needs your server credentials.
 
+**In the next Android update**, **Cast** appears in the player once Shelfskip finds a device to cast to. On Android 17, it also shows until you allow local network access.
+
 Tap **Cast** in the player. Allow local network access if Android asks. Choose the TV, check the quality and tap **Cast** to start. Until you confirm, playback stays on your device. To switch while casting, open **Quality**, pick a version and tap **Change quality**.
 
 | Quality | What the TV receives |
@@ -472,7 +474,7 @@ In tests with generated MKV files, both servers kept the 4K picture and the sele
 
 AirPlay is off by default. Turn on **Settings → Playback → AirPlay (experimental)** before starting a Plex or Jellyfin stream. Shelfskip only looks for AirPlay receivers when this is on.
 
-On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change.
+On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change. In the next Android update, such a Mac doesn’t make **Cast** appear by itself.
 
 Tap **Cast** in the player, choose a receiver marked **AirPlay**, check the quality and tap **Cast** again.
 
