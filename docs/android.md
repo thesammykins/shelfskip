@@ -1,8 +1,8 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.588](https://github.com/thesammykins/shelfskip/releases/tag/build-588). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.628](https://github.com/thesammykins/shelfskip/releases/tag/build-628). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
-## Turn a Plex server off (unreleased)
+## Turn a Plex server off
 
 If you have several Plex servers, open **More → Settings → Account → Plex servers**. Leave at least one on. Close the list to apply your choices to Home, Library, Search and Live TV. Each viewer has their own choices on this device. Signing out resets them. New servers start on.
 
@@ -10,7 +10,7 @@ Turning a server off stops playback from it. Shelfskip may send a few last reque
 
 Pins for that server disappear and come back with it. If a pin saved in 0.1.588 or earlier opens the wrong library, remove it, select the right server and pin the library again. If none of the servers you left on will answer, choose **Plex servers** on the connection screen.
 
-## Library progress (unreleased)
+## Library progress
 
 On Plex and Jellyfin, the number in the top right of a show or season poster tells you how many episodes you have left. In list view, look on the right of the row. The bar along the bottom shows how far you’ve watched. You won’t see a bar if the server doesn’t know the total, or a number if there’s nothing left.
 
@@ -147,7 +147,7 @@ The player keeps your place and stays paused if you paused it. If a switch fails
 
 A converted stream stays open while you check other qualities or pause for several minutes.
 
-### Buffering and server restarts (unreleased)
+### Buffering and server restarts
 
 Shelfskip reads up to five minutes ahead. **Settings → Playback → Buffer** sets how much memory it may use: 64 or 145 MB on every device, and 250 MB on devices with more memory. The choices show roughly how much video each holds.
 
@@ -234,7 +234,7 @@ On first launch, choose [Plex](../README.md#plex) or **Jellyfin**. To change acc
 
 ## Jellyfin
 
-Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Shelfskip’s own watch parties require Plex. Jellyfin has SyncPlay, which arrives in the next update.
+Browse Home or Library, or use Search to find a movie or episode. Shelfskip starts with the original file and reports progress to that Jellyfin viewer. You can [change playback quality](#playback-quality), [cast a stream](#google-cast) or [watch offline](#watch-offline) if your server allows it. Shelfskip’s own watch parties require Plex. Jellyfin has [SyncPlay](#jellyfin-syncplay).
 
 Jellyfin’s dashboard shows the audio and subtitles you’re using. If two tracks look identical and Shelfskip can’t tell which one is playing, it leaves that track out.
 
@@ -250,15 +250,15 @@ Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
 
-### Library and title page menus (unreleased)
+### Library and title page menus
 
 On a phone or TV, **⋯** beside **Filters** holds **Refresh** and **Add to menu** or **Pin to Home**. On TV it also switches between posters and a list. On a title’s page, **Watch Together** and **Versions** are under **⋯**.
 
-### Jellyfin SyncPlay (unreleased)
+### Jellyfin SyncPlay
 
 On a phone or TV, open **More → Jellyfin SyncPlay**. Choose a group to join it, or **Start a group**. Then **Choose something to watch**. The list of groups refreshes by itself. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
 
-### Paired libraries (unreleased)
+### Paired libraries
 
 On a phone or TV, open **Settings → Servers** to pair a Plex movie or TV library with its Jellyfin match. For each pair, choose which server to play first from. **Library** then shows both as one list of posters. To show only Plex or only Jellyfin, open **Filters → Server** and choose **Apply**.
 
@@ -322,7 +322,7 @@ Shelfskip starts **Quick Connect** automatically. Approve the code in a Jellyfin
 
 ## Watch offline
 
-**In the next Android update:** While Plex is still waiting for your place to sync, **Resume** on the film’s page uses the pause saved on this device. This works on a first viewing and a rewatch. A newer viewing on another device still takes precedence. **Start over** still plays from the beginning.
+While Plex is still waiting for your place to sync, **Resume** on the film’s page uses the pause saved on this device. This works on a first viewing and a rewatch. A newer viewing on another device still takes precedence. **Start over** still plays from the beginning.
 
 If Plex records a finish after Shelfskip stops waiting for a reply, the film can still restart. Shelfskip can’t tell that late finish from a newer one on another device. On a show’s page, **Play** can resume an episode even while Plex is still waiting for your pause to sync.
 
@@ -437,7 +437,7 @@ Shelfskip uses the server’s original audio flag or original language. If the p
 
 Start a Plex or Jellyfin stream on an Android phone, foldable or tablet with Google Play services. Downloads can’t cast, even when Shelfskip picks a saved copy automatically. Keep the sender and Cast receiver on the same Wi-Fi. The sender relays the stream so the receiver never needs your server credentials.
 
-**In the next Android update**, **Cast** appears in the player once Shelfskip finds a device to cast to. On Android 17, it also shows until you allow local network access.
+**Cast** appears in the player once Shelfskip finds a device to cast to. On Android 17, it also shows until you allow local network access.
 
 Tap **Cast** in the player. Allow local network access if Android asks. Choose the TV, check the quality and tap **Cast** to start. Until you confirm, playback stays on your device. To switch while casting, open **Quality**, pick a version and tap **Change quality**.
 
@@ -474,7 +474,7 @@ In tests with generated MKV files, both servers kept the 4K picture and the sele
 
 AirPlay is off by default. Turn on **Settings → Playback → AirPlay (experimental)** before starting a Plex or Jellyfin stream. Shelfskip only looks for AirPlay receivers when this is on.
 
-On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change. In the next Android update, such a Mac doesn’t make **Cast** appear by itself.
+On your Mac, open **System Settings → General → AirDrop & Continuity**. Allow AirPlay from **Anyone on the Same Network** or **Everyone**. Keep both devices on the same Wi-Fi. If the Mac allows only **Current User**, Shelfskip names it under the list and explains which setting to change. Such a Mac doesn’t make **Cast** appear by itself.
 
 Tap **Cast** in the player, choose a receiver marked **AirPlay**, check the quality and tap **Cast** again.
 

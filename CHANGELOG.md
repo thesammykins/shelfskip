@@ -1,25 +1,27 @@
 # Shelfskip changes
 
-## Unreleased (Android)
+## [0.1.628](https://github.com/thesammykins/shelfskip/releases/tag/build-628) (Android)
 
-- On a phone or TV, [watch together with Jellyfin SyncPlay](docs/android.md#jellyfin-syncplay-unreleased). We’ve tested the group controls, but not video staying in step between two devices.
-- [Pair a Plex library with a Jellyfin library](docs/android.md#paired-libraries-unreleased) to see both in one list and pick which server to play from.
-- [Shelfskip reads further ahead and waits out a server restart](docs/android.md#buffering-and-server-restarts-unreleased). We’ve tested this on a computer, not on a phone or TV.
+- On a phone or TV, [watch together with Jellyfin SyncPlay](docs/android.md#jellyfin-syncplay). We’ve tested the group controls, but not video staying in step between two devices.
+- [Pair a Plex library with a Jellyfin library](docs/android.md#paired-libraries) to see both in one list and pick which server to play from.
+- [Shelfskip reads further ahead and waits out a server restart](docs/android.md#buffering-and-server-restarts). We’ve tested this on a computer, not on a phone or TV.
 - Fewer buttons on Library and title pages. Refresh, list view, **Watch Together** and versions are now under **⋯**.
 - **Cast** appears in the player only once there’s a device to cast to.
 - Less text on screen. The player’s audio and subtitle buttons are icons, **Stats for nerds** is in playback options, watched titles get a tick, and the time filter on Continue Watching is a clock. In the Live TV guide, the house shows on channels that are on Home.
 - New settings for the buffer size and for when the player’s controls hide.
 - Home brings **Continue Watching** into view if it arrives late, unless you’ve already moved.
-- [Turn a Plex server off](docs/android.md#turn-a-plex-server-off-unreleased) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.
+- [Turn a Plex server off](docs/android.md#turn-a-plex-server-off) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.
 - A library pinned while you’re looking at one Plex server now remembers that server. If an old pin opens the wrong library, remove it and pin it again.
-- On Plex and Jellyfin, [Library shows episodes left and watch progress](docs/android.md#library-progress-unreleased). **Release date** sorts titles across Plex servers even when some dates only have a year.
+- On Plex and Jellyfin, [Library shows episodes left and watch progress](docs/android.md#library-progress). **Release date** sorts titles across Plex servers even when some dates only have a year.
 - Seasons and episodes can show their series logo in Details and the player when Plex or Jellyfin only lists the artwork on the show.
 - Questions and lists of choices open in the bottom corner, or in a sheet on a phone. Text entry and QR codes stay in the centre. Opening a pop-up over video keeps the system bars hidden. A drag ending outside a pop-up no longer closes it.
 - On Plex, **Resume** on a film’s page now uses your pause on this device while it waits to sync. **Start over** still plays from the beginning.
 - If Plex records a finish before the request times out but the reply goes missing, reopening the film before the next sync now keeps your place in a later rewatch. Shelfskip now waits up to 30 seconds for Plex to answer. A finish recorded after that can still restart the film.
 - Look for the new Shelfskip icon on your home screen and the new banner on TV.
+- Both themes use [Shelfskip Cue](assets/cue/specimen.png) for text and controls. The digits in the clock stay the same width as the time changes. The skip arrows leave more room for the 5, 10 or 30 underneath.
+- Bold labels keep adjacent letters apart, including the r and t in Party. Small controls such as Live TV and the microphone have more space between strokes.
 
-## Unreleased (Android and Quest)
+## Unreleased (Quest)
 
 - Both themes use [Shelfskip Cue](assets/cue/specimen.png) for text and controls. The digits in the clock stay the same width as the time changes. The skip arrows leave more room for the 5, 10 or 30 underneath.
 - Bold labels keep adjacent letters apart, including the r and t in Party. Small controls such as Live TV and the microphone have more space between strokes.
