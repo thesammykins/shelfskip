@@ -246,8 +246,8 @@ fun JellyfinLibrary(
     /** The library opened from the menu. */
     library: String? = null,
     paired: PairedShelf? = null,
-    /** Shown first among the page's buttons, such as the viewer's SyncPlay group. */
-    notice: ButtonAction? = null,
+    /** The viewer's SyncPlay group, shown beside the library names. */
+    group: ButtonAction? = null,
     onWatchChange: suspend (Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -284,11 +284,17 @@ fun JellyfinLibrary(
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.refresh().join() },
         playback =
-            listOfNotNull(notice) +
-                (merged?.actions ?: playTitles?.actions(model.state, model::queue).orEmpty()),
+            if (merged != null) {
+                emptyList()
+            } else {
+                playTitles?.actions(model.state, model::queue).orEmpty()
+            },
         onApply = model::applyQuery,
         onHold = { held = it },
         holds = merged == null,
+        group = group,
+        source = merged?.source,
+        away = merged?.away,
         list = model.list,
         onList = model::showAsList,
         pins = pins,

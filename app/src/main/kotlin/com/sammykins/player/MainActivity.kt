@@ -789,7 +789,7 @@ class MainActivity : ComponentActivity() {
                     val groupNotice =
                         group?.let {
                             ButtonAction(
-                                "${it.group.name} · pick something to watch",
+                                it.group.name,
                                 { select(tabs.indexOfTab(SyncPlayPage)) },
                                 PlayerIcons.Party,
                             )

@@ -250,15 +250,19 @@ Search loads more results as you scroll past the first 60.
 
 Continue Watching and Details check the server and any progress still waiting to sync. If you’ve saved the same original and Jellyfin still allows it, Shelfskip plays that file. **Episode autoplay** controls Up Next for both streams and downloads. Download both episodes before going offline.
 
+### Library and title page menus (unreleased)
+
+On a phone or TV, **⋯** beside **Filters** holds **Refresh** and **Add to menu** or **Pin to Home**. On TV it also switches between posters and a list. On a title’s page, **Watch Together** and **Versions** are under **⋯**.
+
 ### Jellyfin SyncPlay (unreleased)
 
-On a phone or TV, open **More → Jellyfin SyncPlay**. Choose **Join** beside a group, or **Start a group**. Then **Choose something to watch**. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
+On a phone or TV, open **More → Jellyfin SyncPlay**. Choose a group to join it, or **Start a group**. Then **Choose something to watch**. The list of groups refreshes by itself. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
 
 ### Paired libraries (unreleased)
 
-On a phone or TV, open **Settings → Servers** to pair a Plex movie or TV library with its Jellyfin match. For each pair, choose which server to play first from. **Library** then shows both as one list of posters. A button above the posters shows only Plex or only Jellyfin.
+On a phone or TV, open **Settings → Servers** to pair a Plex movie or TV library with its Jellyfin match. For each pair, choose which server to play first from. **Library** then shows both as one list of posters. To show only Plex or only Jellyfin, open **Filters → Server** and choose **Apply**.
 
-Films and shows share a poster only when both servers identify them with matching IMDb, TMDB or TVDB numbers. An unfinished copy opens first. **Versions** on its page lists the copies on both servers, and each keeps its own place. If the other server can’t be reached, choose **Retry**. Removing a pair doesn’t sign you out or delete downloads.
+Films and shows share a poster only when both servers identify them with matching IMDb, TMDB or TVDB numbers. An unfinished copy opens first. **⋯ → Versions** on its page lists the copies on both servers, and each keeps its own place. If the other server can’t be reached, choose **Retry**. Removing a pair doesn’t sign you out or delete downloads.
 
 A few limits:
 

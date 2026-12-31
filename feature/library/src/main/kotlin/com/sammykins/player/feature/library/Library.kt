@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.ActionMenu
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
 import com.sammykins.player.core.designsystem.CatalogGrid
@@ -779,8 +780,6 @@ fun LibraryRoute(
     /** The library opened from the menu. */
     library: String? = null,
     paired: PairedShelf? = null,
-    /** Shown first among the page's buttons, such as the viewer's SyncPlay group. */
-    notice: ButtonAction? = null,
     onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -829,11 +828,16 @@ fun LibraryRoute(
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.check(manual = true) },
         playback =
-            listOfNotNull(notice) +
-                (merged?.actions ?: playTitles?.actions(state, model::queue).orEmpty()),
+            if (merged != null) {
+                emptyList()
+            } else {
+                playTitles?.actions(state, model::queue).orEmpty()
+            },
         onApply = model::applyQuery,
         onHold = { held = it },
         holds = merged == null,
+        source = merged?.source,
+        away = merged?.away,
         choices = model.server::libraryChoices,
         servers = servers,
         list = model.list,
@@ -875,6 +879,9 @@ internal fun LibraryScreen(
     onHold: (Title) -> Unit = {},
     /** Off where a title's server isn't the page's own, so a hold could act on the wrong one. */
     holds: Boolean = true,
+    group: ButtonAction? = null,
+    source: SourceFilter? = null,
+    away: Away? = null,
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
     servers: ServerFilter? = null,
     list: Boolean = false,
@@ -916,11 +923,13 @@ internal fun LibraryScreen(
             if (state !is LibraryState.Browse && !touch()) {
                 PlayerText("Library", style = PlayerTheme.type.headline, maxLines = 1)
             }
+            var options by remember { mutableStateOf(false) }
+            val optionsButton = remember { FocusRequester() }
             val controls: @Composable () -> Unit = {
                 if (state is LibraryState.Browse) {
                     if (state.section.kind != SectionKind.Collections && state.section.kind != SectionKind.Playlists) {
                         val section = state.section
-                        key(section.id) { LibraryControls(state.query, { choices(section, it) }, onApply) }
+                        key(section.id) { LibraryControls(state.query, { choices(section, it) }, onApply, source) }
                     }
                     playback.forEachIndexed { index, action ->
                         val focus = remember { FocusRequester() }
@@ -930,23 +939,35 @@ internal fun LibraryScreen(
                         )
                         if (index == returnTo) LaunchedEffect(Unit) { focus.requestFocus() }
                     }
-                    if (!touch() && state.page is LibraryState.Page.Titles) {
-                        val icon = if (list) PlayerIcons.Grid else PlayerIcons.List
-                        PlayerButton(ButtonAction(icon.name, { onList(!list) }, icon, iconOnly = true))
+                    val more = ButtonAction("Library options", { options = true }, PlayerIcons.More, iconOnly = true)
+                    PlayerButton(more, Modifier.focusRequester(optionsButton))
+                    if (options) {
+                        val choices =
+                            buildList {
+                                if (!touch() && state.page is LibraryState.Page.Titles) {
+                                    val icon = if (list) PlayerIcons.Grid else PlayerIcons.List
+                                    val name = if (list) "Show posters" else "Show as list"
+                                    add(ButtonAction(name, { onList(!list) }, icon))
+                                }
+                                if (pins != null && state.query.filterCount == 0 && menuHoldsLibraries()) {
+                                    val on = pins.isOnMenu(state.section)
+                                    val name = if (on) "Remove from menu" else "Add to menu"
+                                    val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
+                                    add(ButtonAction(name, { pins.toggleMenu(state.section) }, icon))
+                                } else if (pins != null && state.query.filterCount > 0) {
+                                    val view = LibraryView(state.section, state.query)
+                                    val on = pins.isOnHome(view)
+                                    val name = if (on) "Unpin from Home" else "Pin to Home"
+                                    val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
+                                    add(ButtonAction(name, { pins.toggle(view) }, icon))
+                                }
+                                add(ButtonAction(refresh.label, refresh.onClick, refresh.icon))
+                            }
+                        ActionMenu("Library options", choices) {
+                            options = false
+                            runCatching { optionsButton.requestFocus() }
+                        }
                     }
-                    if (pins != null && state.query.filterCount == 0 && menuHoldsLibraries()) {
-                        val on = pins.isOnMenu(state.section)
-                        val name = if (on) "Remove from menu" else "Add to menu"
-                        val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
-                        PlayerButton(ButtonAction(name, { pins.toggleMenu(state.section) }, icon, iconOnly = true))
-                    } else if (pins != null && state.query.filterCount > 0) {
-                        val view = LibraryView(state.section, state.query)
-                        val on = pins.isOnHome(view)
-                        val name = if (on) "Unpin from Home" else "Pin to Home"
-                        val icon = if (on) PlayerIcons.Pin else PlayerIcons.PinOutline
-                        PlayerButton(ButtonAction(name, { pins.toggle(view) }, icon, iconOnly = true))
-                    }
-                    if (!touch()) PlayerButton(refresh)
                 }
             }
             when (state) {
@@ -983,17 +1004,6 @@ internal fun LibraryScreen(
                     val sections = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex)
                     val page = state.page
                     val feedback = PlayerTheme.feedback
-                    val total: @Composable () -> Unit = {
-                        if (page is LibraryState.Page.Titles) {
-                            val more = page.more != LibraryState.More.End
-                            PlayerText(
-                                if (more) "${titles.size} loaded" else count(titles.size),
-                                style = PlayerTheme.type.label,
-                                color = PlayerTheme.colors.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                     val names: @Composable (Modifier) -> Unit = { place ->
                         LazyRow(
                             state = sections,
@@ -1028,35 +1038,29 @@ internal fun LibraryScreen(
                                     if (touch()) LaunchedEffect(size) { reveal.bringIntoView() }
                                 }
                             }
-                            if (finger) item { total() }
                         }
                     }
-                    // One line on a TV. A phone, large text, or a paired or group button gives the libraries their own line.
-                    val crowded = !holds || playback.size > 2
-                    if (touch() || LocalDensity.current.fontScale > 1.15f || crowded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        names(Modifier.weight(1f))
+                        group?.let { PlayerButton(it) }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        controls()
+                    }
+                    away?.let {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            names(Modifier.weight(1f))
-                            if (touch()) PlayerButton(refresh)
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            controls()
-                            if (!touch()) total()
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            names(Modifier.weight(1f))
-                            Box(Modifier.padding(end = 8.dp)) { total() }
-                            controls()
+                            PlayerText(it.message, Modifier.weight(1f, fill = false))
+                            PlayerButton(ButtonAction("Retry", it.retry))
                         }
                     }
                     key(servers?.selected, state.section.id, state.query) {

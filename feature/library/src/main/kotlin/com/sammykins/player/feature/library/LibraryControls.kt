@@ -38,6 +38,7 @@ import com.sammykins.player.model.LibraryChoice
 import com.sammykins.player.model.LibraryFilter
 import com.sammykins.player.model.LibraryQuery
 import com.sammykins.player.model.LibrarySort
+import com.sammykins.player.model.PairedProvider
 
 internal fun SharedPreferences.query(id: String): LibraryQuery {
     val values = all
@@ -88,6 +89,8 @@ private val LibrarySort.label: String
             LibrarySort.LastWatched -> "Last watched"
         }
 
+private val PairedProvider?.label get() = this?.name ?: "Plex and Jellyfin"
+
 internal val LibraryQuery.filterCount: Int get() = filters.size + listOf(hdr, unwatched).count { it }
 
 @Composable
@@ -95,11 +98,12 @@ internal fun LibraryControls(
     query: LibraryQuery,
     choices: suspend (LibraryFilter) -> List<LibraryChoice>,
     onApply: (LibraryQuery) -> Unit,
+    source: SourceFilter? = null,
 ) {
     var sorting by remember { mutableStateOf(false) }
     var filtering by remember { mutableStateOf(false) }
     val order = if (query.descending) "↓" else "↑"
-    val count = query.filterCount
+    val count = query.filterCount + if (source?.only == null) 0 else 1
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip("${query.sort.label} $order", false, {
             sorting = true
@@ -132,15 +136,31 @@ internal fun LibraryControls(
         if (filtering) {
             var draft by remember { mutableStateOf(query) }
             var picker by remember { mutableStateOf<LibraryFilter?>(null) }
+            var only by remember { mutableStateOf(source?.only) }
+            var choosingServer by remember { mutableStateOf(false) }
 
             fun back() {
-                if (picker == null) filtering = false else picker = null
+                when {
+                    choosingServer -> choosingServer = false
+                    picker != null -> picker = null
+                    else -> filtering = false
+                }
             }
             PlayerDialog(::back) {
                 val filter = picker
-                if (filter == null) {
-                    FilterOptions(draft, { draft = it }, { picker = it }) {
+                if (choosingServer) {
+                    ChoiceMenu("Server", listOf(null) + PairedProvider.entries, only, { it.label }) {
+                        only = it
+                        choosingServer = false
+                    }
+                } else if (filter == null) {
+                    val server =
+                        source?.let {
+                            ServerRow(only.label, { choosingServer = true }) { only = null }
+                        }
+                    FilterOptions(draft, { draft = it }, { picker = it }, server) {
                         filtering = false
+                        source?.select?.invoke(only)
                         onApply(draft)
                     }
                 } else {
@@ -156,11 +176,18 @@ internal fun LibraryControls(
     }
 }
 
+internal class ServerRow(
+    val value: String,
+    val choose: () -> Unit,
+    val clear: () -> Unit,
+)
+
 @Composable
 internal fun FilterOptions(
     draft: LibraryQuery,
     update: (LibraryQuery) -> Unit,
     choose: (LibraryFilter) -> Unit,
+    server: ServerRow? = null,
     apply: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -186,6 +213,7 @@ internal fun FilterOptions(
                 }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
+            if (server != null) item { PreferenceRow("Server", server.value, server.choose) }
             items(LibraryFilter.entries) { filter ->
                 PreferenceRow(filter.name, draft.filters[filter]?.label ?: "Any", { choose(filter) })
             }
@@ -194,6 +222,7 @@ internal fun FilterOptions(
             listOf(
                 ButtonAction("Clear", {
                     update(LibraryQuery(draft.sort, draft.descending))
+                    server?.clear?.invoke()
                 }),
                 ButtonAction("Apply", apply, primary = true),
             ),

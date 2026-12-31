@@ -25,6 +25,7 @@ import com.sammykins.player.core.designsystem.Loading
 import com.sammykins.player.core.designsystem.MenuPanel
 import com.sammykins.player.core.designsystem.PlayerDialog
 import com.sammykins.player.core.designsystem.PlayerText
+import com.sammykins.player.core.designsystem.PreferenceRow
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.jellyfin.Jellyfin
 import com.sammykins.player.jellyfin.JellyfinError
@@ -155,49 +156,42 @@ private fun PairList(
     modifier: Modifier = Modifier,
     store: (List<LibraryPair>) -> Unit,
 ) {
+    var opened by remember(pairs) { mutableStateOf<LibraryPair?>(null) }
+    var preferring by remember(pairs) { mutableStateOf(false) }
     var choosing by remember(pairs) { mutableStateOf<LibrarySection?>(null) }
-    var preferring by remember(pairs) { mutableStateOf<LibraryPair?>(null) }
-
     val free = right.ready.orEmpty().filter { section -> pairs.none { it.jellyfin.id == section.id } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PlayerText("Paired libraries show as one in Library")
         SourceMessage("Plex", left)
         SourceMessage("Jellyfin", right)
-        pairs.forEach { pair ->
-            PairRow("Plex “${pair.plex.name}” and Jellyfin “${pair.jellyfin.name}” · Unpair") {
-                store(pairs - pair)
-            }
-            PairRow("Play first from: ${pair.preferred.label}") { preferring = pair }
-        }
-        left.ready.orEmpty().filter { section -> pairs.none { it.plex.id == section.id } }.forEach { section ->
-            val match = suggestion(section, free)
-            if (match != null) {
-                PairRow("Pair “${section.name}” with Jellyfin “${match.name}”") {
-                    store(pairs + LibraryPair(section, match, PreferredCopy.Best))
+        pairs.forEach { pair -> PairRow("${pair.plex.name} + ${pair.jellyfin.name}") { opened = pair } }
+        left.ready
+            .orEmpty()
+            .filter { section -> pairs.none { it.plex.id == section.id } && free.any { it.kind == section.kind } }
+            .forEach { section -> PairRow(section.name) { choosing = section } }
+    }
+    opened?.let { pair ->
+        PlayerDialog({ if (preferring) preferring = false else opened = null }) {
+            if (preferring) {
+                ChoiceMenu("Play first from", PreferredCopy.entries, pair.preferred, { it.label }) { choice ->
+                    store(pairs.map { if (it == pair) it.copy(preferred = choice) else it })
                 }
-            }
-            if (free.any { it.kind == section.kind && it != match }) {
-                PairRow("Pair “${section.name}” with another library") { choosing = section }
+            } else {
+                MenuPanel("${pair.plex.name} + ${pair.jellyfin.name}") {
+                    PreferenceRow("Play first from", pair.preferred.label, { preferring = true })
+                    PairRow("Unpair") { store(pairs - pair) }
+                }
             }
         }
     }
     choosing?.let { section ->
+        val match = suggestion(section, free)
         PlayerDialog({ choosing = null }) {
-            MenuPanel("Jellyfin library") {
-                free.filter { it.kind == section.kind }.forEach { other ->
-                    PairRow(other.name) {
-                        choosing = null
+            MenuPanel("Pair ${section.name} with") {
+                free.filter { it.kind == section.kind }.sortedByDescending { it == match }.forEach { other ->
+                    PreferenceRow(other.name, if (other == match) "Suggested" else "", {
                         store(pairs + LibraryPair(section, other, PreferredCopy.Best))
-                    }
+                    })
                 }
-            }
-        }
-    }
-    preferring?.let { pair ->
-        PlayerDialog({ preferring = null }) {
-            ChoiceMenu("Play first from", PreferredCopy.entries, pair.preferred, { it.label }) { choice ->
-                preferring = null
-                store(pairs.map { if (it == pair) it.copy(preferred = choice) else it })
             }
         }
     }

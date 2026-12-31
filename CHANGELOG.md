@@ -5,6 +5,7 @@
 - On a phone or TV, [watch together with Jellyfin SyncPlay](docs/android.md#jellyfin-syncplay-unreleased). We’ve tested the group controls, but not video staying in step between two devices.
 - [Pair a Plex library with a Jellyfin library](docs/android.md#paired-libraries-unreleased) to see both in one list and pick which server to play from.
 - [Shelfskip reads further ahead and waits out a server restart](docs/android.md#buffering-and-server-restarts-unreleased). We’ve tested this on a computer, not on a phone or TV.
+- Fewer buttons on Library and title pages. Refresh, list view, **Watch Together** and versions are now under **⋯**.
 - New settings for the buffer size and for when the player’s controls hide.
 - Home brings **Continue Watching** into view if it arrives late, unless you’ve already moved.
 - [Turn a Plex server off](docs/android.md#turn-a-plex-server-off-unreleased) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.

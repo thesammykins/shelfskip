@@ -930,12 +930,6 @@ internal fun DetailsScreen(
                                     ),
                                 )
                             }
-                            versionsAcross?.let { add(it) }
-                            val shared =
-                                next ?: title.takeIf {
-                                    part != null && (it.kind is TitleKind.Movie || it.kind is TitleKind.Episode)
-                                }
-                            val afterPlay = size
                             if (show || title.kind is TitleKind.Movie) watchlist?.let { add(it) }
                             if (source != null) {
                                 if ((originals ?: versions).size > 1) {
@@ -1010,28 +1004,10 @@ internal fun DetailsScreen(
                                     cue = Cue.Open,
                                 ),
                             )
-                            if (onTogether != null && shared != null) {
-                                val suffix = number?.let { " $it" }.orEmpty()
-                                // The touch toolbar pins Play at the trailing edge.
-                                add(
-                                    if (touch()) size else afterPlay,
-                                    ButtonAction(
-                                        "Watch Together$suffix",
-                                        {
-                                            if (shared == title && page.details.cuts.size > 1) {
-                                                picker = VersionAction.Together
-                                            } else {
-                                                onTogether(shared)
-                                            }
-                                        },
-                                        PlayerIcons.Party,
-                                        cue = Cue.Open,
-                                        revealLabelOnFocus = true,
-                                    ),
-                                )
-                            }
                         }
                     var languages by remember(title.id) { mutableStateOf(false) }
+                    val next = page.upNext.takeIf { show }
+                    val number = (next?.kind as? TitleKind.Episode)?.number
                     if (more || languages) {
                         val choices =
                             buildList {
@@ -1047,9 +1023,34 @@ internal fun DetailsScreen(
                                     )
                                     addAll(actions.filter { !it.primary && it.icon != PlayerIcons.More })
                                 }
-                                if (part != null && versions.size > 1) {
+                                // One row for every copy: both servers' when the library is paired.
+                                if (versionsAcross != null) {
+                                    add(versionsAcross)
+                                } else if (part != null && versions.size > 1) {
                                     val version = { picker = VersionAction.Play }
-                                    add(ButtonAction("Play version", version, PlayerIcons.Versions, cue = Cue.Open))
+                                    add(ButtonAction("Versions", version, PlayerIcons.Versions, cue = Cue.Open))
+                                }
+                                val shared =
+                                    next ?: title.takeIf {
+                                        part != null && (it.kind is TitleKind.Movie || it.kind is TitleKind.Episode)
+                                    }
+                                if (onTogether != null && shared != null) {
+                                    val suffix = number?.let { " $it" }.orEmpty()
+                                    val together = {
+                                        if (shared == title && page.details.cuts.size > 1) {
+                                            picker = VersionAction.Together
+                                        } else {
+                                            onTogether(shared)
+                                        }
+                                    }
+                                    add(
+                                        ButtonAction(
+                                            "Watch Together$suffix",
+                                            together,
+                                            PlayerIcons.Party,
+                                            cue = Cue.Open,
+                                        ),
+                                    )
                                 }
                                 if (part != null && offset > 0) {
                                     val restart = {

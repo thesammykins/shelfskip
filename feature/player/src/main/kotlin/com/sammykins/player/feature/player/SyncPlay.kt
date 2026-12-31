@@ -17,10 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sammykins.player.core.designsystem.ActionMenu
 import com.sammykins.player.core.designsystem.Avatar
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
@@ -44,6 +47,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private const val GROUPS_EVERY_MS = 10_000L
 
 class SyncPlayModel(
     server: Jellyfin,
@@ -172,7 +177,10 @@ fun SyncPlayRoute(
 ) {
     val state by model.state.collectAsState()
     LaunchedEffect(state is SyncPlayState.InGroup, state is SyncPlayState.Waiting) {
-        if (state !is SyncPlayState.InGroup && state !is SyncPlayState.Waiting) model.refresh()
+        while (state !is SyncPlayState.InGroup && state !is SyncPlayState.Waiting) {
+            model.refresh()
+            delay(GROUPS_EVERY_MS)
+        }
     }
     CatalogFrame(destinations, selected, onSelect, poster = null) {
         SyncPlayLobby(state, model.groups, model.busy, model.failed, model::enter, model::refresh, model::leave, browse)
@@ -210,8 +218,10 @@ private fun SyncPlayLobby(
             joined != null -> {
                 val members = joined.group.participants
                 Row(
+                    Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = "In this group: ${members.joinToString()}"
+                    },
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     members.take(5).forEachIndexed {
                         index,
@@ -219,7 +229,6 @@ private fun SyncPlayLobby(
                         ->
                         Avatar(name.take(1), size = 40.dp, variant = index)
                     }
-                    PlayerText(members.joinToString(), Modifier.weight(1f))
                 }
                 PlayerButton(
                     ButtonAction("Choose something to watch", browse, primary = true),
@@ -229,12 +238,17 @@ private fun SyncPlayLobby(
             }
 
             else -> {
-                if (failed || state is SyncPlayState.Rejected) PlayerText("Couldn’t connect to SyncPlay.")
+                val broken = failed || state is SyncPlayState.Rejected
+                if (broken) PlayerText("Couldn’t connect to SyncPlay.")
                 val found = groups.orEmpty()
                 found.forEachIndexed { index, group ->
+                    val spoken = "Join ${group.name}, with ${group.participants.joinToString()}"
                     WideRow(
                         { enter(group) },
-                        Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = spoken }
+                            .then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
                     ) {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -249,19 +263,30 @@ private fun SyncPlayLobby(
                                 size = 40.dp,
                                 variant = index,
                             )
-                            Column(Modifier.weight(1f)) {
-                                PlayerText(group.name)
-                                PlayerText(group.participants.joinToString(), style = PlayerTheme.type.label)
-                            }
-                            PlayerText("Join")
+                            PlayerText(group.name, Modifier.weight(1f))
                         }
                     }
                 }
-                PlayerButton(
-                    ButtonAction("Start a group", { enter(null) }, primary = true),
-                    if (found.isEmpty()) Modifier.focusRequester(focus) else Modifier,
-                )
-                PlayerButton(ButtonAction("Refresh", refresh))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayerButton(
+                        ButtonAction("Start a group", { enter(null) }, primary = found.isEmpty()),
+                        if (found.isEmpty()) Modifier.focusRequester(focus) else Modifier,
+                    )
+                    if (broken) {
+                        PlayerButton(ButtonAction("Refresh", refresh))
+                    } else {
+                        var more by remember { mutableStateOf(false) }
+                        PlayerButton(
+                            ButtonAction("More SyncPlay options", { more = true }, PlayerIcons.More, iconOnly = true),
+                        )
+                        if (more) {
+                            ActionMenu("SyncPlay", listOf(ButtonAction("Refresh groups", refresh))) { more = false }
+                        }
+                    }
+                }
             }
         }
     }

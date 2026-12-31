@@ -49,9 +49,22 @@ class PairedShelf(
 private fun PairedShelf.storageId(provider: PairedProvider) =
     if (provider == PairedProvider.Plex) plex?.storageId else jellyfin?.storageId
 
+/** Which server's titles the paired library shows; null shows both. It is not part of the library query. */
+internal class SourceFilter(
+    val only: PairedProvider?,
+    val select: (PairedProvider?) -> Unit,
+)
+
+/** A server that didn't answer, so some titles are missing. */
+internal class Away(
+    val message: String,
+    val retry: () -> Unit,
+)
+
 internal class PairedPage(
     val state: LibraryState,
-    val actions: List<ButtonAction>,
+    val source: SourceFilter,
+    val away: Away?,
     val artwork: (Artwork, Int, Int) -> String?,
     val open: (Title) -> Unit,
 )
@@ -178,7 +191,6 @@ internal fun pairedPage(
     // Genre and collection keys belong to one server, so a filtered page stays on the viewer's own.
     if (state.query.filters.isNotEmpty()) return null
     var only by rememberSaveable(pair.plex.id) { mutableStateOf<PairedProvider?>(null) }
-    var choosing by remember(pair) { mutableStateOf(false) }
     var attempt by remember(pair) { mutableIntStateOf(0) }
     var plex by remember(pair, state.query, shelf.plex) { mutableStateOf(Arriving()) }
     var jellyfin by remember(pair, state.query, shelf.jellyfin) { mutableStateOf(Arriving()) }
@@ -223,33 +235,18 @@ internal fun pairedPage(
             done -> LibraryState.Page.Empty
             else -> LibraryState.Page.Loading
         }
-    val label = only?.let { "${it.name} only" } ?: "Plex and Jellyfin"
-    val actions =
-        buildList {
-            add(ButtonAction(label, { choosing = true }))
-            val away =
-                listOfNotNull("Plex".takeIf { plex.failed }, "Jellyfin".takeIf { jellyfin.failed })
-            if (away.isNotEmpty()) {
-                add(
-                    ButtonAction("${away.joinToString(" and ")} isn’t answering · Retry", {
-                        shelf.reconnect()
-                        attempt++
-                    }),
-                )
+    val missing = listOfNotNull("Plex".takeIf { plex.failed }, "Jellyfin".takeIf { jellyfin.failed })
+    val away =
+        missing.takeIf { it.isNotEmpty() }?.let {
+            Away("${it.joinToString(" and ")} ${if (it.size == 1) "isn’t" else "aren’t"} answering") {
+                shelf.reconnect()
+                attempt++
             }
         }
-    if (choosing) {
-        PlayerDialog({ choosing = false }) {
-            val choices = listOf(null, PairedProvider.Plex, PairedProvider.Jellyfin)
-            ChoiceMenu("Show", choices, only, { it?.name ?: "Plex and Jellyfin" }) {
-                only = it
-                choosing = false
-            }
-        }
-    }
     return PairedPage(
         state.copy(page = page),
-        actions,
+        SourceFilter(only) { only = it },
+        away,
         { art, width, height ->
             when (providers[art]) {
                 PairedProvider.Plex -> shelf.plex?.artworkUrl(art, width, height)?.toString()

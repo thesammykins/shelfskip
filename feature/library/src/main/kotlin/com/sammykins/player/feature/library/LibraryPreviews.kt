@@ -196,5 +196,5 @@ private fun LibraryPhonePreview() =
 @Composable
 private fun FiltersPreview() =
     DialogPreview {
-        FilterOptions(LibraryQuery(unwatched = true), {}, {}, {})
+        FilterOptions(LibraryQuery(unwatched = true), {}, {}) {}
     }
