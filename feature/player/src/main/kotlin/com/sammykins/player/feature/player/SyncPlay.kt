@@ -97,7 +97,8 @@ class SyncPlayModel(
         positionMs: Long,
     ) = request { setQueue(ids, 0, positionMs) }
 
-    fun stop() = request { if (state.value is SyncPlayState.InGroup) this.stop() }
+    /** Back out of the group's video. With the server unreachable there is no group to stop, so leave it. */
+    fun stop() = request { if (state.value is SyncPlayState.InGroup) this.stop() else this.leave() }
 
     internal fun play(playing: Boolean) = request { if (playing) play() else pause() }
 

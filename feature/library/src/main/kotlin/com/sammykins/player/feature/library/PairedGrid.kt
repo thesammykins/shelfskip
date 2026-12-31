@@ -94,7 +94,8 @@ private suspend fun readPlex(
                 do {
                     val limit = if (page == null) FIRST_PAGE else NEXT_PAGE
                     val next = plex.libraryPage(pair.plex, page, query, limit = limit)
-                    titles = titles + next.titles
+                    // Each Plex page holds everything read so far.
+                    titles = next.titles
                     emit(Arriving(titles, done = next.nextOffset == null))
                     page = next
                 } while (next.nextOffset != null)
