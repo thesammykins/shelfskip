@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -301,6 +303,14 @@ fun EpisodesLeft(
     )
 }
 
+/** Marks a finished title on its picture. */
+@Composable
+fun WatchedTick(modifier: Modifier = Modifier) {
+    Box(modifier.background(Color.Black.copy(alpha = 0.82f), CircleShape).padding(3.dp)) {
+        Icon(PlayerIcons.Watched, "Watched", Modifier.size(16.dp), tint = Color.White)
+    }
+}
+
 @Composable
 fun PosterProgress(
     fraction: Float?,
@@ -341,9 +351,10 @@ fun CatalogPoster(
     dimmed: Boolean = false,
     unwatchedEpisodes: Int? = null,
     progress: Float? = null,
+    watched: Boolean = false,
 ) {
     val picture = if (dimmed) Modifier.alpha(0.35f) else Modifier
-    val label = if (subtitle == null) title else "$title, $subtitle"
+    val label = listOfNotNull(title, subtitle, "Watched".takeIf { watched }).joinToString()
     val target =
         focusModifier.fillMaxWidth().semantics {
             contentDescription =
@@ -384,7 +395,10 @@ fun CatalogPoster(
                         PlayerText(title, visual, style = PlayerTheme.type.label)
                         if (subtitle != null) PlayerText(subtitle, visual, style = PlayerTheme.type.caption)
                     }
-                    EpisodesLeft(unwatchedEpisodes, Modifier.align(Alignment.Top).padding(top = 4.dp, end = 6.dp))
+                    val corner = Modifier.align(Alignment.Top).padding(top = 4.dp, end = 6.dp)
+                    EpisodesLeft(unwatchedEpisodes, corner)
+                    // The row's own label says it.
+                    if (watched) WatchedTick(corner.clearAndSetSemantics {})
                 }
             }
         }
@@ -409,6 +423,7 @@ fun CatalogPoster(
                 )
                 CatalogThumbnail(url, onImage)
                 EpisodesLeft(unwatchedEpisodes, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                if (watched) WatchedTick(Modifier.align(Alignment.TopEnd).padding(8.dp).clearAndSetSemantics {})
                 PosterProgress(progress, Modifier.align(Alignment.BottomCenter))
             }
         }

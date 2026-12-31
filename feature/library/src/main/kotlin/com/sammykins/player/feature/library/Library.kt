@@ -742,13 +742,6 @@ internal fun PlayTitles.actions(
 
 private fun count(size: Int) = if (size == 1) "1 title" else "$size titles"
 
-private fun Title.yearLabel(year: Int?) =
-    when {
-        !watched -> year?.toString()
-        year == null -> "Watched"
-        else -> "$year · Watched"
-    }
-
 @Composable
 fun LibraryRoute(
     server: PlexServer,
@@ -1142,16 +1135,19 @@ internal fun LibraryScreen(
                                             rowPoster = if (list) listPoster else 75.dp,
                                             unwatchedEpisodes = item.episodeCounts?.unwatched,
                                             progress = item.watchProgress,
+                                            watched =
+                                                item.watched &&
+                                                    (item.kind is TitleKind.Movie || item.kind is TitleKind.Show),
                                             subtitle =
                                                 item
                                                     .caption(
                                                         when (val kind = item.kind) {
                                                             is TitleKind.Movie -> {
-                                                                item.yearLabel(kind.year)
+                                                                kind.year?.toString()
                                                             }
 
                                                             is TitleKind.Show -> {
-                                                                item.yearLabel(kind.year)
+                                                                kind.year?.toString()
                                                             }
 
                                                             is TitleKind.Collection, is TitleKind.Playlist -> {

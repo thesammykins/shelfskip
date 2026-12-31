@@ -364,13 +364,14 @@ private fun PlayerButton(
 /** Material's Expressive filter chip: 12 dp corners that become a full pill when on. */
 @Composable
 fun FilterChip(
-    label: String,
+    /** Null shows the icon alone, which [spokenLabel] then names. */
+    label: String?,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 16.dp,
     cue: Cue = Cue.Tap,
-    spokenLabel: String = label,
+    spokenLabel: String = label.orEmpty(),
     icon: ImageVector? = null,
     /** Marks a chip that opens a list instead of switching something on. */
     opens: Boolean = false,
@@ -410,7 +411,8 @@ fun FilterChip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val lead = icon ?: PlayerIcons.Check.takeIf { selected && !opens }
-                if (lead != null) Icon(lead, contentDescription = null, Modifier.size(18.dp))
+                if (lead != null) Icon(lead, spokenLabel.takeIf { label == null }, Modifier.size(18.dp))
+                if (label == null) return@Row
                 PlayerText(
                     label,
                     if (spokenLabel ==

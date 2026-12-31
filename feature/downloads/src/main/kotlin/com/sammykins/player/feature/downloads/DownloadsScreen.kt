@@ -58,6 +58,7 @@ import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.PopoverActions
+import com.sammykins.player.core.designsystem.WatchedTick
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.frostedEdges
 import com.sammykins.player.core.designsystem.time
@@ -103,7 +104,7 @@ internal fun DownloadsScreen(
                 val status = listOfNotNull("Offline".takeIf { page?.offline == true }, space).joinToString(" · ")
                 if (status.isNotEmpty()) PlayerText(status, style = PlayerTheme.type.title)
             }
-            storage.forEach { StorageBar(it, showFree = storage.size > 1) }
+            storage.forEach { StorageBar(it, several = storage.size > 1) }
             val failed = page?.removalFailures ?: 0
             if (failed > 0) {
                 PlayerText(
@@ -275,7 +276,8 @@ private fun LazyListScope.groupHeaders(
 @Composable
 private fun StorageBar(
     storage: Storage,
-    showFree: Boolean,
+    /** With one place to save, the header already says what's free and the name says nothing. */
+    several: Boolean,
 ) {
     val colors = PlayerTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,15 +294,15 @@ private fun StorageBar(
                     Box(Modifier.weight(bytes.toFloat()).fillMaxHeight().background(color, RoundedCornerShape(4.dp)))
                 }
         }
-        PlayerText(
+        val line =
             listOfNotNull(
-                storage.name,
+                storage.name.takeIf { several },
                 storage.downloadsBytes.takeIf { it > 0 }?.let { "${formatBytes(it)} downloads" },
-                "${formatBytes(storage.freeBytes)} free".takeIf { showFree },
-            ).joinToString(" · "),
-            style = PlayerTheme.type.caption,
-            color = colors.onSurfaceVariant,
-        )
+                "${formatBytes(storage.freeBytes)} free".takeIf { several },
+            ).joinToString(" · ")
+        if (line.isNotEmpty()) {
+            PlayerText(line, style = PlayerTheme.type.caption, color = colors.onSurfaceVariant)
+        }
     }
 }
 
@@ -378,6 +380,8 @@ private fun DownloadItem(
                                 style = PlayerTheme.type.caption,
                                 maxLines = if (narrow) 3 else 1,
                             )
+                            // With no room for the picture, the tick goes under the size.
+                            if (!showThumb && row.viewing == Viewing.Watched) WatchedTick()
                             if (row.status == RowStatus.WaitingForUnmetered) {
                                 PlayerText("Waiting for unmetered network", style = PlayerTheme.type.caption)
                             }
@@ -416,15 +420,11 @@ private fun Thumbnail(
         if (viewing is Viewing.InProgress) {
             MediaProgress(viewing.fraction, Modifier.align(Alignment.BottomCenter).padding(6.dp))
         }
+        if (viewing == Viewing.Watched) WatchedTick(Modifier.align(Alignment.TopEnd).padding(4.dp))
     }
 }
 
-private fun Viewing.text(): String? =
-    when (this) {
-        Viewing.Unwatched -> null
-        is Viewing.InProgress -> "${time(leftMs + 999)} left"
-        Viewing.Watched -> "Watched"
-    }
+private fun Viewing.text(): String? = (this as? Viewing.InProgress)?.let { "${time(it.leftMs + 999)} left" }
 
 @Composable
 private fun Status(status: RowStatus) {

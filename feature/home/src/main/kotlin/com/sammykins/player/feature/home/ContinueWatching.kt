@@ -131,7 +131,10 @@ internal fun TimeHeading(
                 .distinct()
                 .sorted()
         }
-    val label = if (minutes == null) "Any length" else "Up to $minutes min"
+    val length = if (minutes == null) "Any length" else "Up to $minutes min"
+    // Until there's a limit the clock stands alone. A remote resting on it names it.
+    var focused by remember { mutableStateOf(false) }
+    val named = minutes != null || (focused && !touch())
     // Large text moves the button to its own line before a word in the name can break.
     FlowRow(
         modifier.fillMaxWidth(),
@@ -142,9 +145,11 @@ internal fun TimeHeading(
         if (steps.isNotEmpty() || minutes != null) {
             var choosing by remember { mutableStateOf(false) }
             FilterChip(
-                label,
+                length.takeIf { named },
                 minutes != null,
                 { choosing = true },
+                Modifier.onFocusChanged { focused = it.isFocused },
+                spokenLabel = length,
                 icon = PlayerIcons.Clock,
                 cue = Cue.Open,
                 opens = true,

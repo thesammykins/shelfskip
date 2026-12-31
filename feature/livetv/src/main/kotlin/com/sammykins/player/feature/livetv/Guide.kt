@@ -65,6 +65,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sammykins.player.core.designsystem.ActionMenu
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.FilterChip
 import com.sammykins.player.core.designsystem.Loading
@@ -507,7 +508,10 @@ private fun Track(
     }
 }
 
-/** The channel's own button adds it to Home or takes it off. */
+/**
+ * The channel's own button adds it to Home or takes it off, from a small menu on a touch screen. The house shows
+ * on channels that are on Home and on the one a remote is pointing at.
+ */
 @Composable
 private fun ChannelCell(
     station: Station,
@@ -516,14 +520,28 @@ private fun ChannelCell(
     toggle: () -> Unit,
 ) {
     val channel = station.channel
+    val isTouch = touch()
+    var focused by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val pointed = focused && !isTouch && showsFocus()
+    if (menu) {
+        val label = if (onHome) "Remove from Home" else "Show on Home"
+        val icon = if (onHome) PlayerIcons.HomeOutline else PlayerIcons.Home
+        ActionMenu(station.label, listOf(ButtonAction(label, toggle, icon)), station.server) { menu = false }
+    }
     WideRow(
-        toggle,
-        modifier.semantics {
-            contentDescription = listOfNotNull("Show ${station.label} on Home", station.server).joinToString()
-            toggleableState = ToggleableState(onHome)
+        { if (isTouch) menu = true else toggle() },
+        modifier.onFocusChanged { focused = it.isFocused }.semantics {
+            if (isTouch) {
+                contentDescription =
+                    listOfNotNull(station.label, station.server, "On Home".takeIf { onHome }).joinToString()
+            } else {
+                contentDescription = listOfNotNull("Show ${station.label} on Home", station.server).joinToString()
+                toggleableState = ToggleableState(onHome)
+            }
         },
         verticalPadding = 0.dp,
-        horizontalPadding = if (touch()) 8.dp else 14.dp,
+        horizontalPadding = if (isTouch) 8.dp else 14.dp,
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -533,11 +551,11 @@ private fun ChannelCell(
                     style = PlayerTheme.type.title,
                     maxLines = 1,
                 )
-                PlayerIcon(
-                    if (onHome) PlayerIcons.Home else PlayerIcons.HomeOutline,
-                    null,
-                    Modifier.size(20.dp).alpha(if (onHome) 1f else 0.6f),
-                )
+                if (onHome) {
+                    PlayerIcon(PlayerIcons.Home, null, Modifier.size(20.dp))
+                } else if (pointed) {
+                    PlayerIcon(PlayerIcons.HomeOutline, null, Modifier.size(20.dp).alpha(0.6f))
+                }
             }
             if (channel.number.isNotBlank() && channel.name != channel.number) {
                 PlayerText(channel.name, style = PlayerTheme.type.label, maxLines = 1)

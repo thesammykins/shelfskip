@@ -7,6 +7,7 @@
 - [Shelfskip reads further ahead and waits out a server restart](docs/android.md#buffering-and-server-restarts-unreleased). We’ve tested this on a computer, not on a phone or TV.
 - Fewer buttons on Library and title pages. Refresh, list view, **Watch Together** and versions are now under **⋯**.
 - **Cast** appears in the player only once there’s a device to cast to.
+- Less text on screen. The player’s audio and subtitle buttons are icons, **Stats for nerds** is in playback options, watched titles get a tick, and the time filter on Continue Watching is a clock. In the Live TV guide, the house shows on channels that are on Home.
 - New settings for the buffer size and for when the player’s controls hide.
 - Home brings **Continue Watching** into view if it arrives late, unless you’ve already moved.
 - [Turn a Plex server off](docs/android.md#turn-a-plex-server-off-unreleased) for just your profile. Finished downloads still play. Resume unfinished downloads after you turn it back on.

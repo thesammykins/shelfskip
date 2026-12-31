@@ -61,6 +61,8 @@ internal fun OptionsRoute(
     mobile: Boolean,
     close: () -> Unit,
     grouped: Boolean = false,
+    stats: Boolean = false,
+    toggleStats: () -> Unit = {},
 ) {
     val engine = model.engine
     val passthrough by engine.passthrough.collectAsState()
@@ -114,6 +116,8 @@ internal fun OptionsRoute(
         failure,
         model.conversionReason?.description,
         grouped,
+        stats,
+        toggleStats,
     ) {
         model.switchQuality(it)
     }
@@ -145,6 +149,8 @@ internal fun OptionsSheet(
     failure: String? = null,
     reason: String? = null,
     grouped: Boolean = false,
+    stats: Boolean = false,
+    toggleStats: () -> Unit = {},
     switch: (StreamQuality) -> Unit = {},
 ) {
     val first =
@@ -303,6 +309,7 @@ internal fun OptionsSheet(
         Option(Setting.Position, SubtitleStyle.Position.entries, style.position, {
             it.name
         }) { styleChange(style.copy(position = it)) }
+        if (!choosing) PreferenceRow("Stats for nerds", if (stats) "On" else "Off", toggleStats)
     }
     if (selected != Setting.Quality || showQuality) {
         LaunchedEffect(choosing, first, value.fixedColours) { focus.requestFocus() }

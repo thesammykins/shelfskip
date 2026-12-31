@@ -119,6 +119,7 @@ import com.sammykins.player.core.designsystem.TitleHold
 import com.sammykins.player.core.designsystem.TitleName
 import com.sammykins.player.core.designsystem.ToolbarButton
 import com.sammykins.player.core.designsystem.WatchedDialog
+import com.sammykins.player.core.designsystem.WatchedTick
 import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.bleed
 import com.sammykins.player.core.designsystem.catalogInsets
@@ -1424,7 +1425,7 @@ private fun EpisodePane(
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(24.dp))
                 .background(PlayerTheme.colors.primaryContainer),
-        ) { EpisodeStill(actions.still(episode), kind?.episode) }
+        ) { EpisodeStill(actions.still(episode), kind?.episode, episode.watched) }
         PlayerText(episode.name, Modifier.padding(top = 8.dp), style = PlayerTheme.type.headline)
         PlayerText(
             listOfNotNull(kind?.number, episode.progress()).joinToString(" · "),
@@ -1495,8 +1496,7 @@ private fun Heading(
         val small = if (large) PlayerTheme.type.title else PlayerTheme.type.headline
         if (line.isNotEmpty()) PlayerText(line, style = small, maxLines = 2)
     }
-    val meta = facts(state.details).joinToString(" · ")
-    if (meta.isNotEmpty()) PlayerText(meta, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
+    TitleFacts(facts(state.details).joinToString(" · "), emptyList(), title.watched, maxLines = 2)
     val rating =
         state.details.ratings
             .firstOrNull()
@@ -1542,8 +1542,7 @@ private fun PaneHeading(
         TitleName(rememberTitleLogo(name, logo, LogoPlace.Pane, unsure = loading)) {
             PlayerText(name, style = PlayerTheme.type.headline, maxLines = 2)
         }
-        val meta = facts(details).joinToString(" · ")
-        if (meta.isNotEmpty()) PlayerText(meta, color = PlayerTheme.colors.onSurfaceVariant, maxLines = 2)
+        TitleFacts(facts(details).joinToString(" · "), emptyList(), details.title.watched, maxLines = 2)
         status()
     }
     if (loading) {
@@ -1624,7 +1623,7 @@ private fun MediaInfo(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 PlayerText(details.title.name, style = PlayerTheme.type.headline)
-                TitleFacts(facts(details).joinToString(" · "), details.ratings)
+                TitleFacts(facts(details).joinToString(" · "), details.ratings, details.title.watched)
                 part?.badges()?.takeIf { it.isNotEmpty() }?.let { names ->
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1663,8 +1662,7 @@ private fun facts(details: TitleDetails): List<String> {
     // With no cut chosen yet, no one length is the film's.
     val length = title.durationMs.takeIf { title.kind !is TitleKind.Show && it > 0 && details.resumed != null }
     val runtime = length?.let(::duration)
-    val status = "Watched".takeIf { title.watched }
-    return listOfNotNull(year?.toString(), details.contentRating, runtime, status) + details.genres.take(3)
+    return listOfNotNull(year?.toString(), details.contentRating, runtime) + details.genres.take(3)
 }
 
 /** Facts about the title and its file, each a label and a value. */
@@ -1840,7 +1838,8 @@ private val StillWidth = 128.dp
 private fun EpisodeStill(
     still: String?,
     number: Int?,
-) {
+    watched: Boolean,
+) = Box(Modifier.fillMaxSize()) {
     if (still != null) {
         AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     } else if (number != null) {
@@ -1852,6 +1851,7 @@ private fun EpisodeStill(
             PlayerText("$number", style = PlayerTheme.type.headline, color = PlayerTheme.colors.onSurfaceVariant)
         }
     }
+    if (watched) WatchedTick(Modifier.align(Alignment.TopEnd).padding(6.dp))
 }
 
 @Composable
@@ -1887,7 +1887,7 @@ private fun EpisodeRow(
                     .clip(RoundedCornerShape(8.dp))
                     .background(PlayerTheme.colors.primaryContainer),
             ) {
-                EpisodeStill(actions.still(episode), number)
+                EpisodeStill(actions.still(episode), number, episode.watched)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PlayerText(
@@ -2113,10 +2113,10 @@ private fun VersionChoices(
 private fun minutes(ms: Long) = "${ms / 60_000} min"
 
 private fun Title.progress(): String =
-    when {
-        watched -> "Watched"
-        offsetMs in 1 until durationMs -> "${offsetMs / 60_000} of ${minutes(durationMs)}"
-        else -> minutes(durationMs)
+    if (!watched && offsetMs in 1 until durationMs) {
+        "${offsetMs / 60_000} of ${minutes(durationMs)}"
+    } else {
+        minutes(durationMs)
     }
 
 @Composable
@@ -2232,11 +2232,14 @@ private fun EpisodeCard(
                     .onFocusChanged {
                         focused = it.isFocused
                         if (it.isFocused) onFocus()
-                    }.semantics { contentDescription = "$name, $progress" },
+                    }.semantics {
+                        contentDescription =
+                            listOfNotNull(name, progress, "Watched".takeIf { episode.watched }).joinToString()
+                    },
             aspectRatio = 16f / 9f,
         ) {
             Box(Modifier.fillMaxSize().background(PlayerTheme.colors.primaryContainer)) {
-                EpisodeStill(still, number)
+                EpisodeStill(still, number, episode.watched)
             }
         }
         // The card says both lines.

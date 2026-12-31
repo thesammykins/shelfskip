@@ -14,7 +14,7 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 
 ## Find something you can finish
 
-Choose **Any length** in Continue Watching to pick a time limit for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Choose **Any length** in the list to see everything again.
+Choose the clock beside Continue Watching to pick a time limit for that row. If you have half an hour, *Earth and Moon* fits with 18 minutes left. *Inside Orion* needs another minute. Choose **Any length** in the list to see everything again.
 
 If you’ve finished with a title, [take it off Continue Watching](docs/android.md#continue-watching) from the **…** menu on its card. **Series** opens the show on that episode.
 

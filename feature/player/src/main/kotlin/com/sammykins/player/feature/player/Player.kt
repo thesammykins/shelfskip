@@ -252,7 +252,7 @@ private fun AccessibilityManager?.autoplaySeconds(seconds: Int?): Int? {
 }
 
 /** The dock control that takes focus when the dock appears. */
-private enum class Target { Play, Timeline, Audio, Subtitles, Options, Chapters, Stats }
+private enum class Target { Play, Timeline, Audio, Subtitles, Options, Chapters }
 
 private fun List<Chapter>.at(ms: Long) = indexOfLast { it.startMs <= ms }
 
@@ -864,6 +864,12 @@ fun PlayerRoute(
                         close,
                         grouped =
                             syncPlay != null,
+                        stats = showStats,
+                        // The figures show over the picture, so the panel gets out of their way.
+                        toggleStats = {
+                            showStats = !showStats
+                            controls = Controls.Hidden
+                        },
                     )
                 }
             },
@@ -1515,11 +1521,6 @@ private fun PlayerScreen(
                             { target = it },
                             show,
                             toggle,
-                            showStats,
-                            {
-                                toggleStats()
-                                show(Controls.Hidden)
-                            },
                             {
                                 seek(it)
                                 // Keep the dock up while the viewer is still using it.
@@ -1821,8 +1822,6 @@ private fun DockToolbar(
     onTarget: (Target) -> Unit,
     show: (Controls) -> Unit,
     toggle: () -> Unit,
-    showStats: Boolean,
-    toggleStats: () -> Unit,
     seek: (Long) -> Unit,
     cues: PlaybackCues,
     skip: (forward: Boolean) -> Unit,
@@ -1830,20 +1829,22 @@ private fun DockToolbar(
     position: () -> Long,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        // Reserve the icon buttons first, including Close on TV, even for long track names.
-        val trackSpace = maxWidth - (if (touch()) 464.dp else 412.dp) + if (chapters.isEmpty()) 104.dp else 0.dp
         // Five 48 dp buttons still fit a 320 dp phone when Play gives up its extra width.
         val playWidth = if (touch() && maxWidth < 288.dp) 48.dp else 64.dp
-        val fontScale = LocalDensity.current.fontScale
-        val languageWidth = 64.dp + 60.dp * fontScale
-        val compact = trackSpace < maxOf(300.dp, languageWidth * 2)
-        val audioWidth = (trackSpace - languageWidth).coerceIn(48.dp, 220.dp)
-        val showFormat = audioWidth >= 220.dp * fontScale
+        // A phone too narrow for one row of icons stacks the track and option buttons under the transport.
+        val stacked = touch() && maxWidth < if (chapters.isEmpty()) 408.dp else 512.dp
+        var focused by remember { mutableStateOf<Target?>(null) }
         val mark = { to: Target ->
             Modifier.focusRequester(targets.getValue(to)).onFocusChanged {
-                if (it.isFocused) onTarget(to)
+                if (it.isFocused) {
+                    focused = to
+                    onTarget(to)
+                } else if (focused == to) {
+                    focused = null
+                }
             }
         }
+        val remote = !touch()
         val keys =
             Modifier.onPreviewKeyEvent {
                 if (it.key == Key.DirectionDown && controls == Controls.Dock) {
@@ -1881,39 +1882,28 @@ private fun DockToolbar(
             val audio = tracks.firstOrNull { it.audio && it.selected }
             val subtitles = tracks.firstOrNull { !it.audio && it.selected }?.name() ?: "Off"
             val audioName = audio?.let { listOfNotNull(it.name(), it.format()).joinToString(" · ") }
+            // Icons alone. A remote resting on one names the track; the panels name it for everyone.
             ToolbarButton(
                 PlayerIcons.Audio,
-                if (compact) null else audio?.audioLabel(showFormat) ?: "Audio",
+                if (remote && focused == Target.Audio) audio?.audioLabel() ?: "Audio" else null,
                 { show(Controls.Audio) },
-                mark(Target.Audio).widthIn(max = audioWidth),
+                mark(Target.Audio).widthIn(max = 220.dp),
                 contentDescription = "Audio, ${audioName ?: "No track selected"}",
             )
             ToolbarButton(
                 PlayerIcons.Subtitles,
-                if (compact) null else subtitles,
+                subtitles.takeIf { remote && focused == Target.Subtitles },
                 { show(Controls.Subtitles) },
-                mark(Target.Subtitles).widthIn(max = (trackSpace - audioWidth).coerceIn(48.dp, 200.dp)),
+                mark(Target.Subtitles).widthIn(max = 200.dp),
                 contentDescription = "Subtitles, $subtitles",
             )
             ToolbarButton(PlayerIcons.Chapters, null, {
                 show(if (controls == Controls.Shelf) Controls.Dock else Controls.Shelf)
             }, mark(Target.Chapters))
-            ToolbarButton(
-                PlayerIcons.Stats,
-                null,
-                toggleStats,
-                mark(Target.Stats)
-                    .background(
-                        if (showStats) PlayerTheme.colors.primaryContainer else Color.Transparent,
-                        RoundedCornerShape(50),
-                    ).semantics {
-                        stateDescription = if (showStats) "On" else "Off"
-                    },
-            )
             ToolbarButton(PlayerIcons.Settings, null, { show(Controls.Options) }, mark(Target.Options))
         }
         // Even without labels, Audio and Subtitles each need a 48 dp target.
-        if (touch() && trackSpace < 96.dp) {
+        if (stacked) {
             Column(
                 Modifier.panelScroll(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -2358,7 +2348,7 @@ private fun Example(
         onPictureInPicture = if (input == Input.Touch && pip) ({}) else null,
         options = { close ->
             val choices = exampleQualities()
-            OptionsSheet(options, {}, input == Input.Touch, close, choices.first(), choices)
+            OptionsSheet(options, {}, input == Input.Touch, close, choices.first(), choices, stats = stats != null)
         },
         title =
             Title(
@@ -2870,11 +2860,8 @@ private fun PlaybackTrack.format(): String? {
         .ifEmpty { null }
 }
 
-/** Keep the language readable when the toolbar has no room for the full audio format. */
-private fun PlaybackTrack.audioLabel(includeFormat: Boolean): String {
-    if (!includeFormat) return languageName ?: name()
-    return listOfNotNull(languageName ?: label, format()).joinToString(" · ").ifEmpty { "Audio" }
-}
+private fun PlaybackTrack.audioLabel() =
+    listOfNotNull(languageName ?: label, format()).joinToString(" · ").ifEmpty { "Audio" }
 
 @Preview(device = "spec:width=915dp,height=412dp,orientation=landscape")
 @Composable

@@ -35,6 +35,7 @@ import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
 import com.sammykins.player.core.designsystem.QrCode
 import com.sammykins.player.core.designsystem.RatingButton
+import com.sammykins.player.core.designsystem.WatchedTick
 import com.sammykins.player.core.designsystem.openInBrowser
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.model.ReviewPage
@@ -48,10 +49,15 @@ import kotlin.math.roundToInt
 internal fun TitleFacts(
     facts: String,
     ratings: List<TitleRating>,
+    watched: Boolean,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
-    if (facts.isEmpty() && ratings.isEmpty()) return
+    if (facts.isEmpty() && ratings.isEmpty() && !watched) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        if (facts.isNotEmpty()) PlayerText(facts, color = PlayerTheme.colors.onSurfaceVariant)
+        if (facts.isNotEmpty()) {
+            PlayerText(facts, color = PlayerTheme.colors.onSurfaceVariant, maxLines = maxLines)
+        }
+        if (watched) WatchedTick()
         // Wrap the scores together when the year and runtime take the first line.
         if (ratings.isNotEmpty()) Ratings(ratings)
     }

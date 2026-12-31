@@ -114,7 +114,7 @@ Open **More → Live TV**. Choose the pin beside it to keep it on the menu bar, 
 - **Watch now:** select a programme that’s on now. If a channel has no listings, or they don’t load, choose **Watch live**. Use **Change channel** or **Back** to return to the guide.
 - **Look ahead:** every channel shares one timeline, from now to the end of tomorrow. Drag sideways or press Right to see later, or jump with **Now**, **Tonight** (8 pm) and **Tomorrow** (8 am). On a remote, Up and Down stay at the same time as you change channel. **Back** returns to now first, then leaves the guide.
 - **Short programmes:** on a remote, a short programme widens when you reach it. On a touch screen, tap it once to widen it and again to open it.
-- **Channels on Home:** choose the Home button beside a channel to add it to a **Live TV** shelf, or to take it off. On a remote, press Left from the first programme to reach the button. Select a card on Home to start watching. Move or hide the shelf in [Home shelves](#home-shelves).
+- **Channels on Home:** choose a channel’s name in the guide to add it to a **Live TV** shelf, or to take it off. A house marks the channels on Home. On a phone or tablet, choose **Show on Home** or **Remove from Home** in the menu. On a remote, press Left from the first programme to reach the channel. Select a card on Home to start watching. Move or hide the shelf in [Home shelves](#home-shelves). In 0.1.588 and earlier, every channel has a house button that adds or removes it.
 
 Shelfskip saves the pin and your channels on this device for each viewer and server. If you use several Plex servers, the guide shows the channels from all of them unless you filter to one.
 
