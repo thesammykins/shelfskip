@@ -558,6 +558,8 @@ fun DetailsRoute(
     preview: Title? = null,
     /** Cast, extras and related titles. Off where there is nowhere to open them. */
     showRows: Boolean = true,
+    /** Opens this title's copies on both servers, when its library is paired. */
+    versionsAcross: ButtonAction? = null,
 ) {
     val serverId = server.storageId
     val app = LocalContext.current.applicationContext
@@ -686,6 +688,7 @@ fun DetailsRoute(
                     },
                 onRate = model::rate,
                 onLibraries = onLibraries,
+                versionsAcross = versionsAcross,
                 groups = server.groupEditor,
                 preview = preview,
                 storage = target.choice,
@@ -750,6 +753,7 @@ internal fun DetailsScreen(
     /** Saves the viewer's own stars, or takes them away. Null on a server without them. */
     onRate: (suspend (Title, stars: Int?) -> Unit)? = null,
     onLibraries: (() -> Unit)? = null,
+    versionsAcross: ButtonAction? = null,
     /** The server's playlists and collections. Null while offline. */
     groups: GroupEditor? = null,
     /** The files this viewer may save. Null when they may save any. */
@@ -926,6 +930,7 @@ internal fun DetailsScreen(
                                     ),
                                 )
                             }
+                            versionsAcross?.let { add(it) }
                             val shared =
                                 next ?: title.takeIf {
                                     part != null && (it.kind is TitleKind.Movie || it.kind is TitleKind.Episode)

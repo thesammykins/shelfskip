@@ -24,6 +24,8 @@ data class PlaybackOutput(
     val subtitleProvider: SubtitleProvider = SubtitleProvider.Plex,
     val dialogue: DialogueBoost = DialogueBoost.Off,
     val pictureFit: PictureFit = PictureFit.Fit,
+    /** Null until the viewer chooses: the largest this device can hold. */
+    val buffer: BufferSize? = null,
 )
 
 /** How a picture of another shape uses the screen. */

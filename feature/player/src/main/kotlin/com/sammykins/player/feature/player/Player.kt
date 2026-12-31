@@ -404,6 +404,7 @@ fun PlayerRoute(
     var showStats by remember(engine) { mutableStateOf(false) }
     var position by remember(engine) { mutableLongStateOf(startMs) }
     var tracks by remember(engine) { mutableStateOf(emptyList<PlaybackTrack>()) }
+    val reconnecting by engine.reconnecting.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val window by lifecycle.currentStateFlow.collectAsState()
     val visible = window.isAtLeast(Lifecycle.State.STARTED)
@@ -800,6 +801,7 @@ fun PlayerRoute(
     ) {
         PlayerScreen(
             state = state,
+            reconnecting = reconnecting,
             controls = controls,
             qualityNotice = model.qualityNotice,
             conversionPending = offer != null || model.savingConsent || model.switching,
@@ -992,6 +994,7 @@ class NextEpisode(
 @Composable
 private fun PlayerScreen(
     state: PlaybackState,
+    reconnecting: Boolean,
     controls: Controls,
     showStats: Boolean,
     toggleStats: () -> Unit,
@@ -1132,9 +1135,10 @@ private fun PlayerScreen(
     // Honour the system's time-to-take-action setting for the transient playback controls.
     val accessibility = LocalAccessibilityManager.current
     val currentShow by rememberUpdatedState(show)
-    LaunchedEffect(controls, touched, playing, preview, videoOnly, accessibility) {
-        if (!videoOnly && controls == Controls.Dock && playing && preview == null) {
-            delay(accessibility.actionTimeout(6000L))
+    val hideAfter = cues.hideControls.seconds
+    LaunchedEffect(controls, touched, playing, preview, videoOnly, accessibility, hideAfter) {
+        if (hideAfter != null && !videoOnly && controls == Controls.Dock && playing && preview == null) {
+            delay(accessibility.actionTimeout(hideAfter * 1_000L))
             currentShow(Controls.Hidden)
         }
     }
@@ -1558,6 +1562,9 @@ private fun PlayerScreen(
             if (state == PlaybackState.Loading) Loading()
             // Takes focus back whenever no cue holds it.
             LaunchedEffect(shownCue == null) { if (shownCue == null) focus.requestFocus() }
+        }
+        if (reconnecting && state == PlaybackState.Loading) {
+            PlayerText("Reconnecting…", Modifier.align(Alignment.Center).padding(top = 96.dp), color = Color.White)
         }
     }
 }
@@ -2322,6 +2329,7 @@ private fun Example(
     pip: Boolean = true,
     episode: Boolean = false,
     logo: String? = null,
+    reconnecting: Boolean = false,
 ) = PreviewLogos(profile, input, layout) {
     val scene = @Composable { hue: Float ->
         Box(
@@ -2337,6 +2345,7 @@ private fun Example(
     }
     PlayerScreen(
         state = state,
+        reconnecting = reconnecting,
         controls = controls,
         qualityNotice = qualityNotice,
         conversionFailure = conversionFailure,
@@ -2761,6 +2770,10 @@ private fun Info() = Example(PlaybackState.Playing, Controls.Shelf, tab = 1)
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
 private fun Starting() = Example(PlaybackState.Loading, Controls.Hidden)
+
+@Preview(widthDp = 960, heightDp = 540)
+@Composable
+private fun Reconnecting() = Example(PlaybackState.Loading, Controls.Hidden, reconnecting = true)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable

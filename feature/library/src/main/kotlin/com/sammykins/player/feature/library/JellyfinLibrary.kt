@@ -12,6 +12,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.KeepFresh
 import com.sammykins.player.core.designsystem.NavDestination
 import com.sammykins.player.core.designsystem.refreshAction
@@ -244,6 +245,9 @@ fun JellyfinLibrary(
     pins: LibraryPins? = null,
     /** The library opened from the menu. */
     library: String? = null,
+    paired: PairedShelf? = null,
+    /** Shown first among the page's buttons, such as the viewer's SyncPlay group. */
+    notice: ButtonAction? = null,
     onWatchChange: suspend (Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -259,8 +263,14 @@ fun JellyfinLibrary(
     val restore = remember(model) { model.restore }
     var held by remember(model) { mutableStateOf<Title?>(null) }
     held?.let { LibraryWatched(server::watchSeasons, it, onWatchChange) { held = null } }
+    val merged =
+        pairedPage(
+            paired,
+            model.state,
+            { art, width, height -> server.artworkUrl(art, width, height).toString() },
+        ) { section, pair -> section.id == pair.jellyfin.id }
     LibraryScreen(
-        model.state,
+        merged?.state ?: model.state,
         destinations,
         1,
         onSelect,
@@ -269,19 +279,27 @@ fun JellyfinLibrary(
         model::more,
         { model.refresh() },
         restore,
-        { art, w, h -> server.artworkUrl(art, w, h).toString() },
+        merged?.artwork ?: { art, w, h -> server.artworkUrl(art, w, h).toString() },
         groupSize = { model.sizes.get(it.id) },
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.refresh().join() },
-        playback = playTitles?.actions(model.state, model::queue).orEmpty(),
+        playback =
+            listOfNotNull(notice) +
+                (merged?.actions ?: playTitles?.actions(model.state, model::queue).orEmpty()),
         onApply = model::applyQuery,
         onHold = { held = it },
+        holds = merged == null,
         list = model.list,
         onList = model::showAsList,
         pins = pins,
         library = library,
         choices = { section, filter -> withContext(Dispatchers.IO) { server.libraryChoices(section, filter) } },
     ) { title ->
+        if (merged != null) {
+            model.restore = title.cardId
+            merged.open(title)
+            return@LibraryScreen
+        }
         title.destination?.let {
             model.restore = title.id
             open(it)

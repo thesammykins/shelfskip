@@ -57,6 +57,21 @@ enum class MarkerSkip {
     Hidden,
 }
 
+/** How long the player's controls stay up. Null keeps them until the viewer closes them. */
+enum class HideControls(
+    val seconds: Int?,
+) {
+    Two(2),
+    Three(3),
+    Five(5),
+    Six(6),
+    Ten(10),
+    Never(null),
+    ;
+
+    val label get() = seconds?.let { "$it s" } ?: "Never"
+}
+
 data class PlaybackCues(
     val autoplay: EpisodeAutoplay = EpisodeAutoplay.Ten,
     val intro: MarkerSkip = MarkerSkip.Manual,
@@ -68,6 +83,7 @@ data class PlaybackCues(
     /** On a touch screen, a vertical swipe changes brightness on the left and volume on the right. */
     val swipeLevels: Boolean = false,
     val trailers: FilmTrailers = FilmTrailers.Off,
+    val hideControls: HideControls = HideControls.Six,
 ) {
     fun skipMs(forward: Boolean): Long = (if (forward) skipForward else skipBack).seconds * 1_000L
 

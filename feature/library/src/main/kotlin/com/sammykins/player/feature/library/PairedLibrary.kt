@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.sammykins.player.core.designsystem.ChoiceMenu
 import com.sammykins.player.core.designsystem.DialogPreview
 import com.sammykins.player.core.designsystem.DisplayProfile
 import com.sammykins.player.core.designsystem.Input
@@ -47,7 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-private sealed interface SourceRead<out T> {
+internal sealed interface SourceRead<out T> {
     data object Waiting : SourceRead<Nothing>
 
     data object Unavailable : SourceRead<Nothing>
@@ -61,7 +64,7 @@ private sealed interface SourceRead<out T> {
 
 private val <T> SourceRead<T>.ready get() = (this as? SourceRead.Ready)?.value
 
-private suspend fun <T> readSource(load: () -> T): SourceRead<T> =
+internal suspend fun <T> readSource(load: () -> T): SourceRead<T> =
     withContext(Dispatchers.IO) {
         try {
             SourceRead.Ready(load())
@@ -105,17 +108,97 @@ private fun SourceMessage(
 
 private fun LibrarySection.canPair() = kind == SectionKind.Movies || kind == SectionKind.Shows
 
+/** The library of the same kind that is most likely the same one: the same name, or the only one. */
+private fun suggestion(
+    plex: LibrarySection,
+    choices: List<LibrarySection>,
+): LibrarySection? {
+    val same = choices.filter { it.kind == plex.kind }
+    return same.find { it.name.equals(plex.name, ignoreCase = true) } ?: same.singleOrNull()
+}
+
+/** Every Plex film and show library, with its pair or the pair it could have. Changes save at once. */
 @Composable
-private fun PairSources(
-    pair: LibraryPair,
-    source: PairedProvider?,
-    select: (PairedProvider?) -> Unit,
+fun LibraryPairsSection(
+    plex: PlexServer?,
+    jellyfin: Jellyfin?,
+    current: LibraryPairs?,
+    modifier: Modifier = Modifier,
+    save: (LibraryPairs?) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PairRow("Combined", current = source == null) { select(null) }
-        PairRow("Plex · ${pair.plex.name}", current = source == PairedProvider.Plex) { select(PairedProvider.Plex) }
-        PairRow("Jellyfin · ${pair.jellyfin.name}", current = source == PairedProvider.Jellyfin) {
-            select(PairedProvider.Jellyfin)
+    val left by produceState<SourceRead<List<LibrarySection>>>(SourceRead.Waiting, plex) {
+        value = if (plex == null) SourceRead.Unavailable else readSource { plex.sections().filter { it.canPair() } }
+    }
+    val right by produceState<SourceRead<List<LibrarySection>>>(SourceRead.Waiting, jellyfin) {
+        value =
+            if (jellyfin == null) {
+                SourceRead.Unavailable
+            } else {
+                readSource {
+                    jellyfin.checkViewer()
+                    jellyfin.browseSections().filter { it.canPair() }
+                }
+            }
+    }
+    PairList(left, right, current?.pairs.orEmpty(), modifier) { rows ->
+        val plexId = current?.plex ?: plex?.storageId ?: return@PairList
+        val jellyfinId = current?.jellyfin ?: jellyfin?.storageId ?: return@PairList
+        save(if (rows.isEmpty()) null else LibraryPairs(plexId, jellyfinId, rows))
+    }
+}
+
+@Composable
+private fun PairList(
+    left: SourceRead<List<LibrarySection>>,
+    right: SourceRead<List<LibrarySection>>,
+    pairs: List<LibraryPair>,
+    modifier: Modifier = Modifier,
+    store: (List<LibraryPair>) -> Unit,
+) {
+    var choosing by remember(pairs) { mutableStateOf<LibrarySection?>(null) }
+    var preferring by remember(pairs) { mutableStateOf<LibraryPair?>(null) }
+
+    val free = right.ready.orEmpty().filter { section -> pairs.none { it.jellyfin.id == section.id } }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayerText("Paired libraries show as one in Library")
+        SourceMessage("Plex", left)
+        SourceMessage("Jellyfin", right)
+        pairs.forEach { pair ->
+            PairRow("Plex “${pair.plex.name}” and Jellyfin “${pair.jellyfin.name}” · Unpair") {
+                store(pairs - pair)
+            }
+            PairRow("Play first from: ${pair.preferred.label}") { preferring = pair }
+        }
+        left.ready.orEmpty().filter { section -> pairs.none { it.plex.id == section.id } }.forEach { section ->
+            val match = suggestion(section, free)
+            if (match != null) {
+                PairRow("Pair “${section.name}” with Jellyfin “${match.name}”") {
+                    store(pairs + LibraryPair(section, match, PreferredCopy.Best))
+                }
+            }
+            if (free.any { it.kind == section.kind && it != match }) {
+                PairRow("Pair “${section.name}” with another library") { choosing = section }
+            }
+        }
+    }
+    choosing?.let { section ->
+        PlayerDialog({ choosing = null }) {
+            MenuPanel("Jellyfin library") {
+                free.filter { it.kind == section.kind }.forEach { other ->
+                    PairRow(other.name) {
+                        choosing = null
+                        store(pairs + LibraryPair(section, other, PreferredCopy.Best))
+                    }
+                }
+            }
+        }
+    }
+    preferring?.let { pair ->
+        PlayerDialog({ preferring = null }) {
+            ChoiceMenu("Play first from", PreferredCopy.entries, pair.preferred, { it.label }) { choice ->
+                preferring = null
+                store(pairs.map { if (it == pair) it.copy(preferred = choice) else it })
+            }
         }
     }
 }
@@ -129,97 +212,9 @@ fun EditLibraryPairs(
     modifier: Modifier = Modifier,
     save: (LibraryPairs?) -> Unit,
 ) {
-    val left by produceState<SourceRead<List<LibrarySection>>>(SourceRead.Waiting, plex) {
-        value = if (plex == null) SourceRead.Unavailable else readSource { plex.sections().filter { it.canPair() } }
-    }
-    val right by produceState<SourceRead<List<LibrarySection>>>(SourceRead.Waiting, jellyfin) {
-        value =
-            if (jellyfin ==
-                null
-            ) {
-                SourceRead.Unavailable
-            } else {
-                readSource {
-                    jellyfin.checkViewer()
-                    jellyfin.browseSections().filter { it.canPair() }
-                }
-            }
-    }
-    var pairs by remember(plex, jellyfin, current) { mutableStateOf(current?.pairs.orEmpty()) }
-    var selectedPlex by remember(plex) { mutableStateOf<LibrarySection?>(null) }
-    var selectedJellyfin by remember(jellyfin) { mutableStateOf<LibrarySection?>(null) }
-    val p = selectedPlex
-    val j = selectedJellyfin
-    val step =
-        when {
-            p == null -> "Pair libraries"
-            j == null -> "Choose Jellyfin library"
-            else -> "Preferred copy"
-        }
-    val back = {
-        when {
-            j != null -> selectedJellyfin = null
-            p != null -> selectedPlex = null
-            else -> close()
-        }
-    }
-    PlayerDialog(back) {
-        MenuPanel(step, modifier) {
-            SourceMessage("Plex", left)
-            SourceMessage("Jellyfin", right)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when {
-                    p == null -> {
-                        items(pairs) { pair ->
-                            PairRow("${pair.plex.name} · ${pair.jellyfin.name} · ${pair.preferred.label}") {
-                                selectedPlex = pair.plex
-                                selectedJellyfin = pair.jellyfin
-                            }
-                        }
-                        items(
-                            left.ready.orEmpty().filter { section ->
-                                pairs.none { it.plex.id == section.id }
-                            },
-                        ) { section ->
-                            PairRow(section.name) { selectedPlex = section }
-                        }
-                        val plexId = current?.plex ?: plex?.storageId
-                        val jellyfinId = current?.jellyfin ?: jellyfin?.storageId
-                        if (pairs.isNotEmpty() && plexId != null && jellyfinId != null) {
-                            item { PairRow("Done") { save(LibraryPairs(plexId, jellyfinId, pairs)) } }
-                        }
-                        if (current != null) item { PairRow("Unpair libraries") { save(null) } }
-                    }
-
-                    j == null -> {
-                        items(
-                            right.ready.orEmpty().filter { section ->
-                                section.kind == p.kind && pairs.none { it.jellyfin.id == section.id }
-                            },
-                        ) { section -> PairRow(section.name) { selectedJellyfin = section } }
-                    }
-
-                    else -> {
-                        items(PreferredCopy.entries) { choice ->
-                            PairRow(choice.label) {
-                                pairs = pairs.filterNot { it.plex.id == p.id } + LibraryPair(p, j, choice)
-                                selectedPlex = null
-                                selectedJellyfin = null
-                            }
-                        }
-                        if (pairs.any { it.plex.id == p.id }) {
-                            item {
-                                PairRow("Remove pair") {
-                                    pairs = pairs.filterNot { it.plex.id == p.id }
-                                    selectedPlex = null
-                                    selectedJellyfin = null
-                                    if (pairs.isEmpty() && current != null) save(null)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    PlayerDialog(close) {
+        MenuPanel("Pair libraries", modifier) {
+            LibraryPairsSection(plex, jellyfin, current, Modifier.verticalScroll(rememberScrollState()), save)
         }
     }
 }
@@ -231,108 +226,21 @@ private data class PairVersion(
     val version: MediaVersion,
 )
 
+/** Every copy of one title, with Resume first. */
 @Composable
-fun BrowseLibraryPairs(
-    pairing: LibraryPairs,
+fun PairedVersionsDialog(
+    copies: List<PairedCopy>,
+    preferred: PreferredCopy,
     plex: PlexServer?,
     jellyfin: Jellyfin?,
     quality: PlaybackQuality,
     close: () -> Unit,
     openNative: (PairedCopy) -> Unit,
-    modifier: Modifier = Modifier,
     play: (PairedProvider, Title, MediaPart, Long) -> Unit,
 ) {
-    var pair by remember(pairing) { mutableStateOf<LibraryPair?>(null) }
-    var source by remember(pair) { mutableStateOf<PairedProvider?>(null) }
-    var item by remember(pair, source) { mutableStateOf<List<PairedCopy>?>(null) }
-    val selected = pair
-    val opened = item
-    val back = {
-        when {
-            opened != null -> item = null
-            selected != null -> pair = null
-            else -> close()
-        }
-    }
-    PlayerDialog(back) {
-        MenuPanel(opened?.first()?.title?.name ?: selected?.plex?.name ?: "Paired libraries", modifier) {
-            if (selected == null) {
-                pairing.pairs.forEach { row -> PairRow("${row.plex.name} · ${row.jellyfin.name}") { pair = row } }
-            } else if (opened != null) {
-                PairedVersions(opened, selected.preferred, plex, jellyfin, quality, openNative, play)
-            } else {
-                val left by produceState<SourceRead<List<Title>>>(SourceRead.Waiting, plex, selected) {
-                    value = SourceRead.Waiting
-                    value =
-                        if (plex == null) {
-                            SourceRead.Unavailable
-                        } else {
-                            readSource {
-                                if (plex.sections().none { it.id == selected.plex.id }) return@readSource emptyList()
-                                var page: LibraryPage? = null
-                                buildList {
-                                    do {
-                                        val next = plex.libraryPage(selected.plex, page)
-                                        addAll(next.titles)
-                                        page = next
-                                    } while (next.nextOffset != null)
-                                }
-                            }
-                        }
-                }
-                val right by produceState<SourceRead<List<Title>>>(SourceRead.Waiting, jellyfin, selected) {
-                    value = SourceRead.Waiting
-                    value =
-                        if (jellyfin == null) {
-                            SourceRead.Unavailable
-                        } else {
-                            readSource {
-                                jellyfin.checkViewer()
-                                if (jellyfin.browseSections().none {
-                                        it.id == selected.jellyfin.id
-                                    }
-                                ) {
-                                    return@readSource emptyList()
-                                }
-                                val listing = LibraryListing(jellyfin, selected.jellyfin)
-                                var start: Int? = 0
-                                buildList {
-                                    while (start != null) {
-                                        val next = listing.page(checkNotNull(start))
-                                        addAll(next.titles)
-                                        start = next.nextIndex
-                                    }
-                                }
-                            }
-                        }
-                }
-                val cards =
-                    remember(left, right, source) {
-                        pairedTitles(
-                            left.ready
-                                .orEmpty()
-                                .takeUnless { source == PairedProvider.Jellyfin }
-                                .orEmpty(),
-                            right.ready
-                                .orEmpty()
-                                .takeUnless { source == PairedProvider.Plex }
-                                .orEmpty(),
-                        ).sortedBy {
-                            it
-                                .first()
-                                .title.name
-                                .lowercase()
-                        }
-                    }
-                PairSources(selected, source) { source = it }
-                if (source != PairedProvider.Jellyfin) SourceMessage("Plex", left)
-                if (source != PairedProvider.Plex) SourceMessage("Jellyfin", right)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(cards) { copies ->
-                        PairRow(copies.first().title.name) { item = copies }
-                    }
-                }
-            }
+    PlayerDialog(close) {
+        MenuPanel("Versions") {
+            PairedVersions(copies, preferred, plex, jellyfin, quality, openNative, play)
         }
     }
 }
@@ -442,27 +350,25 @@ private fun PairedVersions(
 }
 
 @Composable
-private fun PairSourcesPreview(
-    profile: DisplayProfile,
-    input: Input,
-) = DialogPreview(profile = profile, input = input) {
-    val pair =
-        LibraryPair(
-            LibrarySection("1", "Films", SectionKind.Movies),
-            LibrarySection("2", "Movies", SectionKind.Movies),
-            PreferredCopy.Best,
-        )
-    MenuPanel(pair.plex.name) {
-        PairSources(pair, null) {}
-        SourceMessage("Jellyfin", SourceRead.Unavailable)
-        PairRow("The Sample Film") {}
+private fun PairListPreview(input: Input) =
+    DialogPreview(profile = DisplayProfile.Tv, input = input) {
+        val films = LibrarySection("1", "Films", SectionKind.Movies)
+        val shows = LibrarySection("2", "TV shows", SectionKind.Shows)
+        val movies = LibrarySection("3", "Movies", SectionKind.Movies)
+        val series = LibrarySection("4", "TV shows", SectionKind.Shows)
+        MenuPanel("Pair libraries") {
+            PairList(
+                SourceRead.Ready(listOf(films, shows)),
+                SourceRead.Ready(listOf(movies, series)),
+                listOf(LibraryPair(films, movies, PreferredCopy.Best)),
+            ) {}
+        }
     }
-}
 
 @Preview(widthDp = 390, heightDp = 700)
 @Composable
-private fun PairSourcesPhone() = PairSourcesPreview(DisplayProfile.Tv, Input.Touch)
+private fun PairListPhone() = PairListPreview(Input.Touch)
 
 @Preview(widthDp = 960, heightDp = 540)
 @Composable
-private fun PairSourcesTv() = PairSourcesPreview(DisplayProfile.Tv, Input.Remote)
+private fun PairListTv() = PairListPreview(Input.Remote)

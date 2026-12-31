@@ -282,6 +282,7 @@ fun SettingsRoute(
     serversOff: Set<String> = emptySet(),
     onServersOff: (Set<String>) -> Unit = {},
     onPairLibraries: (() -> Unit)? = null,
+    pairing: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -336,5 +337,6 @@ fun SettingsRoute(
         serversOff = serversOff,
         onServersOff = onServersOff,
         onPairLibraries = onPairLibraries,
+        pairing = pairing,
     )
 }

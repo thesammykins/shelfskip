@@ -147,6 +147,8 @@ internal fun SettingsScreen(
     serversOff: Set<String> = emptySet(),
     onServersOff: (Set<String>) -> Unit = {},
     onPairLibraries: (() -> Unit)? = null,
+    /** The pairing list itself, once both servers are connected. */
+    pairing: (@Composable () -> Unit)? = null,
 ) {
     val cog = remember { FocusRequester() }
     val categories = remember { FocusRequester() }
@@ -176,7 +178,7 @@ internal fun SettingsScreen(
                         editing,
                         { editing = it },
                         showUpdates = onUpdate != null,
-                        showServers = onPairLibraries != null,
+                        showServers = onPairLibraries != null || pairing != null,
                     ) { category ->
                         val settings = state.settings
                         when (category) {
@@ -326,7 +328,9 @@ internal fun SettingsScreen(
                             }
 
                             Category.Servers -> {
-                                if (onPairLibraries != null) {
+                                if (pairing != null) {
+                                    pairing()
+                                } else if (onPairLibraries != null) {
                                     RowGroup(
                                         listOf(
                                             {

@@ -147,6 +147,14 @@ The player keeps your place and stays paused if you paused it. If a switch fails
 
 A converted stream stays open while you check other qualities or pause for several minutes.
 
+### Buffering and server restarts (unreleased)
+
+Shelfskip reads up to five minutes ahead. **Settings → Playback → Buffer** sets how much memory it may use: 64 or 145 MB on every device, and 250 MB on devices with more memory. The choices show roughly how much video each holds.
+
+If the server stops while a video is playing, Shelfskip plays what it has, then shows **Reconnecting…** and keeps trying for about five minutes. A converted stream the server has forgotten is opened again where you were.
+
+**Settings → Skip & autoplay → Hide controls after** sets how long the player’s controls stay up: 2, 3, 5, 6 or 10 seconds, or **Never**. A longer Android accessibility timeout still applies.
+
 ### Automatic conversion
 
 Shelfskip starts each viewing on Original and asks two separate questions the first time each applies. It remembers your answers on this device. Dismiss a question to leave it unanswered. To change your mind, open **Settings → Playback**, select either option and choose **On**, **Off** or **Ask first**.
@@ -244,19 +252,22 @@ Continue Watching and Details check the server and any progress still waiting to
 
 ### Jellyfin SyncPlay (unreleased)
 
-On a phone or TV, open **More → Jellyfin SyncPlay**. Choose a group on your server, or **Create group** and then **Browse library** to pick what to play. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
+On a phone or TV, open **More → Jellyfin SyncPlay**. Choose **Join** beside a group, or **Start a group**. Then **Choose something to watch**. Everyone in the group shares play, pause, seeks and the queue. Closing the player stops the group’s video. Choose **Leave group** to leave it. SyncPlay is separate from Plex Watch Together and Shelfskip’s watch parties.
 
 ### Paired libraries (unreleased)
 
-On a phone or TV, open **Settings → Servers → Pair libraries** to link a Plex library and a Jellyfin library of the same kind. For each pair, choose Plex, Jellyfin or **Best playable copy**. **Paired libraries** then lists both together, or either one by itself. The regular Library tab doesn’t change.
+On a phone or TV, open **Settings → Servers** to pair a Plex movie or TV library with its Jellyfin match. For each pair, choose which server to play first from. **Library** then shows both as one list of posters. A button above the posters shows only Plex or only Jellyfin.
 
-Films and shows share a row only when both servers identify them with matching IMDb, TMDB or TVDB numbers. **Resume** comes first, **Versions** lists the files by server, and each copy keeps its own place. If one server can’t be reached, you still see the other’s titles. Removing a pair doesn’t sign you out or delete downloads.
+Films and shows share a poster only when both servers identify them with matching IMDb, TMDB or TVDB numbers. An unfinished copy opens first. **Versions** on its page lists the copies on both servers, and each keeps its own place. If the other server can’t be reached, choose **Retry**. Removing a pair doesn’t sign you out or delete downloads.
 
 A few limits:
 
+- With several Plex servers, choose the paired one in the server filter. **All servers** doesn’t merge the pair if another server has a library of the same kind.
+- Genre, year, resolution and collection filters show only the server you’re on.
+- **Best playable copy** picks the highest quality under **Versions**. The page itself opens on your own server’s copy.
+- The other server’s title page doesn’t show cast, extras or similar titles.
+- **Versions** appears on pages opened from the paired list, not from Home or Search.
 - A film split across several files plays from **Open in Plex** or **Open in Jellyfin**.
-- A title page opened this way doesn’t show cast, extras or similar titles.
-- The list reads both libraries in full before showing them, so large libraries take a while.
 
 ### Jellyfin library actions
 

@@ -19,6 +19,7 @@ import com.sammykins.player.model.DownloadLimit
 import com.sammykins.player.model.DownloadQuality
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.FilmTrailers
+import com.sammykins.player.model.HideControls
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
@@ -28,6 +29,7 @@ import com.sammykins.player.model.SkipLength
 import com.sammykins.player.model.StillWatching
 import com.sammykins.player.model.StreamConversion
 import com.sammykins.player.model.SubtitleProvider
+import com.sammykins.player.playback.BufferSize
 import com.sammykins.player.playback.DialogueBoost
 import com.sammykins.player.playback.PictureFit
 import com.sammykins.player.playback.PlaybackOutput
@@ -97,6 +99,7 @@ class PlayerSettings(
                             subtitleProvider = prefs[Provider].parse(SubtitleProvider.Plex),
                             dialogue = prefs[Dialogue].parse(DialogueBoost.Off),
                             pictureFit = prefs[Picture].parse(PictureFit.Fit),
+                            buffer = BufferSize.entries.find { it.name == prefs[Buffer] },
                             subtitles =
                                 SubtitleStyle(
                                     size = prefs[Size].parse(SubtitleStyle.Size.Original),
@@ -124,6 +127,7 @@ class PlayerSettings(
                             rewind = prefs[Rewind].parse(ResumeRewind.Off),
                             swipeLevels = prefs[SwipeLevels] ?: false,
                             trailers = prefs[Trailers].parse(FilmTrailers.Off),
+                            hideControls = prefs[Hide].parse(HideControls.Six),
                         ),
                     unmeteredDownloads = prefs[UnmeteredDownloads] ?: false,
                     savedArtwork = prefs[Artwork].parse(SavedArtwork.Library),
@@ -195,6 +199,7 @@ class PlayerSettings(
             it[Rewind] = cues.rewind.name
             it[SwipeLevels] = cues.swipeLevels
             it[Trailers] = cues.trailers.name
+            it[Hide] = cues.hideControls.name
         }
 
     /** Read when an original opens, so a change applies to the next playback. */
@@ -206,6 +211,7 @@ class PlayerSettings(
             it[Provider] = playback.subtitleProvider.name
             it[Dialogue] = playback.dialogue.name
             it[Picture] = playback.pictureFit.name
+            playback.buffer?.let { size -> it[Buffer] = size.name }
             it[Size] = playback.subtitles.size.name
             it[Colour] = playback.subtitles.colour.name
             it[Background] = playback.subtitles.background.name
@@ -229,6 +235,8 @@ class PlayerSettings(
         val Provider = stringPreferencesKey("subtitle_provider")
         val Dialogue = stringPreferencesKey("dialogue_boost")
         val Picture = stringPreferencesKey("picture_size")
+        val Buffer = stringPreferencesKey("buffer_size")
+        val Hide = stringPreferencesKey("hide_controls")
         val Size = stringPreferencesKey("subtitle_size")
         val Colour = stringPreferencesKey("subtitle_colour")
         val Background = stringPreferencesKey("subtitle_background")

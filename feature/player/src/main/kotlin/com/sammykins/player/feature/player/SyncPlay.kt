@@ -2,7 +2,9 @@ package com.sammykins.player.feature.player
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -18,6 +21,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sammykins.player.core.designsystem.Avatar
 import com.sammykins.player.core.designsystem.ButtonAction
 import com.sammykins.player.core.designsystem.CatalogFrame
 import com.sammykins.player.core.designsystem.Input
@@ -26,6 +30,7 @@ import com.sammykins.player.core.designsystem.PlayerButton
 import com.sammykins.player.core.designsystem.PlayerIcons
 import com.sammykins.player.core.designsystem.PlayerText
 import com.sammykins.player.core.designsystem.PlayerTheme
+import com.sammykins.player.core.designsystem.WideRow
 import com.sammykins.player.core.designsystem.panelScroll
 import com.sammykins.player.core.designsystem.touch
 import com.sammykins.player.jellyfin.Jellyfin
@@ -189,7 +194,7 @@ private fun SyncPlayLobby(
     val joined = state as? SyncPlayState.InGroup
     val waiting = busy || state is SyncPlayState.Waiting
     if (!touch() && !waiting) {
-        LaunchedEffect(joined?.group?.id) { focus.requestFocus() }
+        LaunchedEffect(joined?.group?.id, groups?.firstOrNull()?.id) { focus.requestFocus() }
     }
     Column(
         Modifier.fillMaxSize().panelScroll().padding(horizontal = 24.dp, vertical = 20.dp),
@@ -203,16 +208,60 @@ private fun SyncPlayLobby(
             }
 
             joined != null -> {
-                PlayerButton(ButtonAction("Browse library", browse), Modifier.focusRequester(focus))
-                joined.group.participants.forEach { PlayerText(it) }
+                val members = joined.group.participants
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    members.take(5).forEachIndexed {
+                        index,
+                        name,
+                        ->
+                        Avatar(name.take(1), size = 40.dp, variant = index)
+                    }
+                    PlayerText(members.joinToString(), Modifier.weight(1f))
+                }
+                PlayerButton(
+                    ButtonAction("Choose something to watch", browse, primary = true),
+                    Modifier.focusRequester(focus),
+                )
                 PlayerButton(ButtonAction("Leave group", leave))
             }
 
             else -> {
                 if (failed || state is SyncPlayState.Rejected) PlayerText("Couldn’t connect to SyncPlay.")
-                PlayerButton(ButtonAction("Create group", { enter(null) }), Modifier.focusRequester(focus))
-                groups.orEmpty().forEach { group -> PlayerButton(ButtonAction(group.name, { enter(group) })) }
-                PlayerButton(ButtonAction("Refresh groups", refresh))
+                val found = groups.orEmpty()
+                found.forEachIndexed { index, group ->
+                    WideRow(
+                        { enter(group) },
+                        Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(
+                                group.participants
+                                    .firstOrNull()
+                                    .orEmpty()
+                                    .take(1),
+                                size = 40.dp,
+                                variant = index,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                PlayerText(group.name)
+                                PlayerText(group.participants.joinToString(), style = PlayerTheme.type.label)
+                            }
+                            PlayerText("Join")
+                        }
+                    }
+                }
+                PlayerButton(
+                    ButtonAction("Start a group", { enter(null) }, primary = true),
+                    if (found.isEmpty()) Modifier.focusRequester(focus) else Modifier,
+                )
+                PlayerButton(ButtonAction("Refresh", refresh))
             }
         }
     }

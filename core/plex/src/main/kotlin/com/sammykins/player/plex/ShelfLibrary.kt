@@ -163,6 +163,16 @@ class ShelfLibrary(
     /** The servers that hold [section], among those that have listed their libraries. */
     fun holders(section: LibrarySection): Set<PlexSource> = local(section).keys
 
+    /** Whether [section] shows only the library [localId] on the server [serverId]. */
+    fun isOnly(
+        section: LibrarySection,
+        serverId: String?,
+        localId: String,
+    ): Boolean {
+        val (source, library) = local(section).entries.singleOrNull() ?: return false
+        return source.server.storageId == serverId && library.id == localId
+    }
+
     private fun local(section: LibrarySection): Map<PlexSource, LibrarySection> =
         combine()
             .entries

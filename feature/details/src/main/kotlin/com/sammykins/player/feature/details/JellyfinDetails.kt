@@ -182,6 +182,8 @@ fun JellyfinDetails(
     onLibraries: (() -> Unit)? = null,
     /** Cast, extras and related titles. Off where there is nowhere to open them. */
     showRows: Boolean = true,
+    /** Opens this title's copies on both servers, when its library is paired. */
+    versionsAcross: ButtonAction? = null,
 ) {
     val context = LocalContext.current
     val model =
@@ -290,6 +292,7 @@ fun JellyfinDetails(
                 onFindSubtitles =
                     if (model.findsSubtitles) ({ part, offset -> onFindSubtitles(id, part.id, offset) }) else null,
                 onLibraries = onLibraries,
+                versionsAcross = versionsAcross,
                 groups = server.groupEditor,
                 preview = preview,
                 originals = model.originals,

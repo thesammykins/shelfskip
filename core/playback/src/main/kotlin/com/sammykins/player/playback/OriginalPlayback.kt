@@ -27,11 +27,15 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
@@ -39,6 +43,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.text.Subtitle
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
@@ -68,6 +74,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.HttpUrl
 import java.io.File
+import java.io.IOException
 
 sealed interface Original {
     val roles: Map<TrackSignature, TrackRoles>
@@ -171,6 +178,11 @@ data class PlaybackTrack(
     val audio get() = mime?.startsWith("audio/") == true
 }
 
+private val SERVER_AWAY = 502..504
+
+/** Refusals and outages, where asking for a new conversion would not help. */
+private val KEEPS_SESSION = setOf(401, 403) + SERVER_AWAY
+
 /** Owns one playback timeline. All commands run on the main thread. */
 @OptIn(UnstableApi::class)
 class OriginalPlayback(
@@ -182,8 +194,10 @@ class OriginalPlayback(
     languages: LanguageDefaults = LanguageDefaults(),
     autoplay: Boolean = true,
     private val liveBuffer: LiveBuffer? = null,
-    live: Boolean = false,
+    private val live: Boolean = false,
     private var onMissing: (() -> Unit)? = null,
+    /** The server forgot this conversion, usually because it restarted. Open a new one, or call [lost]. */
+    private val onSessionLost: (() -> Unit)? = null,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private var online by mutableStateOf<Pair<PlaybackTrack, Subtitle>?>(null)
@@ -196,6 +210,7 @@ class OriginalPlayback(
         ExoPlayer
             .Builder(context, renderers.setDecoderManager(decoders))
             .setTrackSelector(selector)
+            .setLoadControl(loadControl())
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), false)
             .setVideoChangeFrameRateStrategy(
                 if (android.os.Build.VERSION.SDK_INT < 31) {
@@ -206,6 +221,83 @@ class OriginalPlayback(
             ).build()
     private val current = MutableStateFlow<PlaybackState>(PlaybackState.Loading)
     val state = current.asStateFlow()
+    private val away = MutableStateFlow(false)
+
+    /** The server stopped answering and requests are being retried. */
+    val reconnecting = away.asStateFlow()
+    private var everRendered = false
+    private var sessionRestarting = false
+
+    /** A successful reply ends the outage. */
+    private val answered =
+        object : TransferListener {
+            override fun onTransferStart(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+            ) {
+                away.value = false
+            }
+
+            override fun onTransferInitializing(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+            ) = Unit
+
+            override fun onBytesTransferred(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+                bytesTransferred: Int,
+            ) = Unit
+
+            override fun onTransferEnd(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+            ) = Unit
+        }
+
+    /**
+     * Once a film has shown a picture, wait out a server that restarts instead of failing. Before that,
+     * Media3's own few retries report an unreachable server quickly.
+     */
+    private val patience =
+        object : DefaultLoadErrorHandlingPolicy() {
+            private fun serverAway(error: IOException) =
+                everRendered && !live &&
+                    when (error) {
+                        is HttpDataSource.InvalidResponseCodeException -> error.responseCode in SERVER_AWAY
+                        is HttpDataSource.HttpDataSourceException -> true
+                        else -> false
+                    }
+
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val usual = super.getRetryDelayMsFor(loadErrorInfo)
+                if (usual == C.TIME_UNSET) return usual
+                if (serverAway(loadErrorInfo.exception)) {
+                    away.value = true
+                    return outageRetryMs(loadErrorInfo.errorCount) ?: C.TIME_UNSET
+                }
+                val limit = super.getMinimumLoadableRetryCount(loadErrorInfo.mediaLoadData.dataType)
+                return if (loadErrorInfo.errorCount > limit) C.TIME_UNSET else usual
+            }
+
+            // The delay above decides when to give up, so the loader must not decide first.
+            override fun getMinimumLoadableRetryCount(dataType: Int) = Int.MAX_VALUE
+
+            // There is one server. Dropping a playlist because it restarted leaves nothing to play.
+            override fun getFallbackSelectionFor(
+                fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
+                loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo,
+            ) = if (serverAway(loadErrorInfo.exception)) {
+                null
+            } else {
+                super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+            }
+        }
+
     private val encodedAudio = MutableStateFlow(false)
     val passthrough = encodedAudio.asStateFlow()
     var subtitleStyle by mutableStateOf(output.subtitles)
@@ -512,6 +604,8 @@ class OriginalPlayback(
             object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     rendered = true
+                    everRendered = true
+                    sessionRestarting = false
                     Log.d("PlayerPerf", "video-frame")
                     if (!startNoted) note("started")
                     startNoted = true
@@ -536,6 +630,17 @@ class OriginalPlayback(
                         onMissing = null
                         current.value = PlaybackState.Loading
                         recover()
+                        return
+                    }
+                    val restart = onSessionLost
+                    if (restart != null && everRendered && !sessionRestarting && status != null &&
+                        (selector.original as? Original.Stream)?.converted == true && status !in KEEPS_SESSION
+                    ) {
+                        note("session-lost", error, status)
+                        sessionRestarting = true
+                        away.value = true
+                        current.value = PlaybackState.Loading
+                        restart()
                         return
                     }
                     val format = (error as? ExoPlaybackException)?.rendererFormat
@@ -586,10 +691,13 @@ class OriginalPlayback(
                         player.prepare()
                     } else {
                         val interrupted =
-                            original is Original.Stream && error.errorCode in
-                                setOf(
-                                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                            original is Original.Stream &&
+                                (
+                                    error.errorCode in
+                                        setOf(
+                                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                                        ) || status in SERVER_AWAY
                                 )
                         val recovery = if (interrupted) Recovery.RetryOriginal else Recovery.None
                         note("failed", error, status, recovery)
@@ -608,6 +716,7 @@ class OriginalPlayback(
                     events: Player.Events,
                 ) {
                     if (player.playerError != null || stoppedPosition != null) return
+                    if (player.playbackState == Player.STATE_IDLE) away.value = false
                     if (events.contains(Player.EVENT_TRACKS_CHANGED) && player.currentTracks.groups.isNotEmpty()) {
                         lastSelection = tracks.filter { it.selected && it.onlineId == null }
                     }
@@ -828,8 +937,9 @@ class OriginalPlayback(
         val (uri, video) =
             when (original) {
                 is Original.Stream -> {
+                    val http = OkHttpDataSource.Factory(original.calls).setTransferListener(transfer)
                     Uri.parse(original.url.toString()) to
-                        OkHttpDataSource.Factory(original.calls).setTransferListener(transfer)
+                        DataSource.Factory { http.createDataSource().apply { addTransferListener(answered) } }
                 }
 
                 is Original.Download -> {
@@ -850,8 +960,30 @@ class OriginalPlayback(
                 .setSubtitleConfigurations(original.subtitles.map { it.track.configuration() })
                 .build()
         return DefaultMediaSourceFactory(sources, OriginalExtractors())
+            .setLoadErrorHandlingPolicy(patience)
             .withFfmpegSubtitles(sources)
             .createMediaSource(item)
+    }
+
+    private fun loadControl(): LoadControl {
+        val defaults = DefaultLoadControl.Builder()
+        // A live channel has nothing further ahead to read.
+        if (live || liveBuffer != null) return defaults.build()
+        return defaults
+            .setBufferDurationsMs(
+                BUFFER_AHEAD_MS,
+                BUFFER_AHEAD_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            ).setTargetBufferBytes(BufferSize.of(output.buffer).bytes)
+            .build()
+    }
+
+    /** A new conversion couldn't be opened either. Retry asks again. */
+    fun lost() {
+        away.value = false
+        pauseForFailure()
+        current.value = PlaybackState.Failed("Connection lost", Recovery.RetryOriginal)
     }
 
     /** Parse before swapping cues. The original, its clock and its selected streams keep running. */
@@ -944,6 +1076,7 @@ class OriginalPlayback(
     fun retryOriginal() {
         if ((current.value as? PlaybackState.Failed)?.recovery != Recovery.RetryOriginal) return
         current.value = PlaybackState.Loading
+        sessionRestarting = false
         player.prepare()
         if (resumeAfterFailure) play()
     }

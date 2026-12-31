@@ -778,6 +778,9 @@ fun LibraryRoute(
     pins: LibraryPins? = null,
     /** The library opened from the menu. */
     library: String? = null,
+    paired: PairedShelf? = null,
+    /** Shown first among the page's buttons, such as the viewer's SyncPlay group. */
+    notice: ButtonAction? = null,
     onWatchChange: suspend (PlexServer, Title, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -807,8 +810,12 @@ fun LibraryRoute(
             { target, watched -> onWatchChange(source, target, watched) },
         ) { held = null }
     }
+    val merged =
+        pairedPage(paired, state, { art, width, height -> shelf.artwork(art, width, height) }) { section, pair ->
+            model.server.isOnly(section, paired?.pairing?.plex, pair.plex.id)
+        }
     LibraryScreen(
-        state,
+        merged?.state ?: state,
         destinations,
         selected,
         onSelect,
@@ -817,13 +824,16 @@ fun LibraryRoute(
         model::more,
         model::loadSections,
         restore,
-        artwork = shelf::artwork,
+        artwork = merged?.artwork ?: shelf::artwork,
         groupSize = { (it.kind as? TitleKind.Playlist)?.size ?: model.sizes.get(it.cardId) },
         countsRevision = model.sizes.revision,
         refresh = refreshAction("library") { model.check(manual = true) },
-        playback = playTitles?.actions(state, model::queue).orEmpty(),
+        playback =
+            listOfNotNull(notice) +
+                (merged?.actions ?: playTitles?.actions(state, model::queue).orEmpty()),
         onApply = model::applyQuery,
         onHold = { held = it },
+        holds = merged == null,
         choices = model.server::libraryChoices,
         servers = servers,
         list = model.list,
@@ -832,6 +842,11 @@ fun LibraryRoute(
         library = library,
         opens = { model.server.section(it)?.id ?: it },
     ) { title ->
+        if (merged != null) {
+            model.returnTo = title.cardId
+            merged.open(title)
+            return@LibraryScreen
+        }
         title.destination?.let {
             val source = shelf.server(title.source?.storageId) ?: return@let
             model.returnTo = title.cardId
@@ -858,6 +873,8 @@ internal fun LibraryScreen(
     playback: List<ButtonAction> = emptyList(),
     onApply: (LibraryQuery) -> Unit = {},
     onHold: (Title) -> Unit = {},
+    /** Off where a title's server isn't the page's own, so a hold could act on the wrong one. */
+    holds: Boolean = true,
     choices: suspend (LibrarySection, LibraryFilter) -> List<LibraryChoice> = { _, _ -> emptyList() },
     servers: ServerFilter? = null,
     list: Boolean = false,
@@ -1014,8 +1031,9 @@ internal fun LibraryScreen(
                             if (finger) item { total() }
                         }
                     }
-                    // One line on a TV. A phone, or large text, gives the libraries a line of their own.
-                    if (touch() || LocalDensity.current.fontScale > 1.15f) {
+                    // One line on a TV. A phone, large text, or a paired or group button gives the libraries their own line.
+                    val crowded = !holds || playback.size > 2
+                    if (touch() || LocalDensity.current.fontScale > 1.15f || crowded) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1154,10 +1172,15 @@ internal fun LibraryScreen(
                                                 onOpenTitle(item)
                                             },
                                             onLongClick =
-                                                holdMenu(item)
-                                                    ?: { onHold(item) }.takeIf {
-                                                        item.kind is TitleKind.Movie || item.kind is TitleKind.Show
-                                                    },
+                                                if (holds) {
+                                                    holdMenu(item)
+                                                        ?: { onHold(item) }.takeIf {
+                                                            item.kind is TitleKind.Movie ||
+                                                                item.kind is TitleKind.Show
+                                                        }
+                                                } else {
+                                                    null
+                                                },
                                             focusModifier =
                                                 Modifier
                                                     .focusRequester(requester)

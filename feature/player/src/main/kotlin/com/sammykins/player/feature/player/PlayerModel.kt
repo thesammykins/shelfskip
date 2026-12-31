@@ -69,6 +69,10 @@ internal sealed interface SleepTimer {
     ) : SleepTimer
 }
 
+// About five minutes, as for an original file.
+private const val RESTART_TRIES = 60
+private const val RESTART_WAIT_MS = 5_000L
+
 /** One title per player entry. Drain the last bookmark after navigation removes its view. */
 internal class PlayerModel(
     context: Context,
@@ -216,7 +220,9 @@ internal class PlayerModel(
         if (playback != PlaybackState.Playing && playback != PlaybackState.Loading) discardStandby()
         // A second stall can begin while the viewer answers or while the server prepares the stream.
         val loadingOriginal = playback == PlaybackState.Loading && local && quality?.profile == null
-        measured = if (loadingOriginal) engine.measureRebuffer() else null
+        // An unreachable server is not a slow one. Don't offer a conversion for it.
+        val measurement = if (loadingOriginal && !engine.reconnecting.value) engine.measureRebuffer() else null
+        measured = measurement.takeUnless { engine.reconnecting.value }
         considerConversion()
     }
 
@@ -437,6 +443,35 @@ internal class PlayerModel(
         }
     }
 
+    /** Opens the same conversion again where it stopped, waiting while the server finishes starting. */
+    private fun restartConversion() {
+        val files = sources
+        val current = quality?.takeIf { it.profile != null }
+        if (files == null || current == null) return engine.lost()
+        val position = engine.positionMs
+        viewModelScope.launch {
+            repeat(RESTART_TRIES) {
+                try {
+                    val opened = withContext(Dispatchers.IO) { files.open(current, convertedAudio, position) }
+                    if (quality != current || sources !== files) {
+                        opened.conversion?.close()
+                        return@launch
+                    }
+                    conversion?.close()
+                    conversion = opened.conversion
+                    reporting = opened.session
+                    engine.reopen(opened.stream, engine.positionMs)
+                    return@launch
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    delay(RESTART_WAIT_MS)
+                }
+            }
+            engine.lost()
+        }
+    }
+
     private fun recover(
         server: PlexServer,
         part: MediaPart,
@@ -489,6 +524,7 @@ internal class PlayerModel(
                 } else {
                     null
                 },
+            onSessionLost = ::restartConversion,
             languages = languages,
             showTracks = if (keepsPlace || jellyfin != null) ShowTrackPreferences(context, serverId, title) else null,
         )

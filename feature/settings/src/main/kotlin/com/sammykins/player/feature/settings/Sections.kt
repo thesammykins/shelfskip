@@ -48,6 +48,7 @@ import com.sammykins.player.model.ConversionPermission
 import com.sammykins.player.model.ConversionRule
 import com.sammykins.player.model.EpisodeAutoplay
 import com.sammykins.player.model.FilmTrailers
+import com.sammykins.player.model.HideControls
 import com.sammykins.player.model.MarkerSkip
 import com.sammykins.player.model.PlaybackCues
 import com.sammykins.player.model.PlaybackQuality
@@ -57,6 +58,7 @@ import com.sammykins.player.model.SkipLength
 import com.sammykins.player.model.StillWatching
 import com.sammykins.player.model.StreamConversion
 import com.sammykins.player.model.label
+import com.sammykins.player.playback.BufferSize
 import com.sammykins.player.playback.DialogueBoost
 import com.sammykins.player.playback.LanguageDefaults
 import com.sammykins.player.playback.LanguagePreferences
@@ -121,6 +123,9 @@ internal fun PlaybackSection(
                 Picker("Picture size", playback.pictureFit, { PictureFit.entries }, { it.name }) {
                     onPlayback(playback.copy(pictureFit = it))
                 }
+            },
+            {
+                BufferPicker(BufferSize.of(playback.buffer)) { onPlayback(playback.copy(buffer = it)) }
             },
             {
                 ToggleRow("Match frame rate", playback.matchFrameRate, {
@@ -245,6 +250,11 @@ internal fun ControlRows(
                 Picker("Rewind on resume", cues.rewind, { ResumeRewind.entries }, {
                     if (it == ResumeRewind.Off) it.name else "${it.seconds} s"
                 }) { onCues(cues.copy(rewind = it)) }
+            }
+            add {
+                Picker("Hide controls after", cues.hideControls, { HideControls.entries }, { it.label }) {
+                    onCues(cues.copy(hideControls = it))
+                }
             }
             if (touch() && !quest) {
                 add {
