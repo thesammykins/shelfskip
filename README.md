@@ -8,7 +8,7 @@ Watch movies and TV shows from your Plex or Jellyfin server on your device or ca
 
 The Android APK runs on ARM devices with Android 10 or later, including Android XR.
 
-**Do not delete Jellyfin collections in Android build 628.** Deleting a folder-based collection can also delete the films. [The fix is in the source only](docs/android.md#playlists-and-collections).
+**Do not delete Jellyfin collections in Android build 628.** Deleting a folder-based collection can also delete the films. [Update to 629](https://github.com/thesammykins/shelfskip/releases/tag/build-629) to block collection deletion.
 
 [Shelfskip for Windows, macOS and Linux](desktop/README.md) is available as source. There is no public desktop installer yet.
 

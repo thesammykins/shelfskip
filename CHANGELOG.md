@@ -3,6 +3,9 @@
 ## Unreleased
 
 - [Desktop](desktop/README.md): build the Windows, macOS and Linux apps from source. Pausing a stalled download stops the transfer. After a crash, the app resumes from the last verified byte. No desktop packages have been released.
+
+## [0.1.629](https://github.com/thesammykins/shelfskip/releases/tag/build-629) (Android)
+
 - Android blocks deletion of Jellyfin collections. **Do not delete a Jellyfin collection in build 628**: [you could lose the films](docs/android.md#playlists-and-collections).
 - Android retries temporary artwork failures, uses series artwork when episode images are missing and keeps controls in place as logos load.
 - Android remembers Jellyfin replies that arrive during or after a failed attempt to leave a channel, so it can release your place on the tuner after restart.

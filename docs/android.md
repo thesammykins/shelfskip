@@ -1,6 +1,6 @@
 # Shelfskip for Android
 
-These steps cover [Android 0.1.628](https://github.com/thesammykins/shelfskip/releases/tag/build-628). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
+These steps cover [Android 0.1.629](https://github.com/thesammykins/shelfskip/releases/tag/build-629). The [experimental Quest app](../README.md#meta-quest-3) has a separate release.
 
 ## Turn a Plex server off
 
@@ -87,7 +87,7 @@ This needs Plex. **Your words go to Wikipedia, which also sees your IP address.*
 
 Open a movie, show or episode and choose **More actions → Add to…**. Pick a playlist or collection, or make a new one. On Jellyfin, a new playlist is private.
 
-**Do not delete a Jellyfin collection in Android build 628.** On older folder-based collections, Jellyfin can delete the films and their files too. The unreleased Android source blocks collection deletion. Build 628 does not include that protection.
+**Do not delete a Jellyfin collection in Android build 628.** On older folder-based collections, Jellyfin can delete the films and their files too. Build 629 blocks Jellyfin collection deletion. You can still delete playlists.
 
 To change a playlist or collection, open it and choose the pencil. You can move titles in a playlist or remove individual entries. Only the Plex server’s owner, or a Jellyfin viewer allowed to manage collections, can change a collection.
 
@@ -124,7 +124,7 @@ Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rew
 
 When you leave a Jellyfin channel, Shelfskip releases your place on the tuner. If the connection drops, open Shelfskip again when you’re back online so it can retry. Losing the connection just as you leave can sometimes interrupt another viewer or recording. If the channel was still starting, Jellyfin can keep the tuner busy until the server restarts.
 
-Build 628 can also leave a tuner busy if you go offline while leaving a channel and restart the app. **Unreleased:** Android remembers a reply even after the first attempt to leave fails. If the app closes before the reply arrives, the tuner can still stay busy.
+Build 629 remembers a Jellyfin reply even after the first attempt to leave fails. If the app closes before the reply arrives, the tuner can still stay busy.
 
 If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the picture stops for a few seconds, then returns to live. You can’t rewind past the cut. If it happens again within a minute, the server stays out of reach or something else has taken the tuner, choose **Try again**.
 
