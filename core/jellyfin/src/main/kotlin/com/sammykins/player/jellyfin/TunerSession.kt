@@ -27,6 +27,7 @@ internal class TunerSession(
     private var socket: WebSocket? = null
     private var playing: JsonObject? = null
     private var released = false
+    private var releasePending = false
 
     /** Jellyfin has ended this session. The stream stops too, unless someone else is watching the channel. */
     @Volatile
@@ -128,10 +129,12 @@ internal class TunerSession(
         } catch (_: JellyfinError) {
             // Signed out, for one. Losing the socket releases the tuner, and the file is there for the next sign-in.
         } catch (_: IOException) {
-            // The last check-in may have been acknowledged after close began, when settle no longer saves it.
+            // Keep accepting the current reply while the release still needs a retry.
+            releasePending = true
             if (outlived.getNow(false)) save()
             return false
         }
+        releasePending = false
         socket?.cancel()
         return true
     }
@@ -200,7 +203,7 @@ internal class TunerSession(
 
     @Synchronized
     private fun settle() {
-        if (!released) save()
+        if (!released || releasePending) save()
     }
 
     @Synchronized

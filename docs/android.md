@@ -124,7 +124,7 @@ Use **−15 s** or the timeline to rewind, then **Go live** to catch up. The rew
 
 When you leave a Jellyfin channel, Shelfskip releases your place on the tuner. If the connection drops, open Shelfskip again when you’re back online so it can retry. Losing the connection just as you leave can sometimes interrupt another viewer or recording. If the channel was still starting, Jellyfin can keep the tuner busy until the server restarts.
 
-Build 628 can also leave a tuner busy if you go offline while leaving a channel and restart the app. **Unreleased:** Android now remembers a server reply that arrives while the app is trying to leave. If the reply arrives after that attempt fails and the app restarts before it can retry, the tuner can still stay busy.
+Build 628 can also leave a tuner busy if you go offline while leaving a channel and restart the app. **Unreleased:** Android remembers a reply even after the first attempt to leave fails. If the app closes before the reply arrives, the tuner can still stay busy.
 
 If you reach Jellyfin through a reverse proxy, allow WebSocket connections to `/socket` and set the idle timeout to at least 30 seconds. If the proxy blocks them, Live TV still plays, but a tuner left open when Android closes the app stays in use until you open Shelfskip again. If it cuts the connection while you’re watching, the picture stops for a few seconds, then returns to live. You can’t rewind past the cut. If it happens again within a minute, the server stays out of reach or something else has taken the tuner, choose **Try again**.
 

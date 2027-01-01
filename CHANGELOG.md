@@ -4,7 +4,7 @@
 
 - Android blocks deletion of Jellyfin collections. **Do not delete a Jellyfin collection in build 628**: [you could lose the films](docs/android.md#playlists-and-collections).
 - Android retries temporary artwork failures, uses series artwork when episode images are missing and keeps controls in place as logos load.
-- Android remembers a Jellyfin check-in reply received while leaving a channel offline, so it can release the tuner after restart. A later reply can still leave the tuner busy.
+- Android remembers Jellyfin replies that arrive during or after a failed attempt to leave a channel, so it can release your place on the tuner after restart.
 
 ## [0.1.628](https://github.com/thesammykins/shelfskip/releases/tag/build-628) (Android)
 
