@@ -1,17 +1,26 @@
 package com.sammykins.player.shared
 
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
+import coil3.network.CacheStrategy
+import coil3.network.HttpException
+import coil3.network.NetworkRequest
+import coil3.network.NetworkResponse
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
+import coil3.request.Options
 import coil3.size.Size
 import coil3.size.pxOrElse
 import com.sammykins.player.model.SizedArtwork
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import kotlin.math.ceil
 
 // Few enough that cards of a similar size share a file. The last is a full 4K screen.
@@ -20,6 +29,33 @@ private val widths = intArrayOf(160, 240, 320, 480, 720, 960, 1280, 1920, 2560, 
 // A focused card draws 10% larger than it is laid out. Artwork from WIDE up is a hero, which doesn't.
 private const val ZOOM = 1.1f
 private const val WIDE = 1280
+
+/** A missing picture can appear later under the same URL. Only pictures belong in the artwork cache. */
+@OptIn(ExperimentalCoilApi::class)
+internal object ArtworkCacheStrategy : CacheStrategy by CacheStrategy.DEFAULT {
+    override suspend fun read(
+        cacheResponse: NetworkResponse,
+        networkRequest: NetworkRequest,
+        options: Options,
+    ): CacheStrategy.ReadResult =
+        if (options.networkCachePolicy.readEnabled && cacheResponse.code !in 200..299) {
+            CacheStrategy.ReadResult(networkRequest)
+        } else {
+            CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options)
+        }
+
+    override suspend fun write(
+        cacheResponse: NetworkResponse?,
+        networkRequest: NetworkRequest,
+        networkResponse: NetworkResponse,
+        options: Options,
+    ): CacheStrategy.WriteResult =
+        if (networkResponse.code in 200..299 || networkResponse.code == 304) {
+            CacheStrategy.DEFAULT.write(cacheResponse, networkRequest, networkResponse, options)
+        } else {
+            CacheStrategy.WriteResult.DISABLED
+        }
+}
 
 /**
  * Fetches server artwork at the pixels it is drawn at, instead of the size in the URL a screen asked for.
@@ -70,14 +106,27 @@ internal class ArtworkSizer(
             return chain.withRequest(sizedRequest).withSize(decode).proceed()
         }
 
-        val result =
-            load(enough.firstOrNull { loader.memoryCache?.get(key(it)) != null } ?: onDisk(enough) ?: enough.first())
+        val selected =
+            enough.firstOrNull { loader.memoryCache?.get(key(it)) != null } ?: onDisk(enough) ?: enough.first()
+        val result = load(selected)
         if (result !is ErrorResult) return result
         // Offline, a soft poster saved for another screen or window beats an empty card.
-        val smaller = onDisk(widths.filter { it < enough.first() }.reversed()) ?: return result
-        return load(smaller)
+        val smaller = onDisk(widths.filter { it < enough.first() }.reversed())
+        if (smaller != null) return load(smaller)
+        if (!request.networkCachePolicy.readEnabled || !result.throwable.isTransientArtworkFailure()) return result
+
+        // Retry this same scoped request once. The call factory checks the current viewer again after the delay.
+        delay(250)
+        return load(selected)
     }
 }
+
+private fun Throwable.isTransientArtworkFailure() =
+    when (this) {
+        is HttpException -> response.code in setOf(408, 500, 502, 503, 504)
+        is SocketException, is SocketTimeoutException -> true
+        else -> false
+    }
 
 /**
  * The widths that cover artwork drawn [drawn] pixels wide, smallest first. The servers' WebP is softer than

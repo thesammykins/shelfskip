@@ -4,17 +4,22 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.FilterQuality
@@ -22,6 +27,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
@@ -116,8 +123,8 @@ fun rememberTitleLogo(
 }
 
 /**
- * [logo], or [text] when there is none. The name's space stays empty while the logo loads. Once [text] shows it
- * stays, so a late logo never replaces a name someone is reading. The next visit has the logo saved.
+ * [logo], or [text] when there is none. Once the name is shown, a late logo fades into the space the name already
+ * measured instead of moving the controls around it.
  */
 @Composable
 fun TitleName(
@@ -126,29 +133,65 @@ fun TitleName(
     text: @Composable () -> Unit,
 ) {
     val state = logo.painter?.let { painter -> painter.state.collectAsState().value }
-    val loaded = state as? AsyncImagePainter.State.Success
-    var late by remember(logo.name) { mutableStateOf(false) }
+    val loaded =
+        (state as? AsyncImagePainter.State.Success)?.takeIf {
+            val size = it.painter.intrinsicSize
+            size.width > 0 && size.height > 0
+        }
+    var late by remember(logo.name, logo.place) { mutableStateOf(false) }
+    var showedName by remember(logo.name, logo.place) { mutableStateOf(false) }
     val waiting = loaded == null && state !is AsyncImagePainter.State.Error && (logo.painter != null || logo.unsure)
-    if (waiting) {
-        LaunchedEffect(logo.name) {
+    val showName = !waiting || late || showedName
+    if (!showName) {
+        LaunchedEffect(logo.name, logo.place) {
             delay(PATIENCE_MS)
             late = true
         }
     }
+    val motion = LocalMotion.current
+    val fade by fadeWhenReady(showName)
     val size = loaded?.painter?.intrinsicSize
-    val fade by fadeWhenReady(!waiting || late)
-    if (loaded != null && size != null && size.width > 0 && size.height > 0 && !late) {
+    if (loaded != null && size != null && !late && !showedName) {
         val saved = loaded.result.dataSource != DataSource.NETWORK
         Image(
             loaded.painter,
             logo.name,
-            modifier.size(logo.place.fit(size.width / size.height)).graphicsLayer { alpha = if (saved) 1f else fade },
+            modifier.size(logo.place.fit(size.width / size.height)).graphicsLayer {
+                alpha =
+                    if (saved || !motion) 1f else fade
+            },
             contentScale = ContentScale.Fit,
         )
     } else {
-        // Still there while it waits, so a screen reader has the name from the start. Not drawn, because even at
-        // 1% it leaves a dark shadow of the name on the artwork.
-        Box(modifier.graphicsLayer { alpha = fade }.drawWithContent { if (!waiting || late) drawContent() }) { text() }
+        if (showName && loaded == null && !showedName) SideEffect { showedName = true }
+        val animateLogo = motion && loaded?.result?.dataSource != DataSource.MEMORY_CACHE
+        val target = if (loaded == null) 0f else 1f
+        val blend by animateFloatAsState(
+            target,
+            if (animateLogo) tween(250) else snap(),
+            label = "Late logo",
+        )
+        Box(modifier.clearAndSetSemantics { contentDescription = logo.name }) {
+            // Even after the name fades out, it is the only child that contributes to this Box's size.
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        val logoAlpha = if (animateLogo) blend else target
+                        alpha = (if (motion) fade else 1f) * (1f - logoAlpha)
+                    }.drawWithContent { if (showName) drawContent() },
+            ) { text() }
+            if (loaded != null && size != null) {
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = if (animateLogo) blend else target }) {
+                    Image(
+                        loaded.painter,
+                        contentDescription = null,
+                        modifier = Modifier.size(logo.place.fit(size.width / size.height)),
+                        alignment = Alignment.CenterStart,
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
+        }
     }
 }
 

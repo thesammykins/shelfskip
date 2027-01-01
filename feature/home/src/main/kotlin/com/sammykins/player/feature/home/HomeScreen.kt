@@ -520,7 +520,7 @@ internal fun Title.thumbnail(
 ) = if (wide) {
     (still ?: backdrop ?: poster)?.let { artwork(it, 448, 252) }
 } else {
-    (poster ?: still)?.let { artwork(it, 288, 432) }
+    (poster ?: still ?: backdrop.takeIf { kind is TitleKind.Episode })?.let { artwork(it, 288, 432) }
 }
 
 private fun List<Hub>.hubIndex(position: ShelfPosition) = indexOfFirst { it.id == position.hubId }.coerceAtLeast(0)

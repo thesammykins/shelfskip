@@ -128,6 +128,8 @@ internal class TunerSession(
         } catch (_: JellyfinError) {
             // Signed out, for one. Losing the socket releases the tuner, and the file is there for the next sign-in.
         } catch (_: IOException) {
+            // The last check-in may have been acknowledged after close began, when settle no longer saves it.
+            if (outlived.getNow(false)) save()
             return false
         }
         socket?.cancel()

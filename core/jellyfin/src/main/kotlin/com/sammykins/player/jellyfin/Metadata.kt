@@ -60,11 +60,21 @@ internal fun JsonObject.title(): Title {
     val data = get("UserData") as? JsonObject
     val watched = data?.text("Played") == "true"
     val duration = positionMs("RunTimeTicks") ?: 0L
-    val primary = (get("ImageTags") as? JsonObject)?.text("Primary")?.let { Artwork("$id/Primary/$it") }
+    val primary =
+        (
+            get(
+                "ImageTags",
+            ) as? JsonObject
+        )?.text("Primary")?.takeIf(String::isNotBlank)?.let { Artwork("$id/Primary/$it") }
     val type = text("Type")
     val episode = type == "Episode"
     val series = text("SeriesId")?.takeIf(String::isNotBlank)
-    val backdrop = (get("BackdropImageTags") as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull
+    val backdrop =
+        backdrop("BackdropImageTags", id) ?: if (episode) {
+            text("ParentBackdropItemId")?.takeIf(String::isNotBlank)?.let { backdrop("ParentBackdropImageTags", it) }
+        } else {
+            null
+        }
     return Title(
         id = id,
         name = required("Name"),
@@ -108,13 +118,14 @@ internal fun JsonObject.title(): Title {
         summary = text("Overview"),
         poster =
             if (episode && series != null) {
-                text("SeriesPrimaryImageTag")?.let { Artwork("$series/Primary/$it") } ?: primary
+                text("SeriesPrimaryImageTag")?.takeIf(String::isNotBlank)?.let { Artwork("$series/Primary/$it") }
+                    ?: primary
             } else {
                 primary
             },
         still = primary.takeIf { episode },
         logo = logoArtwork(),
-        backdrop = backdrop?.let { Artwork("$id/Backdrop/$it") },
+        backdrop = backdrop,
         watched = watched,
         episodeCounts =
             if (type == "Series" || type == "Season") {
@@ -130,6 +141,15 @@ internal fun JsonObject.title(): Title {
         providerIds = providers().mapNotNull { (provider, id) -> TitleProviderId.parse(provider, id) }.toSet(),
     )
 }
+
+private fun JsonObject.backdrop(
+    tags: String,
+    id: String,
+): Artwork? =
+    ((get(tags) as? JsonArray)?.firstOrNull() as? JsonPrimitive)
+        ?.contentOrNull
+        ?.takeIf(String::isNotBlank)
+        ?.let { Artwork("$id/Backdrop/$it") }
 
 /** A score out of [best], as ten. Jellyfin leaves out one it doesn't have. */
 private fun JsonObject.score(

@@ -1,5 +1,11 @@
 # Shelfskip changes
 
+## Unreleased
+
+- Android blocks deletion of Jellyfin collections. **Do not delete a Jellyfin collection in build 628**: [you could lose the films](docs/android.md#playlists-and-collections).
+- Android retries temporary artwork failures, uses series artwork when episode images are missing and keeps controls in place as logos load.
+- Android remembers a Jellyfin check-in reply received while leaving a channel offline, so it can release the tuner after restart. A later reply can still leave the tuner busy.
+
 ## [0.1.628](https://github.com/thesammykins/shelfskip/releases/tag/build-628) (Android)
 
 - On a phone or TV, [watch together with Jellyfin SyncPlay](docs/android.md#jellyfin-syncplay). We’ve tested the group controls, but not video staying in step between two devices.

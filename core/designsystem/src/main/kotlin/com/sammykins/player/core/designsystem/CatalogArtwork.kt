@@ -80,6 +80,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.request.crossfade
 import coil3.size.Precision
 import kotlin.math.roundToInt
 
@@ -88,13 +89,15 @@ internal fun rememberThumbnailRequest(
     url: String,
     cacheOnly: Boolean,
     size: IntSize? = null,
+    fadeIn: Boolean = false,
 ): ImageRequest {
     val context = LocalContext.current
     // Keep successful requests intact when Plex connects. Only cache misses need a network retry.
     var cacheHit by remember(context, url, size) { mutableStateOf(false) }
     val offline = cacheOnly || cacheHit
     val home = LocalHomeArtwork.current
-    return remember(context, url, offline, size, home) {
+    val fade = fadeIn && LocalMotion.current
+    return remember(context, url, offline, size, home, fade) {
         ImageRequest
             .Builder(context)
             .data(url)
@@ -106,6 +109,8 @@ internal fun rememberThumbnailRequest(
                     listener(onSuccess = { _, _ -> cacheHit = true }, onError = { _, _ -> cacheHit = false })
                 }
                 if (size != null) size(size.width, size.height)
+                // Coil leaves already-decoded memory hits alone. The image still fills the same card.
+                if (fade) crossfade(280)
             }.build()
     }
 }
@@ -223,7 +228,7 @@ fun CatalogThumbnail(
     if (url == null) return
     val done = rememberPending(url)
     AsyncImage(
-        rememberThumbnailRequest(url, cacheOnly),
+        rememberThumbnailRequest(url, cacheOnly, fadeIn = true),
         contentDescription = null,
         modifier = modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
@@ -257,7 +262,7 @@ fun rememberCatalogStill(
             null
         } else {
             rememberAsyncImagePainter(
-                rememberThumbnailRequest(url, cacheOnly, size),
+                rememberThumbnailRequest(url, cacheOnly, size, fadeIn = true),
                 contentScale = ContentScale.Crop,
                 onSuccess = {
                     bitmap.value = (it.result.image as? BitmapImage)?.bitmap?.asImageBitmap()

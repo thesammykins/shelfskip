@@ -99,7 +99,12 @@ internal class JellyfinGroups(
                 visible
             }
         val entries = rows.map { GroupEntry(if (group.isPlaylist) it.entry else it.required("Id"), it.title()) }
-        return GroupEdit(entries, group.isPlaylist, server.get("Items/${group.id}").text("CanDelete") == "true")
+        val deletable =
+            group.isPlaylist &&
+                server.get("Items/${group.id}").let {
+                    it.text("Type") == "Playlist" && it.text("CanDelete") == "true"
+                }
+        return GroupEdit(entries, group.isPlaylist, deletable)
     }
 
     override fun arrange(
@@ -128,9 +133,10 @@ internal class JellyfinGroups(
     }
 
     override fun delete(group: Title) {
-        // The same request would delete a film and its file.
+        // Deleting a legacy BoxSet recursively deletes the films in its physical folder.
+        require(group.isPlaylist)
         val type = server.get("Items/${group.id}").text("Type")
-        check(type == if (group.isPlaylist) "Playlist" else "BoxSet")
+        check(type == "Playlist")
         server.send("DELETE", "Items/${group.id}")
     }
 }

@@ -25,6 +25,7 @@ import com.sammykins.player.model.VideoFormat
 import com.sammykins.player.model.audioLanguage
 import com.sammykins.player.model.isCommentary
 import com.sammykins.player.model.mergedTitle
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -48,10 +49,13 @@ private fun JsonObject.artwork(vararg names: String) =
             text(name)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
         }?.let(::Artwork)
 
-/** Some servers include a show's logo on each season and episode too. */
-internal fun JsonObject.logo() = rows("Image").firstOrNull { it.text("type") == "clearLogo" }
+/** Some servers include a show's logo on each season and episode, or send a still only as a snapshot. */
+internal fun JsonObject.artworkImage(type: String): JsonObject? =
+    (get("Image") as? JsonArray)?.filterIsInstance<JsonObject>()?.firstOrNull {
+        it.text("type") == type && it.artwork("url") != null
+    }
 
-internal fun JsonObject.logoArtwork() = logo()?.artwork("url")
+internal fun JsonObject.logoArtwork() = artworkImage("clearLogo")?.artwork("url")
 
 internal fun JsonObject.title(): Title {
     val type = text("type")
@@ -115,8 +119,8 @@ internal fun JsonObject.title(): Title {
         summary = text("summary")?.takeIf { it.isNotBlank() },
         // A playlist without its own poster has a composite of its first titles.
         poster = if (episode) artwork("grandparentThumb", "parentThumb") else artwork("thumb", "composite"),
-        backdrop = if (episode) artwork("grandparentArt", "art") else artwork("art"),
-        still = if (episode) artwork("thumb") else null,
+        backdrop = if (episode) artwork("grandparentArt", "art", "parentArt") else artwork("art"),
+        still = if (episode) artwork("thumb") ?: artworkImage("snapshot")?.artwork("url") else null,
         logo = logoArtwork(),
         watched = if (leaves != null && leaves > 0) viewed == leaves else (number("viewCount") ?: 0) > 0,
         episodeCounts =

@@ -176,6 +176,7 @@ class HomeSnapshot private constructor(
                 "grandparentGuid",
                 "grandparentRatingKey",
                 "parentThumb",
+                "parentArt",
                 "parentTitle",
                 "parentRatingKey",
                 "parentIndex",
@@ -190,8 +191,12 @@ class HomeSnapshot private constructor(
             )
 
         private fun cardFields(row: JsonObject): JsonObject {
-            val logo = row.logo()?.let { mapOf("Image" to JsonArray(listOf(it))) }.orEmpty()
-            return JsonObject(row.filterKeys { it in fields } + logo)
+            val images =
+                listOf("clearLogo", "snapshot").mapNotNull { type ->
+                    row.artworkImage(type)?.let { JsonObject(it.filterKeys { key -> key == "type" || key == "url" }) }
+                }
+            val card = row.filterKeys { it in fields }
+            return JsonObject(if (images.isEmpty()) card else card + ("Image" to JsonArray(images)))
         }
 
         /** Strip the part URL before either publishing the early shelf or persisting it. */

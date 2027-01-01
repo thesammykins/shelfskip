@@ -95,6 +95,7 @@ abstract class MediaApplication :
                 add(
                     OkHttpNetworkFetcherFactory(
                         callFactory = { calls },
+                        cacheStrategy = { ArtworkCacheStrategy },
                         concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() },
                     ),
                 )
