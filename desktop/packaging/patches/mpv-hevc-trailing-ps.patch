@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shelfskip <dev@shelfskip.invalid>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] vd_lavc: relocate trailing HEVC parameter sets to the next packet
+
+Some HEVC MP4 streams (including Dolby Vision profile 5 files) append the
+next GOP's VPS/SPS/PPS NALUs to the end of the preceding non-keyframe
+sample. FFmpeg's VideoToolbox HEVC hwaccel appends those trailing parameter
+sets to the slice CMSampleBuffer, which causes VTDecompressionSession to
+fail with kVTVideoDecoderBadDataErr (-12909) and reconfigure the decoder
+every GOP. Relocate trailing parameter sets after a VCL slice to the start
+of the following packet.
+---
+ video/decode/vd_lavc.c | 131 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 131 insertions(+)
+
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+index a1834e2..391dd9b 100644
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -205,6 +205,11 @@ typedef struct lavc_ctx {
+     AVCodecContext *avctx;
+     AVFrame *pic;
+     AVPacket *avpkt;
++    uint8_t *hevc_ps_buf;
++    int hevc_ps_len;
++    int hevc_ps_cap;
++    uint8_t *hevc_pkt_buf;
++    int hevc_pkt_cap;
+     bool use_hwdec;
+     struct hwdec_info hwdec; // valid only if use_hwdec==true
+     bstr *attempted_hwdecs;
+@@ -908,6 +913,7 @@ static void reset_avctx(struct mp_filter *vd)
+     if (ctx->avctx && avcodec_is_open(ctx->avctx))
+         avcodec_flush_buffers(ctx->avctx);
+     ctx->flushing = false;
++    ctx->hevc_ps_len = 0;
+     ctx->hwdec_request_reinit = false;
+     // Wait for the first keyframe after reset to ensure the decoder state is
+     // valid. Seeking should already jump to a keyframe, so this is safe.
+@@ -940,6 +946,11 @@ static void uninit_avctx(struct mp_filter *vd)
+     flush_all(vd);
+     av_frame_free(&ctx->pic);
+     mp_free_av_packet(&ctx->avpkt);
++    av_freep(&ctx->hevc_ps_buf);
++    ctx->hevc_ps_len = 0;
++    ctx->hevc_ps_cap = 0;
++    av_freep(&ctx->hevc_pkt_buf);
++    ctx->hevc_pkt_cap = 0;
+     av_buffer_unref(&ctx->cached_hw_frames_ctx);
+ 
+     avcodec_free_context(&ctx->avctx);
+@@ -1220,6 +1231,69 @@ static void handle_err(struct mp_filter *vd)
+     }
+ }
+ 
++// Some HEVC MP4 streams (notably Dolby Vision sample files) append the next
++// keyframe's VPS/SPS/PPS NALUs to the end of the preceding non-keyframe packet.
++// FFmpeg's VideoToolbox HEVC hwaccel appends those trailing parameter sets to
++// the slice CMSampleBuffer, causing kVTVideoDecoderBadDataErr (-12909) and
++// decoder reconfiguration stalls every GOP. Relocate trailing parameter sets
++// after a VCL slice to the start of the following packet.
++static int hevc_hvcc_nal_len_size(const AVCodecContext *avctx)
++{
++    if (avctx->codec_id != AV_CODEC_ID_HEVC)
++        return 0;
++    if (avctx->extradata && avctx->extradata_size >= 23 &&
++        (avctx->extradata[0] || avctx->extradata[1] || avctx->extradata[2] > 1))
++        return (avctx->extradata[21] & 3) + 1;
++    return 0;
++}
++
++static int hevc_find_trailing_ps(const uint8_t *data, int size, int nls)
++{
++    int off = 0;
++    bool has_vcl = false;
++    int cut = -1;
++    while (off + nls < size) {
++        uint32_t len = 0;
++        for (int i = 0; i < nls; i++)
++            len = (len << 8) | data[off + i];
++        if (len < 2 || len > (uint32_t)(size - off - nls))
++            return -1;
++        int nt = (data[off + nls] >> 1) & 0x3f;
++        if (nt < 32) {
++            if (cut >= 0)
++                return -1; // VCL after trailing PS; leave packet untouched
++            has_vcl = true;
++        } else if (has_vcl && (nt == 32 || nt == 33 || nt == 34)) {
++            if (cut < 0)
++                cut = off;
++        } else if (cut >= 0) {
++            if (nt != 32 && nt != 33 && nt != 34 && nt != 35 && nt != 39)
++                return -1;
++        }
++        off += nls + (int)len;
++    }
++    return (off == size && cut > 0) ? cut : -1;
++}
++
++static bool hevc_has_leading_ps(const uint8_t *data, int size, int nls)
++{
++    int off = 0;
++    while (off + nls < size) {
++        uint32_t len = 0;
++        for (int i = 0; i < nls; i++)
++            len = (len << 8) | data[off + i];
++        if (len < 2 || len > (uint32_t)(size - off - nls))
++            return false;
++        int nt = (data[off + nls] >> 1) & 0x3f;
++        if (nt == 32 || nt == 33 || nt == 34)
++            return true;
++        if (nt < 32)
++            return false;
++        off += nls + (int)len;
++    }
++    return false;
++}
++
+ static int send_packet(struct mp_filter *vd, struct demux_packet *pkt)
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+@@ -1250,10 +1324,67 @@ static int send_packet(struct mp_filter *vd, struct demux_packet *pkt)
+ 
+     mp_set_av_packet(ctx->avpkt, pkt, &ctx->codec_timebase);
+ 
++    int hevc_cut = -1;
++    const uint8_t *orig_data = NULL;
++    int orig_size = 0;
++    int hevc_nls = (pkt && ctx->avpkt->data && ctx->avpkt->size > 0)
++        ? hevc_hvcc_nal_len_size(avctx) : 0;
++
++    if (hevc_nls > 0) {
++        orig_data = ctx->avpkt->data;
++        orig_size = ctx->avpkt->size;
++        hevc_cut = hevc_find_trailing_ps(orig_data, orig_size, hevc_nls);
++        int body_len = hevc_cut > 0 ? hevc_cut : orig_size;
++        int prefix_len = (ctx->hevc_ps_len > 0 &&
++                          !hevc_has_leading_ps(orig_data, body_len, hevc_nls))
++            ? ctx->hevc_ps_len : 0;
++        if (prefix_len > 0 || hevc_cut > 0) {
++            int total = prefix_len + body_len;
++            int need = total + AV_INPUT_BUFFER_PADDING_SIZE;
++            if (need > ctx->hevc_pkt_cap) {
++                uint8_t *nb = av_realloc(ctx->hevc_pkt_buf, need);
++                if (nb) {
++                    ctx->hevc_pkt_buf = nb;
++                    ctx->hevc_pkt_cap = need;
++                }
++            }
++            if (ctx->hevc_pkt_cap >= need) {
++                if (prefix_len > 0)
++                    memcpy(ctx->hevc_pkt_buf, ctx->hevc_ps_buf, prefix_len);
++                memcpy(ctx->hevc_pkt_buf + prefix_len, orig_data, body_len);
++                memset(ctx->hevc_pkt_buf + total, 0, AV_INPUT_BUFFER_PADDING_SIZE);
++                ctx->avpkt->data = ctx->hevc_pkt_buf;
++                ctx->avpkt->size = total;
++                ctx->avpkt->buf = NULL;
++            } else {
++                hevc_cut = -1;
++            }
++        }
++    }
++
++
+     int ret = avcodec_send_packet(avctx, pkt ? ctx->avpkt : NULL);
+     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+         return ret;
+ 
++    if (hevc_nls > 0) {
++        ctx->hevc_ps_len = 0;
++        if (hevc_cut > 0) {
++            int tail = orig_size - hevc_cut;
++            if (tail > ctx->hevc_ps_cap) {
++                uint8_t *nb = av_realloc(ctx->hevc_ps_buf, tail);
++                if (nb) {
++                    ctx->hevc_ps_buf = nb;
++                    ctx->hevc_ps_cap = tail;
++                }
++            }
++            if (ctx->hevc_ps_cap >= tail) {
++                memcpy(ctx->hevc_ps_buf, orig_data + hevc_cut, tail);
++                ctx->hevc_ps_len = tail;
++            }
++        }
++    }
++
+     if (ctx->hw_probing && ctx->num_sent_packets < 32 &&
+         ctx->hwdec_opts->software_fallback <= 32)
+     {
+-- 
+2.50.0

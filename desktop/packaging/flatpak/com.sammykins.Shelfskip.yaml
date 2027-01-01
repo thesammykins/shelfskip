@@ -1,0 +1,152 @@
+id: com.sammykins.Shelfskip
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: shelfskip
+# Match the SDK's pkg-config search path and the bundled libmpv symlink.
+build-options:
+  libdir: /app/lib
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  # The picture-in-picture window needs X11 to stay on top, even on Wayland.
+  - --socket=x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --share=network
+  - --talk-name=org.freedesktop.secrets
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+modules:
+  - name: nv-codec-headers
+    buildsystem: simple
+    build-commands:
+      - make install PREFIX=/app
+    sources:
+      - type: git
+        url: https://github.com/FFmpeg/nv-codec-headers.git
+        commit: e844e5b26f46bb77479f063029595293aa8f812d
+
+  - name: libass
+    config-opts:
+      - --disable-static
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/libass/COPYING
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        commit: bbb3c7f1570a4a021e52683f3fbdf74fe492ae84
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dopengl=enabled
+      - -Dvulkan=enabled
+      - -Dshaderc=enabled
+    post-install:
+      - install -Dm644 ../LICENSE /app/share/licenses/libplacebo/LICENSE
+    sources:
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        commit: 1fd3c7bde7b943fe8985c893310b5269a09b46c5
+      # Python 3.14 no longer accepts a whole tree where an element belongs.
+      - type: shell
+        commands:
+          - sed -i 's/VkXML(ET.parse(xmlfile))/VkXML(ET.parse(xmlfile).getroot())/' src/vulkan/utils_gen.py
+          - grep -q getroot src/vulkan/utils_gen.py
+
+  # The runtime's FFmpeg lacks the libplacebo filter, which gives Dolby Vision
+  # profile 5 its own colours. This copy only decodes and filters.
+  - name: ffmpeg
+    config-opts:
+      - --disable-static
+      - --enable-shared
+      - --disable-programs
+      - --disable-doc
+      - --disable-encoders
+      - --disable-muxers
+      - --disable-debug
+      - --enable-gpl
+      - --enable-version3
+      - --enable-gnutls
+      - --enable-libdav1d
+      - --enable-libplacebo
+      - --enable-vulkan
+      - --enable-vaapi
+      - --enable-ffnvcodec
+      - --enable-nvdec
+      - --enable-cuvid
+    post-install:
+      - install -Dm644 COPYING.GPLv3 /app/share/licenses/ffmpeg/COPYING.GPLv3
+      - install -Dm644 LICENSE.md /app/share/licenses/ffmpeg/LICENSE.md
+    sources:
+      # n7.1.3, the runtime's own version.
+      - type: git
+        url: https://github.com/FFmpeg/FFmpeg.git
+        commit: f46e514491172d15bd74b4abb1814cd2f05a763e
+
+  # mpv's DRM-backed VA-API support requires libdisplay-info.
+  - name: libdisplay-info
+    buildsystem: meson
+    post-install:
+      - install -Dm644 ../LICENSE /app/share/licenses/libdisplay-info/LICENSE
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+        sha256: 43b180baa143e2035654759d84e2b2f5ee77d5fe817c423838c7fe59c0d68459
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dplain-gl=enabled
+      - -Degl=enabled
+      - -Dvulkan=disabled
+      - -Ddrm=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+      - -Dcuda-hwaccel=enabled
+      - -Dcuda-interop=enabled
+      - -Dpulse=enabled
+    post-install:
+      # Reuse the shared object's SONAME links and its normal dependency search path.
+      - install -d /app/lib/shelfskip
+      - ln -s ../libmpv.so.2 /app/lib/shelfskip/libmpv.so.2
+      - install -Dm644 ../Copyright /app/share/licenses/libmpv/Copyright
+      - install -Dm644 ../LICENSE.GPL /app/share/licenses/libmpv/LICENSE.GPL
+      - install -Dm644 ../LICENSE.LGPL /app/share/licenses/libmpv/LICENSE.LGPL
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        commit: e48ac7ce08462f5e33af6ef9deeac6fa87eef01e
+
+  - name: shelfskip
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      # Only Cargo needs network, to fetch the crates/checksums in Cargo.lock.
+      build-args:
+        - --share=network
+    build-commands:
+      - CARGO_HOME="$PWD/.cargo-state" cargo build --locked --release --manifest-path desktop/Cargo.toml --features linux-shell --bin shelfskip
+      - install -Dm755 desktop/target/release/shelfskip /app/bin/shelfskip
+      - install -Dm644 desktop/packaging/shelfskip.desktop /app/share/applications/com.sammykins.Shelfskip.desktop
+      - install -d /app/share/icons
+      - cp -R assets/launcher/linux/hicolor /app/share/icons/
+      - install -d /app/share/licenses/shelfskip
+      - >-
+        CARGO_HOME="$PWD/.cargo-state" bash -o pipefail -c '
+        cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1 --manifest-path desktop/Cargo.toml |
+        PYTHONPATH=desktop/packaging python3 -c "import json, package, sys; print(package.notices(json.load(sys.stdin)))"
+        ' > /app/share/licenses/shelfskip/Notices.txt
+    sources:
+      - type: dir
+        path: source

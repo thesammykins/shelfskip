@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["core", "profiles", "syncplay", "android"]
+
+# The Android libraries ship in every APK, so they are built for size.
+[profile.android]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

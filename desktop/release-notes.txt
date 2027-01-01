@@ -1,0 +1,8 @@
+Shelfskip 0.1.5
+
+Private desktop preview for Linux, Windows and Mac.
+
+• Fixed a Mac playback crash when Now Playing requested a poster.
+• Browse multiple Plex servers together, filter a library and pin the results to Home.
+• Choose chapters, remember tracks and play Jellyfin trailers and extras.
+• Select several completed downloads to remove together. Choose how much artwork to keep on this device.

@@ -1,0 +1,24 @@
+[package]
+name = "shelfskip-android"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "shelfskip_android"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+shelfskip-core = { path = "../core", default-features = false }
+anyhow = "1"
+thiserror = "2"
+uniffi = "0.29"

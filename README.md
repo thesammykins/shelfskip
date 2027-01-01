@@ -10,6 +10,8 @@ The Android APK runs on ARM devices with Android 10 or later, including Android 
 
 **Do not delete Jellyfin collections in Android build 628.** Deleting a folder-based collection can also delete the films. [The fix is in the source only](docs/android.md#playlists-and-collections).
 
+[Shelfskip for Windows, macOS and Linux](desktop/README.md) is available as source. There is no public desktop installer yet.
+
 ![Google TV with Inside Orion selected in Continue Watching and 31 minutes left](docs/screenshots/tv.webp)
 
 *The Android screenshots show the [0.1.242 Home screen](https://github.com/thesammykins/shelfskip/tree/49c79d099234770cafd453c321de9f54d86bcc3b7d078ec58015986950b79457) running on emulators with a fictional library and NASA artwork. [See all five Quest rooms](#meta-quest-3).*

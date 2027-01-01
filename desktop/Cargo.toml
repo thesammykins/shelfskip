@@ -1,0 +1,98 @@
+[package]
+name = "shelfskip-desktop"
+version = "0.1.5"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+build = "windows/build.rs"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "shelfskip"
+path = "src/native.rs"
+required-features = ["linux-shell"]
+
+[[bin]]
+name = "shelfskip-windows"
+path = "windows/main.rs"
+required-features = ["windows-shell"]
+
+[features]
+linux-shell = []
+windows-shell = []
+
+[[example]]
+name = "desktop-progress"
+path = "../tear/models/desktop/session.rs"
+
+[[example]]
+name = "desktop-cast-session"
+path = "../tear/models/desktop/cast-session.rs"
+
+[[example]]
+name = "desktop-downloads"
+path = "../tear/models/desktop/downloads.rs"
+
+[[example]]
+name = "windows-navigation"
+path = "../tear/models/desktop/windows-navigation.rs"
+
+[[example]]
+name = "desktop-up-next"
+path = "../tear/models/desktop/up-next.rs"
+
+[[example]]
+name = "desktop-shortcuts"
+path = "../tear/models/desktop/shortcuts.rs"
+
+[[example]]
+name = "desktop-devices"
+path = "../tear/models/desktop/devices.rs"
+
+[[example]]
+name = "desktop-playlists"
+path = "../tear/models/desktop/playlists.rs"
+
+[dependencies]
+anyhow = "1"
+directories = "6"
+hostname = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+libloading = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shelfskip-core = { path = "../rust/core" }
+
+[dev-dependencies]
+mdns-sd = "0.23"
+
+[target.'cfg(unix)'.dependencies]
+glow = "0.16"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7", "gtk_v4_18"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = "0.13"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+chrono = "0.4"
+eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+raw-window-handle = "0.6"
+windows = { version = "0.61.3", features = ["Foundation", "Media", "Networking_Connectivity", "Storage", "Storage_Streams", "UI_ViewManagement", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+
+[profile.release]
+strip = true
+
+[profile.dev]
+debug = 0
