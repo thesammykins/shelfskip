@@ -22,6 +22,21 @@ mod video;
 pub(crate) use stream::OUTAGE;
 pub use video::VideoInfo;
 
+pub(crate) fn rtx_vsr_supported() -> bool {
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            std::env::var("SHELFSKIP_GPU_API").as_deref() != Ok("vulkan")
+                && video::rtx::probe().unwrap_or(false)
+        })
+    }
+    #[cfg(not(all(windows, target_pointer_width = "64")))]
+    {
+        false
+    }
+}
+
 #[repr(C)]
 struct Event {
     id: c_int,
@@ -306,6 +321,9 @@ impl Player {
 
     pub fn shader(&self, requested: Shader, cache: &Path) -> Result<VideoInfo> {
         self.reset_filters()?;
+        if requested == Shader::RtxVsr && !rtx_vsr_supported() {
+            return Ok(VideoInfo::new(Shader::Off));
+        }
         let mut info = VideoInfo::new(requested);
         #[cfg(unix)]
         if matches!(requested, Shader::ArtCnnC4F16 | Shader::ArtCnnC4F32)

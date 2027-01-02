@@ -3,6 +3,7 @@
 ## Unreleased
 
 - [Desktop](desktop/README.md): build the Windows, macOS and Linux apps from source. Pausing a stalled download stops the transfer. After a crash, the app resumes from the last verified byte. No desktop packages have been released.
+- Desktop 0.1.6 source adds Home shelf ordering, poster size previews, sidebar customization and season Watch Together. The library editor lists all pages and names both servers. The [packaging guide](desktop/packaging/README.md#build-and-verify-the-msi) covers the Windows MSI and links to the signing instructions.
 
 ## [0.1.629](https://github.com/thesammykins/shelfskip/releases/tag/build-629) (Android)
 

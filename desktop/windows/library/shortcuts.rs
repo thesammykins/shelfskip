@@ -148,7 +148,10 @@ impl Library {
                 .desired_width(f32::INFINITY),
         );
         style::name(&filter, "Find a shortcut");
-        if std::mem::take(&mut self.editor.focus_filter) && style::reading(ui.ctx()) {
+        if ui.is_enabled()
+            && std::mem::take(&mut self.editor.focus_filter)
+            && (self.shortcuts_from_settings.is_some() || style::reading(ui.ctx()))
+        {
             filter.request_focus();
         }
         if (filter.gained_focus() || filter.changed()) && self.editor.waiting.take().is_some() {

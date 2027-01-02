@@ -71,6 +71,17 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    fn rtx_vsr_supported(&self) -> bool {
+        // The host reports the capability of the actual Windows video stack.
+        // Missing or unverified capability must not advertise RTX.
+        self.player["rtx_vsr_supported"] == true
+    }
+
+    fn effective_shader(&self, shader: shelfskip_core::profiles::Shader) -> shelfskip_core::profiles::Shader {
+        use shelfskip_core::profiles::Shader;
+        if shader == Shader::RtxVsr && !self.rtx_vsr_supported() { Shader::Off } else { shader }
+    }
+
     fn apply(&self, ctx: &Context) {
         ctx.set_theme(match self.theme.as_str() {
             "Light" => ThemePreference::Light,
@@ -424,6 +435,9 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+        if let Some(library) = &mut self.library {
+            library.sidebar_keys(input);
+        }
         for event in &mut input.events {
             match event {
                 Event::WindowFocused(false) => self.pressed.clear(),
@@ -677,6 +691,8 @@ impl eframe::App for App {
                 self.error = Some(e.to_string());
             }
         }
+        // The browsing sidebar takes this key; do not carry it across other screens.
+        native::take_menu_key();
         ctx.request_repaint_after(Duration::from_millis(if self.playing.is_some() {
             16
         } else {

@@ -20,3 +20,19 @@ cargo run --locked --manifest-path desktop/Cargo.toml --features linux-shell --b
 ```
 
 Add `-- --check-mpv` to the second command to print the mpv version and exit without opening a window. The [package instructions](packaging/README.md) cover Debian, Flatpak, Windows x64 and macOS, including signing and redistribution limits.
+
+## Desktop 0.1.6 preview
+
+**Unreleased:** In **Settings → Home**, show or hide shelves, drag a shelf by its handle to move it, or focus the handle and press Alt+Up or Alt+Down (Option on Mac). Expand a shelf to choose wide cards or posters and how many titles to show. Jellyfin library shelves show up to 20 titles and can sort by recently added, recently released, unwatched, or A–Z. Plex sets the order of titles in its own Home shelves. **Reset Home shelves** restores the arrangement defaults. **Undo reset** brings your changes back until you make another shelf edit or sign out. The **Poster size** slider on Home resizes posters immediately and leaves wide cards alone. Shelfskip saves the arrangement and poster size for your viewer on this device.
+
+**Unreleased:** Right-click a sidebar shortcut, or focus it and press **Shift+F10**. On Linux, open **Library** first. Move the shortcut within its group, hide it or open that library’s settings. Choose **Customize Sidebar** (**Customize shortcuts** on Linux) to bring it back. Hiding a shortcut leaves Home shelves alone.
+
+**Unreleased:** The combined-library editor reads every page of the primary and paired servers’ video libraries, keeping their names and separate IDs even when names repeat. Reopen the editor to refresh renamed, added or removed libraries. A movie library cannot pair with a TV library. Pairing with an additional Plex server is not supported.
+
+**Unreleased:** On Windows and Linux, choose a Settings page from the side list or, in a narrow window, the menu at the top. Resizing the window keeps the current page open. **Libraries → Shelfskip Default** groups settings shared across libraries.
+
+**Unreleased:** In **Settings → Customization**, drag **Poster size** to preview artwork from Home as you resize it. You can also choose the library view, customize the sidebar or turn on **Show Watchlist**. Watchlist starts off. Hiding it leaves your saves and bookmark actions in place.
+
+**Unreleased:** Press **⌘?** on Mac or **F1** or **Ctrl+?** on Windows and Linux to see your current keys, even while searching Commands. To change a key, open the keyboard button beside **Settings**. The [Mac guide](packaging/README.md#macos) covers the title page, libraries and Commands.
+
+**Unreleased:** Open a season and choose **Watch Together**. If both libraries have the episode, choose **Play from** first. Hosting starts the first unwatched episode shown, or the first episode if you’ve watched them all. Guests join with an invite, then select the matching copy on the server they joined with. Leave the party before switching servers. On Jellyfin you can also create a SyncPlay group with the episode already queued.

@@ -22,6 +22,22 @@ Cross-compile on Debian 13 with `curl`, `nsis` 3.11, `7zip`, `zstd`, `python3-ca
 
 On Windows 11, compare `Get-FileHash .\Shelfskip-*-windows-x64-unsigned.exe` in PowerShell with the supplied checksum. Close Shelfskip before running the **unsigned** installer. Windows may show an unknown publisher warning. It installs for your account in `%LOCALAPPDATA%\Programs\Shelfskip` and adds a Start menu shortcut. Remove it through Settings → Apps → Installed apps. The uninstaller leaves personal settings alone.
 
+### Build and verify the MSI
+
+On Debian 13, install Python 3.11 or later, `python3-pefile`, `7zip`, `wixl` and `msitools`. Set `REVIEWED_EXE` to the Windows installer path and `REVIEWED_SHA256` to its expected SHA-256 from the build receipt. Choose a new staging directory for `PAYLOAD` and an output directory for `OUT`.
+
+```sh
+VERSION=0.1.6
+python3 desktop/packaging/package-msi.py stage "$REVIEWED_EXE" "$REVIEWED_SHA256" "$PAYLOAD"
+python3 desktop/packaging/package-msi.py pack "$PAYLOAD" "$VERSION" "$OUT"
+```
+
+The first command checks the EXE before extracting the app, two DLLs and notices. The second checks the embedded app version and creates `Shelfskip-0.1.6-windows-x64-unsigned.msi` and its checksum. For a signed build, use [sign-msi.ps1](sign-msi.ps1) with `-SignPayload` before packing, then `-SignInstaller` on the MSI. Use `-Verify` on a separate Windows machine to check the installer and the three installed binaries. Follow the [release checks](desktop-release-usage.md) before distribution.
+
+Close Shelfskip first. If you installed the EXE preview, remove it in **Settings → Apps → Installed apps** before opening the MSI. The MSI checks for the old installation and installs for your account in `%LOCALAPPDATA%\Programs\Shelfskip Desktop`. Removing the app leaves your profile and downloads in place.
+
+### Windows controls
+
 Use Ctrl+F to search, Ctrl+K for commands and Alt+Left to go back. Right-click a title for Watchlist and download actions. Hover over a Home card to preview it. On an episode, select the banner title to see the series. Select a copy in Details to see its file size and the formats the server reports.
 
 To reorder the sidebar, press Tab until the item has a blue outline. Alt+Up or Alt+Down moves the item and keeps it in focus. Up and Down alone move the focus without changing the order.
@@ -69,7 +85,7 @@ The installer includes [libmpv with FFmpeg](https://github.com/shinchiro/mpv-win
 
 ## macOS
 
-On Apple Silicon with macOS 15 or newer, verify with `shasum -a 256 -c ./*.zip.sha256` from the download directory. Expand the ZIP and move Shelfskip.app to Applications. The app is ad hoc signed, without Developer ID or notarization. Gatekeeper may block downloaded copies.
+On Apple Silicon with macOS 15 or newer, verify the local build with `shasum -a 256 -c ./*.zip.sha256` from the output directory. Expand the ZIP and move Shelfskip.app to Applications. The packager signs local builds ad hoc. Gatekeeper may block downloaded copies. [Developer ID signing and notarization](desktop-release-usage.md#sign-the-mac-package) are separate steps.
 
 **Unreleased:** The target is macOS 15.0. Before signing, the packager checks the minimum OS of each bundled arm64 binary, including reused libraries. The 0.1.3 copy of `libtesseract.5.dylib` requires 15.8.2. Use a build targeting 15.0 instead. The check does not establish playback on 15.0.
 
@@ -83,7 +99,7 @@ Use ⌘K for the command palette, ⌘F to search and ⌘, for Settings. Narrowin
 
 **Unreleased:** The buttons on a title page stay on one row and move into **…** when the window is narrow. A filled bookmark means the title is on your Watchlist. Choose a copy below, then select the line beside it to see the video, audio and subtitle tracks. A library keeps its sort, filter and grid or list in one toolbar, with **Refresh** in **…**. Commands opens with ⌘K. Press ⌘? to see the current shortcuts.
 
-**Unreleased:** Settings groups library defaults and the grid or list choice under **Libraries**, video and audio options under **Playback**, and the theme, hold time and **Keyboard shortcuts** under **Accessibility**. **Accounts** has the same server and sign-out actions as the account menu. If a shortcut is taken, choose **Move it** or keep the old one. Changes survive a restart.
+**Unreleased:** Open **Settings → Customization** for the theme, grid or list view and sidebar. **Libraries** groups shared choices under **Shelfskip Default**. Hold time stays in **Accessibility**. Choose the keyboard button beside **Settings** to edit shortcuts. **Help → Release Notes** opens the same page as **Settings → Release Notes**.
 
 **Unreleased:** While the player is in front, Shelfskip looks for Cast devices, and **Cast** appears at the top of the player when it finds one. A device disappears after two missed searches. macOS asks for local network access the first time you play a title. If you don’t allow it, **Cast** links to the setting. This has only been checked with test devices.
 
@@ -109,4 +125,4 @@ Press **I** to show Video, Audio, Color, Performance, Buffer and App together. *
 
 ## Redistribution
 
-These scripts produce development packages. Before distributing binaries, check the licences and notices for the exact libraries you bundled, including FFmpeg and its dependencies. Provide the corresponding sources and build scripts. The Windows installer is unsigned and the Mac app has an ad hoc signature only.
+The default build commands produce development packages. Before distributing binaries, check the licences and notices for the exact libraries you bundled, including FFmpeg and its dependencies. Provide the corresponding sources and build scripts. See the [manual release procedure](desktop-release-usage.md) for signing and verification.

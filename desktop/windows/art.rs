@@ -405,7 +405,7 @@ impl Artwork {
     }
 
     pub fn paint(&mut self, ui: &Ui, host: &mut Host, item: &Value, r: Rect, wide: bool) {
-        self.paint_card(ui, host, item, r, wide, None);
+        self.paint_card(ui, host, item, r, wide, None, false);
     }
 
     pub fn paint_card(
@@ -416,6 +416,7 @@ impl Artwork {
         r: Rect,
         wide: bool,
         card: Option<Id>,
+        top_aligned: bool,
     ) {
         if !ui.is_rect_visible(r) {
             return;
@@ -449,7 +450,14 @@ impl Artwork {
             fade(ui.ctx(), entry.since, 0.24)
         };
         if let Some(tex) = &entry.texture {
-            cover(ui, tex, r, CARD_RADIUS, alpha);
+            if top_aligned {
+                let ratio = r.aspect_ratio() / (tex.size_vec2().x / tex.size_vec2().y);
+                let width = ratio.min(1.);
+                let uv = Rect::from_min_size(pos2((1. - width) / 2., 0.), vec2(width, (1. / ratio).min(1.)));
+                Image::new(tex).uv(uv).corner_radius(CARD_RADIUS).tint(WHITE.gamma_multiply(alpha)).paint_at(ui, r);
+            } else {
+                cover(ui, tex, r, CARD_RADIUS, alpha);
+            }
             let landing = card
                 .filter(|_| capture && alpha >= 1. && ui.clip_rect().contains_rect(r))
                 .map(|id| Landing {

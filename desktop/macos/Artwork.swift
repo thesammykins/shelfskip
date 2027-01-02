@@ -163,12 +163,13 @@ struct Picture: View {
     var wide = false
     var revision: String?
     var openingTile: Bool? = nil
+    var topAligned = false
     var body: some View {
         Rectangle().fill(.primary.opacity(0.09)).overlay {
             GeometryReader { geo in
                 let key = Artwork.Key(id: id, wide: wide, revision: revision, size: geo.size, scale: scale)
                 let frame = viewer.artwork.frame(key)
-                ArtSlot(key: key, frame: frame).id(id)
+                ArtSlot(key: key, frame: frame, size: geo.size, topAligned: topAligned).id(id)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .transition(.opacity)
                     .animation(reduced ? nil : .easeInOut(duration: 0.25), value: id)
@@ -184,6 +185,8 @@ private struct ArtSlot: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     let key: Artwork.Key
     let frame: Artwork.Frame
+    let size: CGSize
+    let topAligned: Bool
     @State private var previous: CGImage?
 
     var body: some View {
@@ -191,6 +194,7 @@ private struct ArtSlot: View {
         ZStack {
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height, alignment: topAligned ? .top : .center)
                     .id(ObjectIdentifier(image)).transition(.opacity)
             } else if frame.missing {
                 CueIcon(name: key.wide ? "wide" : "poster", size: 30).foregroundStyle(.secondary).transition(.opacity)

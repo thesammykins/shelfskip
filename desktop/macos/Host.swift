@@ -33,6 +33,7 @@ struct Sources: Decodable {
         var prefer: String
     }
     let primary, secondary: [Title]
+    let primaryName, primaryProvider: String
     let provider, name: String
     let pairs: [Pair]
 }
@@ -560,6 +561,7 @@ struct Timeline: Decodable {
     var booked = Set<Int>()
     var groups: [SyncGroup]?
     var group: SyncGroup?
+    var seasonTogether: SeasonTogetherResponse?
     var timeline: Timeline?
     var invite: String?
     var partyActive = false
@@ -747,7 +749,7 @@ struct Timeline: Decodable {
     func failed(_ action: String) {
         switch action {
         case "set_library_pin": catalog.libraryPinFailed()
-        case "home_shelf_visibility", "home_shelf_move", "home_shelf_style", "home_shelf_limit", "home_shelf_sort",
+        case "home_shelf_visibility", "home_shelf_move", "home_shelf_reorder", "home_shelf_style", "home_shelf_limit", "home_shelf_sort",
              "reset_home_shelves", "undo_home_shelf_reset", "pin_home_view", "unpin_home_view":
             catalog.shelvesFailed()
         case "set_profile":
@@ -859,6 +861,7 @@ struct Timeline: Decodable {
             if case .saving(conflict.index) = recording { recording = .conflict(conflict) }
             else { host.notice = "Not scheduled. It overlaps another recording." }
         case "groups": groups = try decode(m["groups"])
+        case "season_together": seasonTogether = try decode(m)
         case "group": group = try decode(m["group"])
         case "party":
             partyActive = m["active"] as? Bool == true

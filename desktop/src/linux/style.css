@@ -17,6 +17,17 @@ window.shelfskip.solid-csd.fullscreen { padding:0; box-shadow:none; }
 .shelfskip .opening trough { min-height:4px; background:alpha(white,.15); }
 .shelfskip .opening progress { min-height:4px; background:#78aeed; }
 .shelfskip .provider { min-height:46px; padding:6px 24px; }
+.shelfskip .library-shortcuts { min-width: 276px; }
+.shelfskip .shortcut-row { border-radius: 8px; }
+.shelfskip .shortcut-row:hover { background: alpha(white,0.06); }
+.shelfskip .shortcut-link { min-height: 32px; padding: 4px 9px; }
+.shelfskip .shortcut-grip button { padding: 4px; }
+.shelfskip .shortcut-row:drop(active) { box-shadow: inset 0 -2px #78aeed; }
+.shelfskip .shortcut-handle { opacity: 0; }
+.shelfskip .shortcut-row:hover .shortcut-handle,
+.shelfskip .shortcut-row:focus-within .shortcut-handle { opacity: 1; }
+.shelfskip .shortcut-row:hover .shortcut-marks,
+.shelfskip .shortcut-row:focus-within .shortcut-marks { opacity: 0; }
 .shelfskip .brand { font-size:30px; font-weight:700; }
 .shelfskip .plex { color:#ffad00; font-size:28px; }
 .shelfskip .jelly { color:#76c6ff; font-size:24px; }
@@ -75,3 +86,4 @@ window.shelfskip.solid-csd.fullscreen { padding:0; box-shadow:none; }
 .shelfskip .placeholder { background:alpha(white,0.12); border-radius:8px; }
 .shelfskip .round { border-radius:100%; }
 .shelfskip .palette-row { min-height: 32px; }
+.home-drop-target { background:alpha(var(--accent-bg-color),0.23); border-radius:8px; }

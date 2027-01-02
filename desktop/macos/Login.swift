@@ -127,7 +127,7 @@ struct SignIn: View {
                     }
                 }
             }
-        case let .sources(sources): LibraryPairing(sources: sources)
+        case let .sources(sources): LibraryPairing(sources: sources).id(sources.primary + sources.secondary)
         }
     }
 
@@ -198,16 +198,21 @@ private struct LibraryPairing: View {
 
     var body: some View {
         Text("Combine libraries").font(.cue(26, .bold))
-        Text(sources.name).foregroundStyle(.secondary)
+        Text(sources.primaryName + " · " + sources.primaryProvider).font(.cue(18, .bold)).accessibilityAddTraits(.isHeader)
         ForEach(sources.primary) { item in
             VStack(alignment: .leading, spacing: 10) {
                 Text(item.title).font(.cue(16, .semibold))
-                Picker(sources.provider, selection: selection(item.id)) {
-                    Text("Keep separate").tag("")
-                    ForEach(sources.secondary) { second in
-                        Text(second.title).tag(second.id)
-                            .disabled(pairs.contains { $0.secondary == second.id && $0.primary != item.id })
+                let matches = sources.secondary.filter { $0.libraryType != nil && $0.libraryType == item.libraryType }
+                if !matches.isEmpty {
+                    Picker(sources.name, selection: selection(item.id)) {
+                        Text("Keep separate").tag("")
+                        ForEach(matches) { second in
+                            Text(second.title).tag(second.id)
+                                .disabled(pairs.contains { $0.secondary == second.id && $0.primary != item.id })
+                        }
                     }
+                } else {
+                    Text("Keep separate").foregroundStyle(.secondary)
                 }
                 if let i = pairs.firstIndex(where: { $0.primary == item.id }) {
                     Picker("Play from", selection: $pairs[i].prefer) {
@@ -217,6 +222,10 @@ private struct LibraryPairing: View {
                     }
                 }
             }
+        }
+        Text(sources.name + " · " + sources.provider).font(.cue(18, .bold)).accessibilityAddTraits(.isHeader)
+        ForEach(sources.secondary.filter { second in !pairs.contains { $0.secondary == second.id } }) { item in
+            Text(item.title).frame(maxWidth: .infinity, alignment: .leading)
         }
         Action("Save libraries", "check", primary: true) {
             host.authenticate("set_pairs", ["pairs": pairs.map {

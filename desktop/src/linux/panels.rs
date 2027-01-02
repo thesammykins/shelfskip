@@ -5,11 +5,370 @@ use shelfskip_core::profiles::Shader;
 mod describe;
 pub(super) use describe::Describe;
 
+pub(super) struct SeasonTogether {
+    button: gtk::MenuButton,
+    popover: gtk::Popover,
+    body: gtk::Box,
+    bus: Bus,
+    state: Rc<RefCell<SeasonParty>>,
+}
+
+#[derive(Default)]
+struct SeasonParty {
+    ticket: Option<String>,
+    sources: Vec<Value>,
+    selected: usize,
+    form: Option<&'static str>,
+    error: Option<String>,
+    busy: bool,
+    party: Value,
+    group: Value,
+}
+
+impl SeasonTogether {
+    pub(super) fn new(bus: &Bus, season: &str, episodes: &[String], copy: Option<&str>) -> Self {
+        let body = col(10);
+        body.set_width_request(305);
+        body.set_margin_top(12);
+        body.set_margin_bottom(12);
+        body.set_margin_start(12);
+        body.set_margin_end(12);
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(450)
+            .child(&body)
+            .build();
+        let popover = gtk::Popover::builder().halign(Align::End).child(&scroll).build();
+        let button = gtk::MenuButton::builder()
+            .icon_name("system-users-symbolic")
+            .tooltip_text("Watch Together")
+            .popover(&popover)
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label("Watch Together")]);
+        let state = Rc::new(RefCell::new(SeasonParty::default()));
+        let request = json!({"action":"season_together_open","season":season,"episodes":episodes,"copy":copy});
+        let open_bus = bus.clone();
+        let open_state = state.clone();
+        let weak_body = body.downgrade();
+        popover.connect_visible_notify(move |p| {
+            if !p.is_visible() || open_state.borrow().ticket.is_some() {
+                return;
+            }
+            static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let ticket = TICKETS
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_string();
+            open_state.borrow_mut().ticket = Some(ticket.clone());
+            if let Some(window) = p.root().and_downcast::<gtk::Window>() {
+                scroll.set_max_content_height((window.height() - 135).max(100));
+            }
+            let mut request = request.clone();
+            request["ticket"] = json!(ticket);
+            open_bus.send(request);
+            if let Some(b) = weak_body.upgrade() {
+                Self::render(&open_state, &open_bus, &b, p);
+            }
+        });
+        let close_state = state.clone();
+        let close_bus = bus.clone();
+        let weak_button = button.downgrade();
+        popover.connect_closed(move |_| {
+            let mut state = close_state.borrow_mut();
+            let old = std::mem::take(&mut *state);
+            state.party = old.party;
+            state.group = old.group;
+            drop(state);
+            if let Some(ticket) = old.ticket {
+                close_bus.send(json!({"action":"season_together_close","ticket":ticket}));
+            }
+            if let Some(button) = weak_button.upgrade() {
+                button.grab_focus();
+            }
+        });
+        let key = gtk::EventControllerKey::new();
+        key.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let key_state = state.clone();
+        let key_bus = bus.clone();
+        let key_body = body.downgrade();
+        let key_popover = popover.downgrade();
+        key.connect_key_pressed(move |_, key, _, _| {
+            if key != Key::Escape || key_state.borrow().busy {
+                return Propagation::Proceed;
+            }
+            if key_state.borrow_mut().form.take().is_none() {
+                return Propagation::Proceed;
+            }
+            if let (Some(b), Some(p)) = (key_body.upgrade(), key_popover.upgrade()) {
+                Self::render(&key_state, &key_bus, &b, &p);
+            }
+            Propagation::Stop
+        });
+        popover.add_controller(key);
+        Self {
+            button,
+            popover,
+            body,
+            bus: bus.clone(),
+            state,
+        }
+    }
+
+    pub(super) fn button(&self) -> &gtk::MenuButton {
+        &self.button
+    }
+
+    pub(super) fn receive(&self, event: &Value) {
+        let mut state = self.state.borrow_mut();
+        match s(&event["event"]) {
+            "party" => { state.party = event.clone(); state.busy = false; }
+            "group" => { state.group = event["group"].clone(); state.busy = false; }
+            "error" if state.busy && matches!(s(&event["action"]), "sync" | "playback") => {
+                state.error = event["message"].as_str().map(str::to_owned);
+                state.busy = false;
+            }
+            "season_together" if state.ticket.is_some() && state.ticket.as_deref() == event["ticket"].as_str() => {
+                if let Some(sources) = event["sources"].as_array() { state.sources = sources.clone(); state.selected = 0; }
+                state.error = event["error"].as_str().map(str::to_owned);
+                state.busy = event["submitted"] == true && state.party["active"] != true && state.group.is_null();
+                if event["submitted"] == true { state.form = None; }
+            }
+            _ => return,
+        }
+        let open = state.ticket.is_some();
+        drop(state);
+        if open {
+            Self::render(&self.state, &self.bus, &self.body, &self.popover);
+        }
+    }
+
+    fn render(state: &Rc<RefCell<SeasonParty>>, bus: &Bus, b: &gtk::Box, p: &gtk::Popover) {
+        while let Some(child) = b.first_child() {
+            b.remove(&child);
+        }
+        let heading = row(8);
+        let title = text("Watch Together", "heading");
+        title.set_hexpand(true);
+        heading.append(&title);
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.set_tooltip_text(Some("Close Watch Together"));
+        close.update_property(&[gtk::accessible::Property::Label("Close Watch Together")]);
+        let weak_p = p.downgrade();
+        close.connect_clicked(move |_| {
+            if let Some(p) = weak_p.upgrade() {
+                p.popdown();
+            }
+        });
+        heading.append(&close);
+        b.append(&heading);
+
+        let view = state.borrow();
+        if let Some(err) = &view.error {
+            let label = text(err, "caption");
+            label.set_wrap(true);
+            b.append(&label);
+        }
+        if view.party["active"] == true {
+            let room = &view.party["timeline"];
+            if room.is_null() { b.append(&text("Connecting to party…", "caption")); }
+            else { b.append(&text(&format!("{} of {} ready", n(&room["ready"]), n(&room["seats"])), "caption")); }
+            if view.party["host"] == true {
+                if let Some(invite) = view.party["invite"].as_str() {
+                    let invite = invite.to_owned();
+                    let display = gtk::prelude::WidgetExt::display(b);
+                    b.append(&button("Copy invite", "", "", move || display.clipboard().set_text(&invite)));
+                }
+                if !room["item"].is_null() {
+                    let (label, action) = if room["requested"] == true { ("Pause", "pause") } else { ("Play together", "play") };
+                    b.append(&bus.btn(label, "", "", json!({"action":"party_action","name":action,"sequence":room["sequence"]})));
+                }
+            } else if room["request"] == "Pending" {
+                b.append(&text("Asked to pause", "caption"));
+            } else if room["requested"] == true {
+                b.append(&bus.btn("Ask to pause", "", "", json!({"action":"party_action","name":"request","sequence":room["sequence"]})));
+            }
+            let (bus, popover) = (bus.clone(), p.downgrade());
+            b.append(&button("Leave party", "", "", move || {
+                bus.send(json!({"action":"leave_party"}));
+                if let Some(p) = popover.upgrade() { p.popdown(); }
+            }));
+            return;
+        }
+        if let Some(name) = view.group["name"].as_str() {
+            b.append(&text(name, "heading"));
+            let (bus, popover) = (bus.clone(), p.downgrade());
+            b.append(&button("Leave SyncPlay", "", "", move || {
+                bus.send(json!({"action":"sync","name":"leave"}));
+                if let Some(p) = popover.upgrade() { p.popdown(); }
+            }));
+            return;
+        }
+        let Some(source) = view.sources.get(view.selected) else {
+            if view.error.is_none() {
+                let wait = gtk::Spinner::new();
+                wait.start();
+                b.append(&wait);
+            }
+            return;
+        };
+        let ep = &source["episode"];
+        if let Some(show) = ep["series_name"].as_str() {
+            b.append(&text(show, "heading"));
+        }
+        let name = s(&ep["name"]);
+        let caption = match (ep["season"].as_u64(), ep["episode"].as_u64()) {
+            (Some(season), Some(episode)) => format!("S{season:02} E{episode:02} · {name}"),
+            _ => name.to_owned(),
+        };
+        b.append(&text(&caption, "caption"));
+        let label =
+            |source: &Value| format!("{} · {}", s(&source["provider"]), s(&source["server"]));
+        if view.sources.len() > 1 {
+            let labels: Vec<_> = view.sources.iter().map(label).collect();
+            let refs: Vec<_> = labels.iter().map(String::as_str).collect();
+            let picker = gtk::DropDown::from_strings(&refs);
+            picker.set_selected(view.selected as u32);
+            picker.set_sensitive(view.form.is_none() && !view.busy);
+            let (state, bus, weak_b, weak_p) =
+                (state.clone(), bus.clone(), b.downgrade(), p.downgrade());
+            picker.connect_selected_notify(move |picker| {
+                state.borrow_mut().selected = picker.selected() as usize;
+                if let (Some(b), Some(p)) = (weak_b.upgrade(), weak_p.upgrade()) {
+                    Self::render(&state, &bus, &b, &p);
+                }
+            });
+            field(b, "Play from", &picker);
+        } else {
+            b.append(&text(&format!("Play from: {}", label(source)), "caption"));
+        }
+
+        let (ticket, id) = (view.ticket.clone(), source["id"].clone());
+        let form = view.form;
+        let jellyfin = source["provider"] == "Jellyfin";
+        drop(view);
+        let run = {
+            let (state, bus) = (state.clone(), bus.clone());
+            move |command: Value| {
+                let mut current = state.borrow_mut();
+                if current.busy || current.ticket != ticket {
+                    return;
+                }
+                current.busy = true;
+                bus.send(json!({"action":"season_together_run","ticket":ticket,"source":id,"command":command}));
+            }
+        };
+        let show = {
+            let (state, bus, weak_b, weak_p) =
+                (state.clone(), bus.clone(), b.downgrade(), p.downgrade());
+            move |form| {
+                state.borrow_mut().form = form;
+                if let (Some(b), Some(p)) = (weak_b.upgrade(), weak_p.upgrade()) {
+                    Self::render(&state, &bus, &b, &p);
+                }
+            }
+        };
+        let controls = col(7);
+        controls.set_sensitive(!state.borrow().busy);
+        b.append(&controls);
+        if let Some(form) = form {
+            let guest = form == "guest";
+            let sync = form == "sync";
+            let entry = |name: &str| {
+                let entry = gtk::Entry::builder().placeholder_text(name).build();
+                entry.update_property(&[gtk::accessible::Property::Label(name)]);
+                entry
+            };
+            let address = entry(if sync {
+                "Group name"
+            } else {
+                "Party server address"
+            });
+            let invite = entry("Direct invite or server code");
+            controls.append(&invite);
+            invite.set_visible(guest);
+            controls.append(&address);
+            let buttons = row(7);
+            let submit = gtk::Button::with_label(if guest {
+                "Join party"
+            } else if sync {
+                "Create"
+            } else {
+                "Start party"
+            });
+            submit.set_sensitive(false);
+            buttons.append(&submit);
+            let cancel = gtk::Button::with_label("Cancel");
+            cancel.connect_clicked(move |_| show(None));
+            buttons.append(&cancel);
+            controls.append(&buttons);
+            for input in [&address, &invite] {
+                let (address, invite, submit) =
+                    (address.downgrade(), invite.downgrade(), submit.downgrade());
+                input.connect_changed(move |_| {
+                    if let (Some(address), Some(invite), Some(submit)) =
+                        (address.upgrade(), invite.upgrade(), submit.upgrade())
+                    {
+                        let code = invite.text();
+                        let direct = guest && code.trim().starts_with("shelfskip:");
+                        address.set_visible(!direct);
+                        submit.set_sensitive(
+                            (!guest || !code.trim().is_empty())
+                                && (direct || !address.text().trim().is_empty()),
+                        );
+                    }
+                });
+            }
+            let (weak_address, weak_invite) = (address.downgrade(), invite.downgrade());
+            submit.connect_clicked(move |submit| {
+                if let (Some(address), Some(invite)) = (weak_address.upgrade(), weak_invite.upgrade()) {
+                    let (address, invite) = (address.text(), invite.text());
+                    submit.set_sensitive(false);
+                    run(if sync { json!({"action":"sync","name":"create","value":address.trim()}) }
+                        else { json!({"action":"party","endpoint":address.trim(),"invite":guest.then(|| invite.trim())}) });
+                }
+            });
+            if guest {
+                invite.grab_focus();
+            } else {
+                address.grab_focus();
+            }
+        } else {
+            let direct = gtk::Button::with_label("Host directly");
+            direct.connect_clicked(move |_| run(json!({"action":"party","direct":true})));
+            controls.append(&direct);
+            for (label, form) in [
+                ("Host a party", "host"),
+                ("Join a party", "guest"),
+                ("Jellyfin SyncPlay", "sync"),
+            ] {
+                if form == "sync" && !jellyfin {
+                    continue;
+                }
+                let button = gtk::Button::with_label(label);
+                let show = show.clone();
+                button.connect_clicked(move |_| show(Some(form)));
+                controls.append(&button);
+            }
+        }
+    }
+}
+
+impl Drop for SeasonTogether {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.state.borrow_mut().ticket.take() {
+            self.bus
+                .send(json!({"action":"season_together_close","ticket":ticket}));
+        }
+    }
+}
+
 /// The shortcut list, while it is open.
 pub(super) struct Keys {
     /// The action waiting for new keys.
     waiting: Rc<RefCell<Option<String>>>,
     rows: Vec<KeyRow>,
+    surface: glib::WeakRef<gtk::Widget>,
 }
 struct KeyRow {
     id: String,
@@ -17,6 +376,51 @@ struct KeyRow {
     reset: gtk::Button,
     note: gtk::Box,
 }
+const PAIR_PREFERENCES: [&str; 3] = ["best", "Plex", "Jellyfin"];
+
+struct PairRow {
+    id: String,
+    kind: String,
+    choice: Cell<Option<usize>>,
+    candidates: RefCell<Vec<usize>>,
+    source: glib::WeakRef<gtk::DropDown>,
+    preference: glib::WeakRef<gtk::DropDown>,
+    preference_row: glib::WeakRef<gtk::Box>,
+}
+
+fn refresh_pair_choices(rows: &[PairRow], secondary: &[Value], syncing: &Cell<bool>) {
+    let taken: HashSet<_> = rows.iter().filter_map(|row| row.choice.get()).collect();
+    syncing.set(true);
+    for row in rows {
+        let Some(source) = row.source.upgrade() else {
+            continue;
+        };
+        let selected = row.choice.get();
+        let candidates: Vec<_> = secondary
+            .iter()
+            .enumerate()
+            .filter_map(|(i, library)| {
+                (library["library_type"] == row.kind && (selected == Some(i) || !taken.contains(&i)))
+                    .then_some(i)
+            })
+            .collect();
+        if *row.candidates.borrow() != candidates {
+            let labels: Vec<_> = std::iter::once("Keep separate")
+                .chain(candidates.iter().map(|&i| s(&secondary[i]["title"])))
+                .collect();
+            source.set_model(Some(&gtk::StringList::new(&labels)));
+        }
+        let index = selected.and_then(|i| candidates.iter().position(|&candidate| i == candidate));
+        source.set_selected(index.map_or(0, |i| i as u32 + 1));
+        source.set_sensitive(!candidates.is_empty());
+        row.candidates.replace(candidates);
+        if let Some(preference) = row.preference_row.upgrade() {
+            preference.set_visible(selected.is_some());
+        }
+    }
+    syncing.set(false);
+}
+
 pub(super) struct Palette {
     query: gtk::Entry,
     results: gtk::ListBox,
@@ -119,6 +523,7 @@ fn programme_details(panel: &gtk::Box, programme: &Value) {
 }
 impl Ui {
     pub(super) fn close_panel(&mut self) {
+        self.close_shortcut_editor();
         if self.describe.take().is_some() {
             self.host.borrow_mut().send(json!({"action":"describe","op":"close"}));
         }
@@ -732,8 +1137,45 @@ impl Ui {
         }
         shortcut("settings", "settings");
     }
-    fn shortcut_panel(&mut self) {
-        let b = self.panel("Keyboard shortcuts", 500, 560);
+    fn shortcut_panel(&mut self, from_settings: bool) {
+        let (b, surface): (gtk::Box, gtk::Widget) = if from_settings {
+            let Some(opener) = self
+                .dialog
+                .as_ref()
+                .and_then(AdwDialogExt::focus)
+                .filter(|w| w.has_css_class("settings-shortcut-trigger"))
+            else {
+                return;
+            };
+            let Some(nav) = opener
+                .ancestor(adw::NavigationView::static_type())
+                .and_downcast::<adw::NavigationView>()
+            else {
+                return;
+            };
+            let view = adw::ToolbarView::new();
+            view.add_top_bar(&adw::HeaderBar::new());
+            let b = col(14);
+            pad(&b, 20, 16);
+            let scroller = scroll(&b);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(510);
+            view.set_content(Some(&rail::Rail::scroll(&scroller)));
+            let page = adw::NavigationPage::new(&view, "Keyboard shortcuts");
+            let weak = opener.downgrade();
+            let bus = self.bus.clone();
+            page.connect_hidden(move |_| {
+                if let Some(opener) = weak.upgrade().filter(|w| w.is_mapped()) {
+                    opener.grab_focus();
+                }
+                bus.send(json!({"ui":"settings_keys_closed"}));
+            });
+            nav.push(&page);
+            (b, view.upcast())
+        } else {
+            let b = self.panel("Keyboard shortcuts", 500, 560);
+            (b, self.dialog.as_ref().unwrap().clone().upcast())
+        };
         let waiting = Rc::new(RefCell::new(None::<String>));
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -756,7 +1198,7 @@ impl Ui {
             }
             Propagation::Stop
         });
-        self.dialog.as_ref().unwrap().add_controller(keys);
+        surface.add_controller(keys);
         let shared = self.host.borrow().shortcuts().event();
         let mut rows = vec![];
         let mut places = [
@@ -807,7 +1249,11 @@ impl Ui {
             "",
             json!({"ui":"reset_shortcut"}),
         ));
-        self.keys = Some(Keys { waiting, rows });
+        self.keys = Some(Keys {
+            waiting,
+            rows,
+            surface: surface.downgrade(),
+        });
         self.show_keys();
     }
     fn show_keys(&self) {
@@ -1050,8 +1496,15 @@ impl Ui {
                 }
             }
             "settings" if self.play.active() => self.play.open_options(),
-            "settings" | "libraries" => self.settings(m["ui"] == "libraries"),
-            "keys" => self.shortcut_panel(),
+            "settings" | "libraries" => self.settings(m["ui"] == "libraries", None),
+            "keys" | "settings_keys" => self.shortcut_panel(m["ui"] == "settings_keys"),
+            "settings_keys_closed" => {
+                if self.keys.as_ref().is_some_and(|keys| {
+                    keys.surface.upgrade().is_none_or(|surface| !surface.is_mapped())
+                }) {
+                    self.keys = None;
+                }
+            }
             "rebind" => {
                 if let Some(keys) = &self.keys {
                     let id = m["id"].as_str().map(str::to_owned);
@@ -2045,20 +2498,30 @@ impl Ui {
     }
     fn library_settings(&self, library: &gtk::Box, event: &Value) {
         clear(library);
-        let libs = list(
+        let mut libs: Vec<_> = list(
             self.home
                 .get("source_libraries")
                 .unwrap_or(&self.home["libraries"]),
-        );
+        ).iter().collect();
         let id = &event["library"];
         let profile = &event["profile"];
+        if !libs.iter().any(|row| row["id"] == *id)
+            && let Some(row) = list(&self.home["libraries"]).iter()
+                .chain(list(&self.home["navigation_libraries"]))
+                .chain(list(&self.data["items"]).iter().filter(|_| self.route["kind"] == "libraries"))
+                .find(|row| row["id"] == *id)
+        {
+            libs.push(row);
+        }
         if !libs.is_empty() {
             let ids: Vec<_> = libs.iter().map(|v| v["id"].clone()).collect();
             let labels: Vec<_> = libs
                 .iter()
                 .map(|v| {
                     let name = s(&v["title"]);
-                    if self.account["paired"] == true {
+                    if v["sidebar_providers"].is_array() || self.library_shortcut_name(v) != name {
+                        self.library_shortcut_name(v)
+                    } else if self.account["paired"] == true {
                         let jelly = (self.account["provider"] == "Jellyfin")
                             != s(&v["id"]).starts_with("b:");
                         format!("{name} · {}", if jelly { "Jellyfin" } else { "Plex" })
@@ -2184,70 +2647,145 @@ impl Ui {
         }
     }
 
-    fn settings(&mut self, libraries: bool) {
+    pub(super) fn settings(&mut self, libraries: bool, exact: Option<&Value>) {
         self.close_panel();
         let playing = self.play.active();
         let dialog = adw::Dialog::builder()
             .title("Settings")
-            .follows_content_size(true)
+            .width_request(320)
+            .height_request(280)
+            .content_width(730)
+            .content_height(604)
             .build();
         let nav = adw::NavigationView::new();
-        nav.set_width_request(464);
+        let view = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        let keys = self.bus.tool(
+            "preferences-desktop-keyboard-shortcuts-symbolic",
+            "Keyboard shortcuts",
+            json!({"ui":"settings_keys"}),
+        );
+        keys.add_css_class("settings-shortcut-trigger");
+        keys.connect_clicked(|button| { button.grab_focus(); });
+        header.pack_end(&keys);
+        view.add_top_bar(&header);
+        let root = col(8);
+        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
         let page = |name: &str| {
-            let view = adw::ToolbarView::new();
-            view.add_top_bar(&adw::HeaderBar::new());
             let content = col(if name == "Home" { 6 } else { 14 });
             pad(&content, 20, if name == "Home" { 10 } else { 20 });
             let scroller = scroll(&content);
+            scroller.set_hscrollbar_policy(gtk::PolicyType::Automatic);
             scroller.set_vscrollbar_policy(gtk::PolicyType::Automatic);
-            scroller.set_propagate_natural_height(true);
-            view.set_content(Some(&rail::Rail::scroll(&scroller)));
-            let page = adw::NavigationPage::new(&view, name);
-            page.set_tag(Some(name));
-            nav.add(&page);
+            stack.add_named(&rail::Rail::scroll(&scroller), Some(name));
             content
         };
-        let root = page("Settings");
         let home = page("Home");
+        let customization = page("Customization");
         let library = page("Libraries");
         let playback = page("Playback");
         let access = page("Accessibility");
         let accounts = page("Accounts");
-        field(
-            &library,
-            "Show Watchlist",
-            &check(self.pref.show_watchlist, &self.bus, "show_watchlist"),
-        );
-        for (name, glyph) in [
+        let notes = page("Release Notes");
+        customization.append(&text("Appearance", "heading"));
+        let bus = self.bus.clone();
+        let library_view = pick(&["Grid", "List"], self.pref.list.into(), move |i| {
+            bus.send(json!({"ui":"preferences","key":"list","value":i == 1}));
+        });
+        library_view.update_property(&[gtk::accessible::Property::Label("Library view")]);
+        field(&customization, "Library view", &library_view);
+        let customize = self.shortcut_customize_button("settings");
+        self.shortcuts.settings = customize.downgrade();
+        customization.append(&customize);
+        let watchlist = gtk::Switch::builder().active(self.pref.show_watchlist).build();
+        watchlist.update_property(&[gtk::accessible::Property::Label("Show Watchlist")]);
+        let (bus, syncing) = (self.bus.clone(), self.shortcuts.syncing.clone());
+        watchlist.connect_active_notify(move |toggle| {
+            if !syncing.get() {
+                bus.send(json!({"ui":"preferences","key":"show_watchlist","value":toggle.is_active()}));
+            }
+        });
+        self.shortcuts.watchlist = watchlist.downgrade();
+        field(&customization, "Show Watchlist", &watchlist);
+        let size = self.home_poster_size();
+        field(&customization, "Poster size", &size);
+        if self.account["denied"] != true {
+            let posters = row(12);
+            let mut seen = HashSet::new();
+            for item in ["resume", "next_up", "recent"].iter()
+                .flat_map(|key| list(&self.home[*key]))
+                .filter(|item| seen.insert(s(&item["id"]))).take(5)
+            {
+                let hidden = item["spoilers_hidden"] == true;
+                let id = if hidden { s(&item["series"]) } else { item["poster"].as_str().unwrap_or(s(&item["id"])) };
+                let revision = if hidden { "" } else { s(&item["poster_revision"]) };
+                posters.append(&self.art.home_poster(id, revision, &size.adjustment()));
+            }
+            if posters.first_child().is_some() {
+                let preview = gtk::ScrolledWindow::builder().child(&posters)
+                    .hscrollbar_policy(gtk::PolicyType::External)
+                    .vscrollbar_policy(gtk::PolicyType::Never).build();
+                customization.append(&rail::Rail::scroll(&preview));
+            }
+        }
+        let pages = [
             ("Home", "home"),
+            ("Customization", "appearance"),
             ("Libraries", "library"),
             ("Playback", "play"),
             ("Accessibility", "appearance"),
             ("Accounts", "account"),
-        ] {
-            let target = nav.downgrade();
-            let btn = button("", "", "", move || {
-                if let Some(nav) = target.upgrade() {
-                    nav.push_by_tag(name)
-                }
-            });
+            ("Release Notes", "info"),
+        ];
+        let side = gtk::ListBox::new();
+        side.add_css_class("navigation-sidebar");
+        side.set_width_request(176);
+        for (name, glyph) in pages {
             let line = row(12);
             pad(&line, 4, 7);
             line.append(&icon(glyph, 20, false));
             line.append(&text(name, "caption"));
-            line.append(&spacer());
-            line.append(&icon("chevron", 18, false));
-            btn.set_child(Some(&line));
-            root.append(&btn);
+            side.append(&line);
         }
-        let notes = gtk::Expander::new(Some("Release notes"));
+        let selected = if libraries { 2 } else { 0 };
+        let target = side.downgrade();
+        let menu = pick(&pages.map(|(name, _)| name), selected, move |index| {
+            if let Some(side) = target.upgrade() {
+                side.select_row(side.row_at_index(index as i32).as_ref());
+            }
+        });
+        menu.update_property(&[gtk::accessible::Property::Label("Settings")]);
+        pad(&menu, 20, 0);
+        menu.set_visible(false);
+        let selector = menu.downgrade();
+        let body = row(4);
+        let sidebar = scroll(&side);
+        sidebar.set_width_request(184);
+        sidebar.set_vscrollbar_policy(gtk::PolicyType::Automatic);
+        body.append(&sidebar);
+        body.append(&stack);
+        side.connect_row_selected(move |_, selected| {
+            if let Some(row) = selected {
+                stack.set_visible_child_name(pages[row.index() as usize].0);
+                if let Some(menu) = selector.upgrade() { menu.set_selected(row.index() as u32); }
+            }
+        });
+        side.select_row(side.row_at_index(selected as i32).as_ref());
+        let compact = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 637px").unwrap());
+        compact.add_setter(&sidebar, "visible", Some(&false.to_value()));
+        compact.add_setter(&menu, "visible", Some(&true.to_value()));
+        dialog.add_breakpoint(compact);
+        root.append(&menu);
+        root.append(&body);
+        view.set_content(Some(&root));
+        let settings = adw::NavigationPage::new(&view, "Settings");
+        settings.set_tag(Some("Settings"));
+        nav.add(&settings);
         let changes = text(include_str!("../../release-notes.txt").trim(), "caption");
         changes.set_ellipsize(gtk::pango::EllipsizeMode::None);
         changes.set_wrap(true);
         changes.set_selectable(true);
-        changes.set_margin_top(6);
-        notes.set_child(Some(&changes));
-        root.append(&notes);
+        notes.append(&changes);
         self.update_row = None;
         let update = self.host.borrow().updates();
         if update["available"] == true {
@@ -2268,6 +2806,7 @@ impl Ui {
         root.append(&version);
         self.home_panel = home.downgrade();
         self.show_home_shelves();
+        library.append(&text("Shelfskip Default", "heading"));
         let chosen = self.settings["download_folder"].as_str();
         let controls = row(6);
         let bus = self.bus.clone();
@@ -2353,14 +2892,15 @@ impl Ui {
             &self.data["item"]["library"],
             &self.route["id"],
         ];
-        if let Some(lib) = active
+        if let Some(id) = exact.or_else(|| active
             .into_iter()
             .find_map(|id| libs.iter().find(|l| l["id"] == *id))
             .or_else(|| libs.first())
+            .map(|lib| &lib["id"]))
         {
             self.host
                 .borrow_mut()
-                .send(json!({"action":"profile","library":lib["id"]}));
+                .send(json!({"action":"profile","library":id}));
         } else {
             defaults.append(&text("No libraries available", "caption"));
         }
@@ -2537,24 +3077,16 @@ impl Ui {
             "Reduce motion",
             &check(self.pref.reduced, &self.bus, "reduced"),
         );
-        access.append(
-            &self
-                .bus
-                .btn("Keyboard shortcuts", "", "", json!({"ui":"keys"})),
-        );
         let weak = dialog.downgrade();
         nav.connect_visible_page_notify(move |n| {
             if let Some(d) = weak.upgrade() {
-                d.set_can_close(n.visible_page_tag().as_deref() == Some("Settings"));
+                d.set_can_close(!libraries && n.visible_page_tag().as_deref() == Some("Settings"));
             }
         });
         dialog.set_child(Some(&nav));
-        if libraries {
-            nav.push_by_tag("Libraries");
-        }
         let bus = self.bus.clone();
         dialog.connect_close_attempt(move |d| {
-            if libraries && nav.visible_page_tag().as_deref() == Some("Libraries") {
+            if libraries && nav.visible_page_tag().as_deref() == Some("Settings") {
                 d.force_close();
                 if playing {
                     bus.send(json!({"ui":"options"}))
@@ -2563,86 +3095,9 @@ impl Ui {
                 nav.pop();
             }
         });
+        dialog.set_can_close(!libraries);
         dialog.present(Some(&self.win));
         self.dialog = Some(dialog);
-    }
-
-    pub(super) fn show_home_shelves(&self) {
-        let Some(page) = self.home_panel.upgrade() else { return };
-        let state = &self.home["shelves"];
-        let scope = &state["scope"];
-        let rows = list(&state["rows"]);
-        clear(&page);
-        if rows.is_empty() {
-            page.append(&text("No Home shelves available", "caption"));
-            return;
-        }
-        for (i, shelf) in rows.iter().enumerate() {
-            let title = s(&shelf["title"]);
-            let id = &shelf["id"];
-            let line = row(4);
-            let visible = gtk::CheckButton::builder().label(title).active(shelf["visible"] == true)
-                .hexpand(true).build();
-            let edit = json!({"action":"home_shelf_visibility","scope":scope,"id":id});
-            let bus = self.bus.clone();
-            visible.connect_toggled(move |check| {
-                let mut m = edit.clone();
-                m["visible"] = json!(check.is_active());
-                bus.send(m);
-            });
-            line.append(&visible);
-            if shelf["pinned_view"] == true {
-                let label = format!("Unpin {title} from Home");
-                line.append(&self.bus.tool("pin", &label, json!({"action":"unpin_home_view","scope":scope,"id":id})));
-            }
-            let mut choices = if id == "live.channels" { vec![] } else { vec![
-                ("Card style", "home_shelf_style", "wide", vec![("Wide", json!(true)), ("Posters", json!(false))]),
-                ("Title count", "home_shelf_limit", "limit", vec![("5", json!(5)), ("10", json!(10)), ("15", json!(15)), ("20", json!(20))]),
-            ] };
-            if choices.is_empty() {
-                // Live channels use the wide format and have no title limit.
-            } else if !shelf["sort"].is_null() {
-                choices.push(("Order", "home_shelf_sort", "sort", vec![("Recently added", json!("added")), ("Recently released", json!("released")), ("Unwatched", json!("unwatched")), ("A–Z", json!("title"))]));
-            } else if shelf["pinned_view"] != true {
-                choices[1].3.push(("All", Value::Null));
-            }
-            for (label, action, field, items) in choices {
-                let labels: Vec<_> = items.iter().map(|(label, _)| *label).collect();
-                let picker = gtk::DropDown::from_strings(&labels);
-                let label = format!("{label} for {title}");
-                picker.set_tooltip_text(Some(&label));
-                picker.update_property(&[gtk::accessible::Property::Label(&label)]);
-                if let Some(selected) = items.iter().position(|(_, value)| *value == shelf[field]) {
-                    picker.set_selected(selected as u32);
-                }
-                let bus = self.bus.clone();
-                let edit = json!({"action":action,"scope":scope,"id":id});
-                picker.connect_selected_notify(move |picker| {
-                    if let Some((_, value)) = items.get(picker.selected() as usize) {
-                        let mut m = edit.clone();
-                        m[field] = value.clone();
-                        bus.send(m);
-                    }
-                });
-                line.append(&picker);
-            }
-            for (direction, enabled) in [("up", i > 0), ("down", i + 1 < rows.len())] {
-                let label = format!("Move {title} {direction}");
-                let move_row = self.bus.tool(direction, &label, json!({"action":"home_shelf_move","scope":scope,"id":id,"direction":direction}));
-                move_row.set_sensitive(enabled);
-                line.append(&move_row);
-            }
-            page.append(&line);
-        }
-        let undo = state["can_undo"] == true;
-        let reset = self.bus.tool(
-            if undo { "undo" } else { "refresh" },
-            if undo { "Undo reset" } else { "Reset Home shelves" },
-            json!({"action":if undo {"undo_home_shelf_reset"} else {"reset_home_shelves"},"scope":scope}),
-        );
-        reset.set_halign(Align::Start);
-        reset.set_sensitive(undo || state["can_reset"] == true);
-        page.append(&reset);
     }
 
     fn buffer(&self, page: &gtk::Box) {
@@ -2687,7 +3142,9 @@ impl Ui {
             "hold" => self.pref.hold = n(v).clamp(1, 5) as u8,
             "show_watchlist" => {
                 self.pref.show_watchlist = v == true;
-                self.menu.set_popover(Some(&self.links(self.destinations())));
+                self.header();
+                self.refresh_library_shortcuts(None);
+                self.sync_shortcut_controls();
             }
             "list" => {
                 self.pref.list = v == true;
@@ -2715,45 +3172,121 @@ impl Ui {
         self.host.borrow_mut().send(json!({"action":"output","output":self.pref.output,"passthrough":self.pref.passthrough}))
     }
     fn pairing(&mut self, e: &Value) {
-        let b = self.panel("Combine libraries", 490, 470);
-        let mut options = vec![];
+        let b = self.panel("Combine libraries", 490, 500);
+        let mut rows = vec![];
         let secondary = list(&e["secondary"]);
-        let mut names = vec!["Keep separate"];
-        names.extend(secondary.iter().map(|v| s(&v["title"])));
+        let available: Vec<_> = secondary
+            .iter()
+            .filter(|lib| {
+                lib["id"].is_string() && matches!(s(&lib["library_type"]), "Movies" | "Shows")
+            })
+            .cloned()
+            .collect();
+        let primary_name = e["primary_name"].as_str().unwrap_or(s(&self.account["name"]));
+        let primary_provider = e["primary_provider"]
+            .as_str()
+            .unwrap_or(s(&self.account["provider"]));
+        let primary = text(&format!("{primary_name} · {primary_provider}"), "heading");
+        primary.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        primary.set_wrap(true);
+        b.append(&primary);
+        let mut taken = HashSet::new();
         for lib in list(&e["primary"]) {
+            let group = col(6);
+            let title = s(&lib["title"]);
+            let name = text(title, "caption");
+            name.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            name.set_wrap(true);
+            group.append(&name);
+            b.append(&group);
+            let kind = s(&lib["library_type"]);
+            let Some(id) = lib["id"]
+                .as_str()
+                .filter(|_| matches!(kind, "Movies" | "Shows"))
+            else {
+                group.append(&text("Kept separate", "eyebrow"));
+                continue;
+            };
             let saved = list(&e["pairs"])
                 .iter()
-                .find(|v| v["primary"] == lib["id"])
+                .find(|pair| pair["primary"] == id)
                 .unwrap_or(&Value::Null);
-            let source = pick(
-                &names,
-                secondary
-                    .iter()
-                    .position(|v| v["id"] == saved["secondary"])
-                    .map_or(0, |i| i + 1),
-                |_| {},
-            );
-            field(&b, s(&lib["title"]), &source);
+            let choice = available
+                .iter()
+                .position(|lib| lib["library_type"] == kind && lib["id"] == saved["secondary"])
+                .filter(|i| taken.insert(*i));
+            let source = gtk::DropDown::from_strings(&["Keep separate"]);
+            source.set_halign(Align::Start);
+            source.update_property(&[gtk::accessible::Property::Label(&format!(
+                "Combine {title}"
+            ))]);
+            group.append(&source);
             let preferred = pick(
                 &["Highest playable quality", "Prefer Plex", "Prefer Jellyfin"],
-                ["best", "Plex", "Jellyfin"]
+                PAIR_PREFERENCES
                     .iter()
                     .position(|v| saved["prefer"] == *v)
                     .unwrap_or(0),
                 |_| {},
             );
-            b.append(&preferred);
-            options.push((lib["id"].clone(), source, preferred))
+            preferred.update_property(&[gtk::accessible::Property::Label(&format!(
+                "Playback source for {title}"
+            ))]);
+            let preference_row = col(0);
+            field(&preference_row, "Play from", &preferred);
+            group.append(&preference_row);
+            rows.push(PairRow {
+                id: id.into(),
+                kind: kind.into(),
+                choice: Cell::new(choice),
+                candidates: RefCell::new(Vec::new()),
+                source: source.downgrade(),
+                preference: preferred.downgrade(),
+                preference_row: preference_row.downgrade(),
+            });
+        }
+        let secondary_name = text(&format!("{} · {}", s(&e["name"]), s(&e["provider"])), "heading");
+        secondary_name.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        secondary_name.set_wrap(true);
+        b.append(&secondary_name);
+        for lib in secondary {
+            let name = text(s(&lib["title"]), "caption");
+            name.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            name.set_wrap(true);
+            b.append(&name);
+        }
+        let (rows, available, syncing) = (
+            Rc::new(rows),
+            Rc::new(available),
+            Rc::new(Cell::new(false)),
+        );
+        refresh_pair_choices(&rows, &available, &syncing);
+        for (i, row) in rows.iter().enumerate() {
+            let (rows, available, syncing) = (rows.clone(), available.clone(), syncing.clone());
+            if let Some(source) = row.source.upgrade() {
+                source.connect_selected_notify(move |source| {
+                    if syncing.get() {
+                        return;
+                    }
+                    let row = &rows[i];
+                    let selected = source
+                        .selected()
+                        .checked_sub(1)
+                        .and_then(|i| row.candidates.borrow().get(i as usize).copied());
+                    row.choice.set(selected);
+                    refresh_pair_choices(&rows, &available, &syncing);
+                });
+            }
         }
         let bus = self.bus.clone();
-        let ids: Vec<_> = secondary.iter().map(|l| l["id"].clone()).collect();
         b.append(&button("Save", "", "suggested-action", move || {
-            let pairs: Vec<_> = options
+            let pairs: Vec<_> = rows
                 .iter()
-                .filter_map(|(id, source, prefer)| {
-                    let i = source.selected().checked_sub(1)?;
-                    let prefer = ["best", "Plex", "Jellyfin"][prefer.selected() as usize];
-                    Some(json!({"primary":id,"secondary":ids[i as usize],"prefer":prefer}))
+                .filter_map(|row| {
+                    let other = &available[row.choice.get()?]["id"];
+                    let preferred = row.preference.upgrade()?.selected();
+                    let prefer = PAIR_PREFERENCES.get(preferred as usize).copied().unwrap_or("best");
+                    Some(json!({"primary":row.id,"secondary":other,"prefer":prefer}))
                 })
                 .collect();
             bus.send(json!({"action":"set_pairs","pairs":pairs}))

@@ -2,6 +2,94 @@
 use super::{Player, State, VideoInfo};
 use std::cell::Cell;
 
+/// Test the driver's response on a temporary processor, not on a live player.
+#[cfg(target_pointer_width = "64")]
+pub(in crate::mpv) fn probe() -> windows::core::Result<bool> {
+    use windows::{
+        Win32::{
+            Foundation::{E_POINTER, S_OK},
+            Graphics::{
+                Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0},
+                Direct3D11::{
+                    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+                    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+                    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
+                    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+                    D3D11CreateDevice, ID3D11VideoContext, ID3D11VideoDevice,
+                },
+                Dxgi::{
+                    Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL},
+                    DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice,
+                },
+            },
+        },
+        core::{GUID, Interface},
+    };
+
+    // Match mpv's default hardware adapter selection. A secondary NVIDIA
+    // adapter isn't evidence that the adapter mpv will use supports VSR.
+    let mut device = None;
+    let mut context = None;
+    // SAFETY: Use the Windows bindings with initialized COM output slots.
+    // The interfaces own their references and all input data lives through the calls.
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            D3D_DRIVER_TYPE_HARDWARE,
+            Default::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+        let device = device.ok_or(E_POINTER)?;
+        let dxgi: IDXGIDevice = device.cast()?;
+        let adapter: IDXGIAdapter1 = dxgi.GetAdapter()?.cast()?;
+        let desc = adapter.GetDesc1()?;
+        if desc.VendorId != 0x10de || desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            return Ok(false);
+        }
+
+        let video: ID3D11VideoDevice = device.cast()?;
+        let context: ID3D11VideoContext = context.ok_or(E_POINTER)?.cast()?;
+        let rate = DXGI_RATIONAL {
+            Numerator: 30,
+            Denominator: 1,
+        };
+        let enumerator =
+            video.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+                InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+                InputFrameRate: rate,
+                InputWidth: 1280,
+                InputHeight: 720,
+                OutputFrameRate: rate,
+                OutputWidth: 1920,
+                OutputHeight: 1080,
+                Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+            })?;
+        let nv12_support = (D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT.0
+            | D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT.0) as u32;
+        if enumerator.CheckVideoProcessorFormat(DXGI_FORMAT_NV12)? & nv12_support != nv12_support {
+            return Ok(false);
+        }
+        let processor = video.CreateVideoProcessor(&enumerator, 0)?;
+
+        // NVIDIA_PPE_INTERFACE_GUID and the three unsigned int fields
+        // (version, method, enable) from mpv's vf_d3d11vpp.c.
+        const NVIDIA_PPE: GUID = GUID::from_u128(0xd43ce1b3_1f4b_48ac_baee_c3c25375e6f7);
+        let enable_vsr = [1_u32, 2, 1];
+        Ok(context.VideoProcessorSetStreamExtension(
+            &processor,
+            0,
+            &NVIDIA_PPE,
+            size_of_val(&enable_vsr) as u32,
+            enable_vsr.as_ptr().cast(),
+        ) == S_OK.0)
+    }
+}
+
 /// One per mpv handle. Only the player thread reads the event queue.
 #[derive(Default)]
 pub(crate) struct Rtx {

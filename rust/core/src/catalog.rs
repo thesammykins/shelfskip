@@ -27,6 +27,12 @@ pub enum Kind {
     Clip,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LibraryType {
+    Movies,
+    Shows,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
@@ -36,6 +42,9 @@ pub struct Item {
     pub edition: Option<String>,
     pub title: String,
     pub kind: Kind,
+    /// Explicit provider classification only. Mixed and unknown folders stay unclassified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_type: Option<LibraryType>,
     pub library: Option<String>,
     pub series: Option<String>,
     pub series_title: Option<String>,

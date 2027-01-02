@@ -1,10 +1,11 @@
 use super::*;
 use art::Artwork;
-use navigation::{Navigation, SORT};
+use navigation::{Navigation, SORT, Sidebar};
 use std::{path::Path, sync::Arc};
 
 mod catalogue;
 mod describe;
+mod home_settings;
 mod live;
 mod navigation;
 pub(super) mod panels;
@@ -85,11 +86,12 @@ pub struct Row {
 enum Dialog {
     #[default]
     Closed,
-    Settings,
     Home,
+    Customization,
     Libraries,
     Playback,
     Accessibility,
+    ReleaseNotes,
     Commands,
     Describe,
     Cast,
@@ -116,7 +118,17 @@ enum Dialog {
     Remove(Value),
     RemoveReady(Value),
     More(Value),
-    Move(String),
+    Sidebar(SidebarMenu),
+}
+
+#[derive(Clone)]
+struct SidebarMenu {
+    owner: Option<String>,
+    anchor: Pos2,
+    compact: bool,
+    entering: bool,
+    editor: bool,
+    reset: Option<(Sidebar, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -128,7 +140,10 @@ enum CastOpener {
 #[derive(Default)]
 pub struct Library {
     viewer: Value,
+    season_together: panels::SeasonTogether,
     editor: shortcuts::Editor,
+    shortcuts_from_settings: Option<Dialog>,
+    focus_settings_shortcuts: bool,
     // Pages left with Back, for Forward.
     ahead: Vec<Page>,
     // Alt+Up or Alt+Down waiting for the focused sidebar row. True is up.
@@ -171,7 +186,11 @@ pub struct Library {
     matches_since: f64,
     people: std::collections::BTreeMap<String, String>,
     navigation: Navigation,
-    focus_after_move: Option<Id>,
+    sidebar_focus: Option<String>,
+    sidebar_menu_nav: Option<(Key, bool)>,
+    sidebar_settings_from: Option<String>,
+    sidebar_settings_return: bool,
+    sidebar_undo: Option<(String, String, f64)>,
     drag: Option<String>,
     hero: usize,
     previous: Value,
@@ -284,6 +303,7 @@ impl Library {
         }
     }
     fn navigate(&mut self, host: &mut Host, mut page: Page) {
+        self.season_together.close(host);
         self.collection_checked = false;
         self.collection_editable = false;
         self.dialog = Dialog::Closed;
@@ -319,6 +339,7 @@ impl Library {
         self.search.clone_from(&self.page.query);
     }
     fn restore_page(&mut self, host: &mut Host) {
+        self.season_together.close(host);
         self.collection_editable = false;
         self.collection_checked = false;
         host.send(json!({"action":"leave_spoilers"}));
@@ -501,6 +522,7 @@ impl Library {
         self.photos.episode_still(ui, host, item, size)
     }
     pub fn failed(&mut self, ctx: &Context, host: &mut Host, e: &Value) -> bool {
+        self.season_together.receive(e);
         if self.tv.failed(e) {
             return true;
         }
@@ -520,6 +542,7 @@ impl Library {
             "home_shelves"
                 | "home_shelf_visibility"
                 | "home_shelf_move"
+                | "home_shelf_reorder"
                 | "home_shelf_style"
                 | "home_shelf_limit"
                 | "home_shelf_sort"
@@ -613,6 +636,7 @@ impl Library {
         false
     }
     pub fn receive(&mut self, ctx: &Context, host: &mut Host, e: Value) {
+        self.season_together.receive(&e);
         match string(&e["event"]) {
             "art" => self.photos.receive(ctx, &e),
             "describe_allowed" | "describe" | "describe_saved" => self.describe_event(e),
@@ -905,92 +929,136 @@ impl Library {
     }
 
     fn entries(&self) -> Vec<(String, String, &'static str, Page)> {
-        let mut items = Vec::new();
-        for (kind, name, glyph) in SECTIONS {
-            if self.navigation.denied && !matches!(kind, "home" | "downloads") {
-                continue;
-            }
-            if kind == "favorites" {
-                for lib in array(&self.home["libraries"]) {
-                    let label = string(&lib["title"]);
-                    let icon = if label.to_lowercase().contains("show") {
-                        "shows"
-                    } else {
-                        "movies"
-                    };
-                    items.push((
-                        format!("lib:{}", string(&lib["id"])),
-                        label.into(),
-                        icon,
-                        Page::item("children", lib),
-                    ));
-                }
-            }
-            items.push((kind.into(), name.into(), glyph, Page::new(kind, name)));
-        }
-        items.sort_by_key(|(id, ..)| {
-            self.navigation
-                .order
-                .iter()
-                .position(|s| s == id)
-                .unwrap_or(usize::MAX)
-        });
+        let mut items: Vec<_> = SECTIONS
+            .into_iter()
+            .filter(|(id, ..)| !self.navigation.denied || matches!(*id, "home" | "downloads"))
+            .map(|(id, name, glyph)| (id.to_owned(), name.to_owned(), glyph, Page::new(id, name)))
+            .collect();
         if !self.navigation.denied {
-            let pins = array(&self.home["navigation_libraries"])
-                .iter()
-                .filter_map(|library| {
-                    let id = library["id"].as_str().filter(|id| !id.is_empty())?;
-                    let label = string(&library["title"]);
-                    let glyph = if label.to_lowercase().contains("show") {
-                        "shows"
-                    } else {
-                        "movies"
-                    };
-                    Some((format!("pin:{id}"), label.to_owned(), glyph, Page::item("children", library)))
-                });
-            let after_home = items.iter().position(|(id, ..)| id == "home").map_or(0, |i| i + 1);
-            items.splice(after_home..after_home, pins);
+            let libraries = array(&self.home["libraries"]);
+            let pins = array(&self.home["navigation_libraries"]);
+            let mut seen = std::collections::HashSet::new();
+            items.extend(pins.iter().chain(libraries).filter_map(|library| {
+                let id = library["id"].as_str().filter(|id| !id.is_empty())?;
+                if !seen.insert(id) {
+                    return None;
+                }
+                // A pin promotes the same shortcut, not a second copy. Use
+                // the displayed library's provider marks for combined rows.
+                let library = libraries
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .unwrap_or(library);
+                let label = string(&library["title"]);
+                let glyph = if label.to_lowercase().contains("show") {
+                    "shows"
+                } else {
+                    "movies"
+                };
+                Some((
+                    format!("lib:{id}"),
+                    label.to_owned(),
+                    glyph,
+                    Page::item("children", library),
+                ))
+            }));
         }
+        items.sort_by_key(|(id, ..)| self.navigation.sidebar.rank(id));
         items
     }
-    fn reorder(&mut self, id: &str, to: usize) {
-        let entries = self.entries();
-        let Some(from) = entries.iter().position(|entry| entry.0 == id) else {
-            return;
-        };
-        if id.starts_with("pin:") || to >= entries.len() {
-            return;
-        }
-        let target = if to > from {
-            entries[to..].iter().find(|entry| !entry.0.starts_with("pin:"))
-        } else {
-            entries[..=to].iter().rev().find(|entry| !entry.0.starts_with("pin:"))
-        };
-        let Some(target) = target.map(|entry| entry.0.clone()) else {
-            return;
-        };
-        let mut order: Vec<_> = entries.into_iter().map(|v| v.0).filter(|id| !id.starts_with("pin:")).collect();
-        let Some(to) = order.iter().position(|entry| *entry == target) else {
-            return;
-        };
-        if let Some(from) = order.iter().position(|s| s == id)
-            && to < order.len()
-            && from != to
+
+    fn sidebar_name(name: &str, library: &Value) -> String {
+        std::iter::once(name)
+            .chain(
+                array(&library["sidebar_providers"])
+                    .iter()
+                    .filter_map(Value::as_str),
+            )
+            .chain(
+                library["sidebar_server"]
+                    .as_str()
+                    .filter(|server| !server.is_empty()),
+            )
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    fn sidebar_marks(ui: &Ui, right: Pos2, library: &Value) {
+        for (i, mark) in array(&library["sidebar_providers"])
+            .iter()
+            .rev()
+            .filter_map(|p| match p.as_str() {
+                Some("Plex") => Some(("plex", rgb(229, 160, 13))),
+                Some("Jellyfin") => Some(("jellyfin", rgb(125, 120, 215))),
+                _ => None,
+            })
+            .enumerate()
         {
-            let item = order.remove(from);
-            order.insert(to, item);
-            self.navigation.reorder(order);
+            icon(ui, mark.0, right - vec2(i as f32 * 17., 0.), 15., mark.1);
         }
     }
+
+    fn move_sidebar(&mut self, ctx: &Context, id: &str, target: &str, watchlist: bool) {
+        let entries = self.entries();
+        let keys: Vec<_> = entries.iter().map(|entry| entry.0.as_str()).collect();
+        self.sidebar_focus = Some(id.to_owned());
+        if self.navigation.move_shortcut(&keys, id, target, watchlist) {
+            let group: Vec<_> = self
+                .entries()
+                .into_iter()
+                .filter(|entry| {
+                    Sidebar::group(&entry.0) == Sidebar::group(id)
+                        && self.navigation.sidebar.shown(&entry.0, watchlist)
+                })
+                .collect();
+            if let Some(index) = group.iter().position(|entry| entry.0 == id) {
+                announce(
+                    ctx,
+                    format!(
+                        "{}, position {} of {}",
+                        group[index].1,
+                        index + 1,
+                        group.len()
+                    ),
+                );
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn sidebar_keys(&mut self, input: &mut RawInput) {
+        self.sidebar_menu_nav = None;
+        if !matches!(self.dialog, Dialog::Sidebar(_)) {
+            return;
+        }
+        // egui decides Tab and arrow focus before rendering. Keep those keys
+        // inside the sidebar panel, where disabled entries are skipped.
+        input.events.retain(|event| {
+            if let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+                && matches!(
+                    key,
+                    Key::Tab | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End
+                )
+                && !modifiers.alt
+                && !modifiers.ctrl
+                && !modifiers.command
+            {
+                self.sidebar_menu_nav = Some((*key, modifiers.shift));
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, host: &mut Host, prefs: &mut Preferences, width: f32) {
         let h = ui.max_rect().height();
         let expanded = width > 60.;
-        // egui applies arrow navigation at the end of the pass, even for a
-        // consumed Alt+arrow. Restore the moved entry before drawing the new order.
-        let moved = self.focus_after_move.take();
-        if let Some(id) = moved {
-            ui.memory_mut(|m| m.request_focus(id));
-        }
         if action_icon(
             ui,
             bounds(6., 49., 38., 36.),
@@ -1005,27 +1073,50 @@ impl Library {
             prefs.collapsed = !prefs.collapsed;
         }
         let area = &mut at(ui, bounds(0., 89., width, h - 154.), "nav");
+        let entries = self.entries();
+        let visible: Vec<_> = entries
+            .iter()
+            .filter(|entry| {
+                self.navigation
+                    .sidebar
+                    .shown(&entry.0, prefs.show_watchlist)
+            })
+            .collect();
+        let free = ui.is_enabled()
+            && matches!(self.dialog, Dialog::Closed)
+            && !self.navigation.denied
+            && !Popup::is_any_open(ui.ctx());
+        let menu_key = native::take_menu_key();
+        let focus = if matches!(self.dialog, Dialog::Closed) {
+            self.sidebar_focus.take().map(|id| {
+                if visible.iter().any(|entry| entry.0 == id) {
+                    id
+                } else {
+                    "home".into()
+                }
+            })
+        } else {
+            None
+        };
         let scroll = ScrollArea::vertical().show(area, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
-            let default_order = self.navigation.order.is_empty();
-            let pin_count = if self.navigation.denied { 0 } else { array(&self.home["navigation_libraries"]).iter().filter(|row| row["id"].as_str().is_some_and(|id| !id.is_empty())).count() };
-            for (index, (id, name, glyph, page)) in self.entries().into_iter().enumerate() {
-                if id == "watchlist" && !prefs.show_watchlist {
-                    continue;
-                }
-                if index == 6 + pin_count && expanded && default_order {
+            let mut main = true;
+            for (index, &(id, name, glyph, page)) in visible.iter().enumerate() {
+                let group = Sidebar::group(id);
+                let library = group == 2;
+                if library && expanded && main {
                     let (r, _) = ui.allocate_exact_size(vec2(width, 39.), Sense::hover());
                     read_line(
                         ui,
                         r.shrink2(vec2(16., 0.)),
-                        "Library",
+                        "Libraries",
                         heading(13.),
                         subtle(ui),
                     );
                 }
-                // Library count and order belong to the viewer. Avoid drawing
-                // working buttons in slots where server libraries will appear.
-                if index == 6 + pin_count && default_order || index == 0 && !default_order {
+                if group >= 2 && main {
+                    main = false;
+                    // Do not draw working buttons in slots where server libraries will appear.
                     if self.home.is_null() && self.page.kind == "home" && self.pending {
                         for n in 0..5 {
                             let (row, _) = ui.allocate_exact_size(vec2(width, 43.), Sense::hover());
@@ -1049,17 +1140,22 @@ impl Library {
                 let (outer, _) = ui.allocate_exact_size(vec2(width, 43.), Sense::hover());
                 let row = outer.shrink2(vec2(5., 0.));
                 let active = self.page.kind == page.kind && self.page.id() == page.id();
+                let label = Self::sidebar_name(name, &page.item);
+                let can_move = |other: &str| id != other && Sidebar::group(other) == group;
+                let can_drag = free && expanded && library && visible.iter().any(|entry| can_move(&entry.0));
+                let menu_open = matches!(&self.dialog, Dialog::Sidebar(menu) if menu.owner.as_ref() == Some(id));
                 let response = hit(
                     ui,
                     Rect::from_min_max(
                         row.min,
-                        row.max - vec2(if expanded && !id.starts_with("pin:") { 34. } else { 0. }, 0.),
+                        row.max - vec2(if can_drag { 38. } else { 0. }, 0.),
                     ),
-                    ("nav", &id),
-                    &name,
+                    ("nav", id),
+                    &label,
                 );
                 selected(&response, active);
-                if active || response.hovered() {
+                let handle = bounds(width - 43., row.top(), 38., row.height());
+                if active || menu_open || ui.rect_contains_pointer(row) {
                     ui.painter().rect_filled(
                         row,
                         5,
@@ -1078,77 +1174,100 @@ impl Library {
                     }
                 }
                 icon(ui, glyph, pos2(24., row.center().y), 19., fg(ui));
-                if !self.navigation.denied && !id.starts_with("pin:") && response.has_focus() {
-                    if moved == Some(response.id) {
-                        response.scroll_to_me(None);
-                        announce(ui.ctx(), format!("{name}, position {}", index + 1));
-                    }
+                if focus.as_ref() == Some(id) {
+                    response.request_focus();
+                    response.scroll_to_me(None);
+                }
+                if free && response.has_focus() {
                     if let Some(up) = self.moving.take() {
-                        self.reorder(
-                            &id,
-                            if up {
-                                index.saturating_sub(1)
-                            } else {
-                                index + 1
-                            },
-                        );
-                        self.focus_after_move = Some(response.id);
-                        ui.ctx().request_discard("sidebar reorder");
+                        let adjacent = if up { index.checked_sub(1) } else { Some(index + 1) };
+                        self.sidebar_focus = Some(id.clone());
+                        if let Some(target) = adjacent.and_then(|i| visible.get(i)).filter(|entry| can_move(&entry.0)) {
+                            self.move_sidebar(ui.ctx(), id, &target.0, prefs.show_watchlist);
+                        }
                     }
                 }
-                if response.clicked() {
-                    self.navigate(host, page);
+                if expanded {
+                    let server = string(&page.item["sidebar_server"]);
+                    let repeated = library && !server.is_empty() && entries.iter().any(|other| {
+                        other.3.id() != page.id() && other.1 == *name && Sidebar::group(&other.0) == 2
+                    });
+                    let text_width = width - if library { 89. } else { 50. };
+                    text_line(ui, bounds(42., row.top(), text_width, if repeated { 24. } else { row.height() }), name, FontId::proportional(15.), fg(ui));
+                    if repeated {
+                        text_line(ui, bounds(42., row.top() + 22., text_width, 17.), server, FontId::proportional(12.), subtle(ui));
+                    }
                 }
-                if !expanded {
-                    response.on_hover_text(name);
-                    continue;
+                let mut context_click = response.secondary_clicked();
+                let mut handle_clicked = false;
+                let mut show_marks = expanded && library;
+                if can_drag {
+                    let drag = ui.interact(handle, ui.make_persistent_id(("move", id)), Sense::click_and_drag());
+                    let show_handle = !menu_open && (response.contains_pointer() || drag.contains_pointer() || response.has_focus() || drag.has_focus() || self.drag.as_ref() == Some(id));
+                    if show_handle {
+                        show_marks = false;
+                        icon(ui, "handle", handle.center(), 17., subtle(ui));
+                        if drag.hovered() || drag.dragged() {
+                            ui.ctx().set_cursor_icon(if drag.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
+                        }
+                    }
+                    drag.widget_info(|| WidgetInfo::labeled(WidgetType::Button, drag.enabled(), format!("Move {label}")));
+                    if drag.has_focus() {
+                        ui.painter().rect_stroke(handle, 5, Stroke::new(2_f32, key(ui)), StrokeKind::Inside);
+                    }
+                    if drag.drag_started_by(PointerButton::Primary) {
+                        self.drag = Some(id.clone());
+                    }
+                    context_click |= drag.secondary_clicked();
+                    handle_clicked = drag.clicked();
                 }
-                text_line(
-                    ui,
-                    bounds(42., row.top(), width - 81., row.height()),
-                    &name,
-                    FontId::proportional(15.),
-                    fg(ui),
-                );
-                if self.navigation.denied || id.starts_with("pin:") {
-                    continue;
+                if show_marks {
+                    Self::sidebar_marks(ui, row.right_center() - vec2(10., 0.), &page.item);
                 }
-                let handle = bounds(width - 40., row.top(), 34., row.height());
-                let drag = ui
-                    .interact(handle, ui.id().with(("move", &id)), Sense::click_and_drag())
-                    .on_hover_cursor(CursorIcon::Grab);
-                drag.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, true, format!("Move {name}"))
-                });
-                if ui.rect_contains_pointer(row)
-                    || response.has_focus()
-                    || drag.has_focus()
-                    || self.drag.is_some()
-                {
-                    icon(ui, "handle", handle.center(), 15., subtle(ui));
-                }
-                if drag.has_focus() {
-                    ui.painter().rect_stroke(
-                        handle,
-                        5,
-                        Stroke::new(2_f32, key(ui)),
-                        StrokeKind::Inside,
-                    );
-                }
-                if drag.clicked() {
-                    self.dialog = Dialog::Move(id.clone());
-                }
-                if drag.drag_started() {
-                    self.drag = Some(id);
-                }
-                if let Some(id) = self.drag.clone()
+                if free && let Some(source) = self.drag.clone()
+                    && can_move(&source)
+                    && let Some(from) = visible.iter().position(|entry| entry.0 == source)
                     && ui.rect_contains_pointer(row)
                 {
-                    ui.painter()
-                        .hline(row.x_range(), row.top(), Stroke::new(2_f32, key(ui)));
+                    ui.painter().hline(row.x_range(), if from < index { row.bottom() } else { row.top() }, Stroke::new(2_f32, key(ui)));
                     if ui.input(|i| i.pointer.primary_released()) {
-                        self.reorder(&id, index);
+                        self.move_sidebar(ui.ctx(), &source, id, prefs.show_watchlist);
                     }
+                }
+                if free {
+                    let more = response.id.with("sidebar actions");
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_has_popup(accesskit::HasPopup::Menu);
+                        node.set_keyboard_shortcut("Shift+F10");
+                    });
+                    // UI Automation doesn't map ShowContextMenu to Invoke.
+                    ui.ctx().accesskit_node_builder(more, |node| {
+                        node.set_role(accesskit::Role::Button);
+                        node.set_label(format!("Sidebar actions for {label}"));
+                        node.add_action(accesskit::Action::Click);
+                    });
+                    if context_click || handle_clicked
+                        || ui.input(|i| i.has_accesskit_action_request(more, accesskit::Action::Click))
+                        || response.has_focus() && (menu_key || ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)))
+                    {
+                        let anchor = pos2(row.right() + 6., row.top().max(ui.clip_rect().top()));
+                        self.dialog = Dialog::Sidebar(SidebarMenu {
+                            owner: Some(id.clone()),
+                            anchor: if context_click { ui.input(|i| i.pointer.interact_pos()).unwrap_or(anchor) } else { anchor },
+                            compact: !expanded,
+                            entering: true,
+                            editor: false,
+                            reset: None,
+                        });
+                        self.drag = None;
+                    } else if response.clicked() {
+                        self.navigate(host, page.clone());
+                    }
+                } else if ui.is_enabled() && matches!(self.dialog, Dialog::Closed) && response.clicked() {
+                    self.navigate(host, page.clone());
+                }
+                if !expanded || library {
+                    response.on_hover_text(label);
                 }
             }
         });
@@ -1201,7 +1320,7 @@ impl Library {
             "Settings",
             fg(ui),
         ) {
-            self.dialog = Dialog::Settings;
+            self.dialog = Dialog::Home;
         }
     }
     pub fn show(
@@ -1234,6 +1353,34 @@ impl Library {
             ctx.accesskit_node_builder(page, |node| node.set_hidden());
         }
         self.dialog(ui, host, prefs, account);
+        if matches!(self.dialog, Dialog::Closed)
+            && !self.navigation.denied
+            && let Some((id, label, until)) = self.sidebar_undo.clone()
+        {
+            if elapsed(&ctx) >= until {
+                self.sidebar_undo = None;
+            } else {
+                Area::new(Id::new("undo sidebar hide"))
+                    .anchor(Align2::LEFT_BOTTOM, vec2(12., -70.))
+                    .order(Order::Foreground)
+                    .show(&ctx, |ui| {
+                        Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{label} · Hidden from sidebar"));
+                                let undo = ui.button("Undo");
+                                style::name(&undo, &format!("Undo hiding {label} from sidebar"));
+                                if undo.clicked() {
+                                    self.set_sidebar_shown(prefs, &id, true);
+                                    self.sidebar_focus = Some(id);
+                                    self.sidebar_undo = None;
+                                    announce(&ctx, format!("{label} restored to sidebar"));
+                                    ctx.request_repaint();
+                                }
+                            });
+                        });
+                    });
+            }
+        }
         if let Some((undo, until)) = self.undo_resume
             && matches!(self.dialog, Dialog::Closed)
             && elapsed(&ctx) < until
@@ -1309,7 +1456,7 @@ impl Library {
             self.capture_keys(ui.ctx(), host);
         }
         let no_popup = !Popup::is_any_open(ui.ctx());
-        let free = !opening && matches!(self.dialog, Dialog::Closed) && no_popup;
+        let free = !opening && matches!(self.dialog, Dialog::Closed) && no_popup && !self.season_together.is_open();
         let pressed = if free {
             self.pressed(ui.ctx(), host)
         } else if matches!(self.dialog, Dialog::Commands)
@@ -1415,7 +1562,7 @@ impl Library {
             field.request_focus();
         }
         if pressed == Some("settings") {
-            self.dialog = Dialog::Settings;
+            self.dialog = Dialog::Home;
         }
         if pressed == Some("shortcuts") {
             self.edit_shortcuts(None);

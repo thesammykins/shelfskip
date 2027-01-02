@@ -1592,6 +1592,15 @@ fn item_of_kind(
         work_ids: work_ids(&kind, ids),
         edition: row["editionTitle"].as_str().map(str::to_owned),
         title: text(row, "title")?.into(),
+        library_type: if kind == Kind::Library {
+            match row["type"].as_str() {
+                Some("movie") => Some(crate::LibraryType::Movies),
+                Some("show") => Some(crate::LibraryType::Shows),
+                _ => None,
+            }
+        } else {
+            None
+        },
         kind,
         library: scalar(row, "librarySectionID").or(parent),
         series,

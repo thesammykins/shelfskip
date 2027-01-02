@@ -1,6 +1,13 @@
-Shelfskip 0.1.5
+Shelfskip 0.1.6
 
-Private desktop preview for Linux, Windows and Mac.
+• Drag Home shelves into your preferred order and preview poster sizes in Settings → Customization.
+• Reorder or hide sidebar shortcuts without changing Home.
+• See both server names when pairing libraries. Shelfskip now shows libraries beyond the first page.
+• Start Watch Together from a season and choose which server to play from.
+• Open keyboard shortcuts from the Settings header and find release notes on their own page.
+• Use the new File, Playback and Help menus on Mac. Windows shows RTX upscaling only on supported PCs.
+
+Shelfskip 0.1.5
 
 • Fixed a Mac playback crash when Now Playing requested a poster.
 • Browse multiple Plex servers together, filter a library and pin the results to Home.

@@ -1,10 +1,12 @@
 mod catalogue;
 mod display;
+mod home_settings;
 mod media;
 mod panels;
 mod pip;
 mod player;
 mod rail;
+mod shortcuts;
 mod up_next;
 mod video;
 mod widgets;
@@ -66,6 +68,7 @@ struct Preferences {
     list: bool,
     show_watchlist: bool,
     orders: HashMap<String, String>,
+    library_shortcuts: HashMap<String, shortcuts::ShortcutLayout>,
 }
 
 struct TitleCast {
@@ -92,6 +95,7 @@ struct Ui {
     bus: Bus,
     rx: mpsc::Receiver<Value>,
     pref: Preferences,
+    shortcuts: shortcuts::ShortcutWidgets,
     settings: Value,
     file: PathBuf,
     compact: bool,
@@ -135,6 +139,7 @@ struct Ui {
     last_key: String,
     group: Value,
     party: Value,
+    season_together: Option<panels::SeasonTogether>,
     live: Value,
     guide_x: Rc<Cell<f64>>,
     guide_open: Value,
@@ -146,6 +151,7 @@ struct Ui {
     clear_artwork: glib::WeakRef<gtk::Button>,
     artwork_choice: glib::WeakRef<gtk::DropDown>,
     home_panel: glib::WeakRef<gtk::Box>,
+    home_scale: Option<(Value, glib::WeakRef<gtk::Adjustment>)>,
 }
 
 pub fn run() -> Result<()> {
@@ -313,6 +319,7 @@ impl Ui {
             bus,
             rx,
             pref,
+            shortcuts: Default::default(),
             settings: Value::Null,
             file,
             compact: false,
@@ -354,6 +361,7 @@ impl Ui {
             last_key: String::new(),
             group: Value::Null,
             party: Value::Null,
+            season_together: None,
             live: Value::Null,
             guide_x: Default::default(),
             guide_open: Value::Null,
@@ -365,6 +373,7 @@ impl Ui {
             clear_artwork: Default::default(),
             artwork_choice: Default::default(),
             home_panel: Default::default(),
+            home_scale: Default::default(),
         };
         ui.header();
         ui.input();
@@ -511,6 +520,7 @@ impl Ui {
         if !connected {
             return;
         }
+        let pins = self.shortcut_pins();
         for (name, key, image) in [
             ("Home", "home", "home"),
             ("Library", "libraries", "library"),
@@ -526,7 +536,7 @@ impl Ui {
             b.update_property(&[gtk::accessible::Property::Label(name)]);
             if self.route["action"] == key
                 || key == "libraries" && self.route["action"] == "page"
-                    && !list(&self.home["navigation_libraries"]).iter()
+                    && !pins.iter()
                         .take(if self.compact { 0 } else { 2 })
                         .any(|row| self.route["id"] == row["id"] && self.route["kind"] == "children")
                 || key == "channels" && self.route["action"] == "bookings"
@@ -535,7 +545,7 @@ impl Ui {
             }
             self.tabs.append(&b);
             if key == "home" && !self.compact {
-                for library in list(&self.home["navigation_libraries"]).iter().take(2) {
+                for &library in pins.iter().take(2) {
                     let label = s(&library["title"]);
                     let mut route = open(library);
                     route["root"] = json!(true);
@@ -546,8 +556,9 @@ impl Ui {
                         short
                     };
                     let pin = self.bus.btn(&title, "library", "flat tab", route);
-                    pin.set_tooltip_text(Some(label));
-                    pin.update_property(&[gtk::accessible::Property::Label(label)]);
+                    let accessible = self.library_shortcut_name(library);
+                    pin.set_tooltip_text(Some(&accessible));
+                    pin.update_property(&[gtk::accessible::Property::Label(&accessible)]);
                     if self.route["id"] == library["id"] && self.route["kind"] == "children" {
                         pin.add_css_class("chosen");
                     }
@@ -560,8 +571,8 @@ impl Ui {
         } else {
             self.head.set_title_widget(Some(&self.tabs))
         }
-        let mut links: Vec<_> = list(&self.home["navigation_libraries"])
-            .iter()
+        let mut links: Vec<_> = pins
+            .into_iter()
             .map(|library| (s(&library["title"]), "library", open(library)))
             .collect();
         links.extend(self.destinations());
@@ -586,17 +597,7 @@ impl Ui {
         p
     }
     fn destinations(&self) -> Vec<(&'static str, &'static str, Value)> {
-        let mut items = vec![
-            ("Continue Watching", "clock", go("resume")),
-            ("Watchlist", "bookmark", go("watchlist")),
-            ("Favourites", "star", go("favorites")),
-            ("Collections", "grid", go("collections")),
-            ("Playlists", "queue", go("playlists")),
-            ("Watch Together", "party", json!({"ui":"party"})),
-        ];
-        if !self.pref.show_watchlist {
-            items.retain(|(label, _, _)| *label != "Watchlist");
-        }
+        let mut items = self.library_destinations();
         if self.account["provider"] == "Jellyfin" || self.account["paired"] == true {
             items.push(("SyncPlay", "play", json!({"ui":"sync"})))
         }
@@ -779,6 +780,7 @@ impl Ui {
             }
         }
         m["request"] = json!(self.generation);
+        self.season_together = None;
         self.route = m.clone();
         self.header();
         *self.version.borrow_mut() = Value::Null;
@@ -874,6 +876,7 @@ impl Ui {
                 self.change_preferences(&m);
                 self.save_preferences();
             }
+            "library_shortcuts" => self.shortcut_request(&m),
             "copied" => self.say("Invite copied"),
             "shortcut" => self.player_shortcut(s(&m["id"])),
             "control" | "adjust" | "press" | "release" | "seek" | "fullscreen" | "cancel_hold"
@@ -973,8 +976,12 @@ impl Ui {
         {
             return;
         }
+        if let Some(panel) = &self.season_together { panel.receive(&e); }
         match s(&e["event"]) {
+            "season_together" => {}
             "connected" | "signed_out" => {
+                self.season_together = None;
+                self.clear_shortcut_context();
                 self.ready_ids.clear();
                 self.catalogue_replacement = None;
                 if let Some(t) = self.catalogue_error.take() {
@@ -1067,6 +1074,7 @@ impl Ui {
             "navigation_libraries" if !self.home.is_null() => {
                 self.home["navigation_libraries"] = e["libraries"].clone();
                 self.header();
+                self.refresh_library_shortcuts(None);
                 if self.route["kind"] == "children" && self.route["item"]["kind"] == "Library" {
                     self.draw();
                 }
@@ -1090,6 +1098,9 @@ impl Ui {
                 });
             }
             "home_shelves" if e["scope"] == self.account["scope"] => {
+                if self.home["shelves"]["scope"] == e["scope"] {
+                    self.home["shelves"]["poster_width"] = e["poster_width"].clone();
+                }
                 if self.home["shelves"] != e {
                     self.home["shelves"] = e;
                     self.show_home_shelves();
@@ -1219,6 +1230,7 @@ impl Ui {
                         // A surviving search result isn't the page behind the palette.
                         self.generation += 1;
                     }
+                    self.clear_shortcut_context();
                     self.close_panel();
                     if let Some(t) = self.catalogue_error.take() {
                         t.dismiss();

@@ -287,6 +287,15 @@ fn item(row: &Value, library: Option<&str>, scoped_series: Option<&str>) -> Resu
         // A Jellyfin media source name is not an edition tag.
         edition: None,
         title: text(row, "Name")?.into(),
+        library_type: if kind == Kind::Library {
+            match row["CollectionType"].as_str() {
+                Some("movies") => Some(crate::LibraryType::Movies),
+                Some("tvshows") => Some(crate::LibraryType::Shows),
+                _ => None,
+            }
+        } else {
+            None
+        },
         kind,
         library: library.map(str::to_owned),
         series: series.map(str::to_owned),

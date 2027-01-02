@@ -1589,12 +1589,15 @@ impl Player {
                             }
                         }
                         let (name, status) = self.shader();
+                        let requested = self.requested_shader();
                         let shader = if self.state["casting"] == true {
                             "Receiver".into()
+                        } else if requested == Some(Shader::RtxVsr) && !prefs.rtx_vsr_supported() {
+                            "Off".into()
                         } else if matches!(status.as_str(), "Unavailable" | "Failed") {
                             status
                         } else if let Some(preset) =
-                            self.requested_shader().and_then(Shader::anime4k_label)
+                            requested.and_then(Shader::anime4k_label)
                         {
                             format!("{name} {preset}")
                         } else {
@@ -1685,7 +1688,7 @@ impl Player {
                             }
                         }
                     }
-                    Flyout::Defaults => library.defaults(ui, host),
+                    Flyout::Defaults => library.defaults(ui, host, prefs),
                     Flyout::Speed => {
                         ui.heading("Speed");
                         let current = self.state["speed"].as_f64().unwrap_or(1.);
@@ -1730,9 +1733,11 @@ impl Player {
                             ui.label("The receiver handles video scaling.");
                             return;
                         }
-                        let requested = self.requested_shader();
+                        let saved = self.requested_shader();
+                        let requested = saved.map(|shader| prefs.effective_shader(shader));
                         let choice = requested.map(family);
                         let (_, status) = self.shader();
+                        let status = if saved != requested { "Off" } else { &status };
                         let compact = h < 295.;
                         let row = if compact { 25. } else { 34. };
                         ui.spacing_mut().item_spacing = vec2(4., if compact { 2. } else { 5. });
@@ -1741,6 +1746,9 @@ impl Player {
                         ui.label(bold(format!("Video shader · {status}"), 15.));
                         ui.horizontal_wrapped(|ui| {
                             for (value, label) in SHADERS {
+                                if value == Shader::RtxVsr && !prefs.rtx_vsr_supported() {
+                                    continue;
+                                }
                                 let selected = choice == Some(value);
                                 if ui.selectable_label(selected, label).clicked() && !selected {
                                     self.control(host, "shader", json!(value));
@@ -1778,7 +1786,7 @@ impl Player {
                                 self.control(host, "shader", json!(mode));
                             }
                         }
-                        if let Some(error) = video["shader_error"].as_str() {
+                        if saved == requested && let Some(error) = video["shader_error"].as_str() {
                             ui.label(error);
                         }
                     }

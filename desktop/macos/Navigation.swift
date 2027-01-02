@@ -150,6 +150,25 @@ private struct LibraryWindow: View {
                 }
             }
             .environment(\.layout, size)
+            .overlay(alignment: .bottom) {
+                if let hidden = catalog.lastHidden, !catalog.accessDenied {
+                    HStack {
+                        Text("\(hidden.name) · Hidden from sidebar").lineLimit(1)
+                        Button("Undo") {
+                            catalog.showShortcut(hidden, true)
+                            catalog.restoreShortcut = hidden.key
+                        }
+                    }.padding(12).background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.bottom, size.phone ? 90 : 18)
+                        .task(id: hidden.key) {
+                            try? await Task.sleep(for: .seconds(6))
+                            if !Task.isCancelled { catalog.lastHidden = nil }
+                        }
+                }
+            }
+            .sheet(isPresented: Binding(get: { catalog.customizeSidebar && !catalog.accessDenied }, set: { catalog.customizeSidebar = $0 })) {
+                SidebarEditor().environment(catalog)
+            }
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: catalog.drawer)
             .onChange(of: catalog.screen.key) { scrolled = false; host.notice = nil; viewer.playlistPanel = nil }
             .sheet(item: Binding(get: { viewer.playlistPanel }, set: { viewer.playlistPanel = $0 })) { panel in
@@ -269,9 +288,6 @@ private struct Sidebar: View {
     @Environment(\.layout) private var layout
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var hovered: String?
-    @State private var menu: String?
-    @FocusState private var focused: String?
     var body: some View {
         VStack(spacing: 4) {
             HStack {
@@ -281,12 +297,8 @@ private struct Sidebar: View {
                 }
             }.frame(height: 56)
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    let list = catalog.destinations
-                    ForEach(Array(list.enumerated()), id: \.element.key) { index, page in
-                        row(page, index, list.count)
-                    }
-                }.animation(reduced ? nil : .easeInOut(duration: 0.28), value: catalog.home?.libraries.map(\.id))
+                ShortcutRows(indexOnly: false)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.28), value: catalog.home?.libraries.map(\.id))
             }.modifier(ScrollEdges())
             HStack {
                 AccountMenu(style: .sidebar)
@@ -294,43 +306,164 @@ private struct Sidebar: View {
                 if !catalog.accessDenied { Tool("settings", "Settings", tip: host.tip("Settings", "settings")) { catalog.go(.settings) } }
             }.padding(.bottom, 13)
         }.padding(.horizontal, 10)
-            .onChange(of: focused) { catalog.sidebarFocus = focused }
             .background(scheme == .dark ? Color(red: 0.124, green: 0.151, blue: 0.186) : Color(red: 0.91, green: 0.94, blue: 0.96))
     }
+}
 
-    private func row(_ page: Destination, _ index: Int, _ count: Int) -> some View {
+struct ShortcutRows: View {
+    let indexOnly: Bool
+    @Environment(Catalog.self) private var catalog
+    @Environment(Viewer.self) private var viewer
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered: String?
+    @FocusState private var focused: String?
+
+    var body: some View {
+        let list = catalog.destinations
+        VStack(alignment: .leading, spacing: indexOnly ? 12 : 2) {
+            ForEach(Array(list.enumerated()), id: \.element.key) { index, page in
+                if !indexOnly || !Destination.tabs.contains(page) { row(page, index, list) }
+            }
+        }
+        .onChange(of: focused) { _, key in
+            if key != nil { catalog.shortcutInIndex = indexOnly }
+            if catalog.shortcutInIndex == indexOnly { catalog.sidebarFocus = key }
+        }
+        .onChange(of: catalog.restoreShortcut) {
+            guard let key = catalog.restoreShortcut, indexOnly == catalog.shortcutInIndex else { return }
+            focused = key
+            catalog.restoreShortcut = nil
+        }
+    }
+
+    private func row(_ page: Destination, _ index: Int, _ list: [Destination]) -> some View {
         let active = page.key == catalog.screen.key
-        let show = hovered == page.key || menu == page.key || focused == page.key
-        let movable = catalog.canMove(page.key, to: index - 1) || catalog.canMove(page.key, to: index + 1)
+        let show = hovered == page.key || catalog.sidebarMenu == page.key || focused == page.key
         return HStack(spacing: 1) {
             Button { catalog.go(page) } label: {
                 HStack(spacing: 9) {
                     CueIcon(name: page.icon).foregroundStyle(scheme == .dark ? Color(red: 0.46, green: 0.71, blue: 1) : .blue)
-                    Text(page.name).font(.cue(14, active ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.9)
+                    Text(page.name).font(.cue(indexOnly ? 17 : 14, active ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.9)
                     Spacer(minLength: 0)
                 }.padding(.leading, 9).frame(height: 35).contentShape(Rectangle())
-            }.buttonStyle(.plain).focused($focused, equals: page.key).accessibilityAddTraits(active ? .isSelected : [])
-            Button { menu = page.key } label: { CueIcon(name: "handle", size: 17).frame(width: 28, height: 34).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel("Move " + page.name).opacity(show && movable ? 1 : 0)
-                .disabled(!movable)
-                .draggable(page.key)
-                .popover(isPresented: Binding(get: { menu == page.key }, set: { if !$0 { menu = nil } })) {
-                    VStack(alignment: .leading, spacing: 10) { moveOptions(page, index, count) }.padding()
-                }
+            }.buttonStyle(.plain).focusable().focused($focused, equals: page.key).accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityLabel(page.sidebarLabel)
+            if !catalog.accessDenied {
+                Button { catalog.shortcutInIndex = indexOnly; focused = page.key; catalog.sidebarMenu = page.key } label: {
+                    ZStack {
+                        ProviderMarks(page: page).opacity(show ? 0 : 1)
+                        CueIcon(name: page == .home ? "more" : "handle", size: 17).opacity(show ? 1 : 0)
+                    }.frame(minWidth: 28, minHeight: 34).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Options for " + page.sidebarLabel)
+                    .help("Options for " + page.name).focusable(false)
+                    .draggable(page.key)
+            }
         }
         .background(.primary.opacity(active ? 0.14 : show ? 0.065 : 0), in: RoundedRectangle(cornerRadius: 10))
         .onHover { hovering in hovered = hovering ? page.key : nil }
+        .popover(isPresented: Binding(get: { catalog.sidebarMenu == page.key && catalog.shortcutInIndex == indexOnly }, set: {
+            if !$0, catalog.sidebarMenu == page.key { catalog.sidebarMenu = nil; focused = page.key }
+        })) {
+            VStack(alignment: .leading, spacing: 8) { options(page, index, list) }.padding(12)
+                .onExitCommand { catalog.sidebarMenu = nil; focused = page.key }
+        }
         .dropDestination(for: String.self) { keys, _ in
             guard !catalog.accessDenied, let key = keys.first, catalog.canMove(key, to: index) else { return false }
+            catalog.shortcutInIndex = indexOnly
             catalog.move(key, to: index)
             return true
         }
-        .contextMenu { if movable { moveOptions(page, index, count) } }
+        .contextMenu { if !catalog.accessDenied { options(page, index, list) } }
     }
 
-    @ViewBuilder private func moveOptions(_ page: Destination, _ index: Int, _ count: Int) -> some View {
-        Button("Move up") { menu = nil; catalog.move(page.key, to: index - 1) }.disabled(!catalog.canMove(page.key, to: index - 1))
-        Button("Move down") { menu = nil; catalog.move(page.key, to: index + 1) }.disabled(!catalog.canMove(page.key, to: index + 1))
+    @ViewBuilder private func options(_ page: Destination, _ index: Int, _ list: [Destination]) -> some View {
+        if case let .children(item) = page {
+            Button("Library Settings…") {
+                catalog.sidebarMenu = nil
+                catalog.settingsTarget = item.id
+                viewer.showSettings(for: item.id)
+            }
+            if indexOnly && catalog.home?.navigationScope != nil {
+                let pinned = catalog.home?.navigationLibraries?.contains(where: { $0.id == item.id }) == true
+                Button(pinned ? "Unpin from Navigation" : "Pin to Navigation") {
+                    catalog.sidebarMenu = nil
+                    catalog.setLibraryPin(item, pinned: !pinned)
+                }.disabled(catalog.pinningLibrary)
+            }
+        } else if page == .downloads {
+            Button("Download Settings…") {
+                catalog.sidebarMenu = nil
+                catalog.settingsPage = .libraries
+                catalog.settingsTarget = ""
+                catalog.go(.settings)
+            }
+        } else if page == .home {
+            Button("Arrange Home…") { catalog.sidebarMenu = nil; catalog.settingsPage = .home; catalog.go(.settings) }
+        }
+        if page != .home {
+            Button(indexOnly ? "Hide Shortcut" : "Hide from Sidebar") {
+                catalog.sidebarMenu = nil
+                catalog.shortcutInIndex = indexOnly
+                let rows = list.filter { !indexOnly || !Destination.tabs.contains($0) }
+                if let i = rows.firstIndex(of: page) {
+                    catalog.restoreShortcut = i + 1 < rows.count ? rows[i + 1].key : rows.dropLast().last?.key
+                }
+                catalog.showShortcut(page, false)
+                catalog.lastHidden = page
+            }
+            let up = catalog.canMove(page.key, to: index - 1)
+            let down = catalog.canMove(page.key, to: index + 1)
+            if up || down {
+                Divider()
+                Button("Move Up") { catalog.sidebarMenu = nil; catalog.shortcutInIndex = indexOnly; catalog.move(page.key, to: index - 1) }.disabled(!up)
+                Button("Move Down") { catalog.sidebarMenu = nil; catalog.shortcutInIndex = indexOnly; catalog.move(page.key, to: index + 1) }.disabled(!down)
+            }
+        }
+        Divider()
+        Button(indexOnly ? "Customize Shortcuts…" : "Customize Sidebar…") {
+            catalog.sidebarMenu = nil
+            focused = page.key
+            catalog.customizeSidebar = true
+        }
+    }
+}
+
+private struct ProviderMarks: View {
+    let page: Destination
+    var body: some View {
+        if case let .children(item) = page {
+            HStack(spacing: 2) {
+                ForEach(item.sidebarProviders ?? [], id: \.self) { name in
+                    CueIcon(name: name.lowercased(), size: 15)
+                }
+            }.foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SidebarEditor: View {
+    @Environment(Catalog.self) private var catalog
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Customize Sidebar").font(.cue(18, .bold))
+                Spacer()
+                Button("Done") { catalog.customizeSidebar = false }.keyboardShortcut(.defaultAction)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(catalog.allShortcuts.filter { $0 != .home }, id: \.key) { row in
+                        HStack {
+                            Toggle(row.name, isOn: Binding(get: { catalog.isShown(row) }, set: { catalog.showShortcut(row, $0) }))
+                                .accessibilityLabel(row.sidebarLabel)
+                            Spacer()
+                            ProviderMarks(page: row)
+                        }
+                    }
+                }.padding(4)
+            }.frame(maxHeight: 345).modifier(ScrollEdges())
+            Button(catalog.canUndoSidebarReset ? "Undo Reset" : "Reset to Defaults") { catalog.resetSidebar() }
+        }.frame(width: 295).padding(18).onExitCommand { catalog.customizeSidebar = false }
     }
 }
 

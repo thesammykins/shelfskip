@@ -10,6 +10,9 @@ struct Title: Decodable, Hashable, Identifiable {
 
     var id: String
     var library, edition: String?
+    var libraryType: String?
+    var sidebarProviders: [String]?
+    var sidebarServer: String?
     let title: String
     let kind: Kind
     let series, seriesTitle, poster: String?
@@ -71,6 +74,7 @@ struct HomeShelves: Decodable {
     let scope: String
     let rows: [Row]
     let canReset, canUndo: Bool
+    let posterWidth: Int?
 }
 
 struct Home: Decodable {
@@ -214,6 +218,20 @@ enum Destination: Hashable {
     static let playlists = Self.titles("playlists", "Playlists")
     static let tabs: [Self] = [.home, .library, .downloads, .live, .search("")]
 
+    var sidebarGroup: Int {
+        switch self {
+        case .home: 0
+        case .children: 2
+        case .favorites, .collections, .playlists: 3
+        default: 1
+        }
+    }
+
+    var sidebarLabel: String {
+        guard case let .children(item) = self else { return name }
+        return ([name] + (item.sidebarProviders ?? []) + [item.sidebarServer].compactMap { $0 }).joined(separator: ", ")
+    }
+
     var name: String {
         switch self {
         case .home: "Home"
@@ -319,7 +337,18 @@ struct Query: Hashable {
     private let orderKey: String
     private let sortPrefix: String
     private var order: [String]
+    private var hidden: Set<String>
+    var customizeSidebar = false
+    var sidebarMenu: String?
+    var shortcutInIndex = false
+    var restoreShortcut: String?
+    var settingsTarget: String?
+    var lastHidden: Destination?
+    private var beforeReset: (order: [String], hidden: Set<String>, watchlist: Bool)?
+    var canUndoSidebarReset: Bool { beforeReset != nil }
     var home: Home?
+    var featuredSelection: String?
+    var featured: Title? { home?.featured.first { $0.id == featuredSelection } ?? home?.featured.first }
     private(set) var pinningLibrary = false
     private(set) var shelves: HomeShelves?
     private(set) var editingShelves = false
@@ -403,16 +432,52 @@ struct Query: Hashable {
         guard case let .details(item) = screen else { return nil }
         return details[item.id]
     }
-    var destinations: [Destination] {
+    var allShortcuts: [Destination] {
         if accessDenied { return [.home, .downloads] }
         let pinned = home?.navigationLibraries?.map(Destination.children) ?? []
-        let fixed: [Destination] = [.home] + pinned + [.library]
-        let list: [Destination] = ([.resume] + (host.showWatchlist ? [.watchlist] : []) + [.downloads, .live, .together])
-            + (home?.libraries.map(Destination.children) ?? []) + [.favorites, .collections, .playlists]
-        let fixedKeys = Set(fixed.map(\.key))
-        let available = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = fixedKeys
-        return fixed + (order.compactMap { available[$0] } + list).filter { seen.insert($0.key).inserted }
+        var seen = Set<String>()
+        func ordered(_ rows: [Destination]) -> [Destination] {
+            rows.filter { seen.insert($0.key).inserted }.sorted {
+                (order.firstIndex(of: $0.key) ?? .max) < (order.firstIndex(of: $1.key) ?? .max)
+            }
+        }
+        return [.home] + ordered(pinned) + ordered([.library, .resume, .watchlist, .downloads, .live, .together])
+            + ordered(home?.libraries.map(Destination.children) ?? []) + ordered([.favorites, .collections, .playlists])
+    }
+
+    var destinations: [Destination] { allShortcuts.filter(isShown) }
+
+    func isShown(_ page: Destination) -> Bool {
+        if accessDenied || page == .home { return true }
+        return page == .watchlist ? host.showWatchlist : !hidden.contains(page.key)
+    }
+
+    func showShortcut(_ page: Destination, _ shown: Bool) {
+        guard !accessDenied, page != .home else { return }
+        beforeReset = nil
+        lastHidden = nil
+        if page == .watchlist { host.showWatchlist = shown }
+        else if shown { hidden.remove(page.key) }
+        else { hidden.insert(page.key) }
+        host.defaults.set(Array(hidden), forKey: orderKey + ".hidden")
+    }
+
+    func resetSidebar() {
+        guard !accessDenied else { return }
+        lastHidden = nil
+        if let backup = beforeReset {
+            order = backup.order
+            hidden = backup.hidden
+            host.showWatchlist = backup.watchlist
+            beforeReset = nil
+        } else {
+            beforeReset = (order, hidden, host.showWatchlist)
+            order = []
+            hidden = []
+            host.showWatchlist = false
+        }
+        host.defaults.set(order, forKey: orderKey)
+        host.defaults.set(Array(hidden), forKey: orderKey + ".hidden")
     }
 
     init(_ host: Host, scope: String, accessDenied: Bool, homeRequest: Int? = nil) {
@@ -423,13 +488,14 @@ struct Query: Hashable {
         orderKey = key
         sortPrefix = "sort.\(scope)."
         order = host.defaults.stringArray(forKey: key) ?? []
+        hidden = Set(host.defaults.stringArray(forKey: key + ".hidden") ?? [])
     }
 
     func canMove(_ key: String, to index: Int) -> Bool {
-        let keys = destinations.map(\.key)
-        let fixedCount = 2 + (home?.navigationLibraries?.count ?? 0)
-        guard let old = keys.firstIndex(of: key) else { return false }
-        return old >= fixedCount && keys.indices.contains(index) && index >= fixedCount && old != index
+        let rows = destinations
+        guard !accessDenied, let old = rows.firstIndex(where: { $0.key == key }), old != index,
+              rows.indices.contains(index), rows[old] != .home else { return false }
+        return rows[min(old, index)...max(old, index)].allSatisfy { $0.sidebarGroup == rows[old].sidebarGroup }
     }
 
     func awaitReplacement(_ id: Int, for query: Query) -> Bool {
@@ -451,11 +517,14 @@ struct Query: Hashable {
     func replacingCurrent(_ id: Int) -> Bool { request == id && paletteRequest != id }
 
     func move(_ key: String, to index: Int) {
-        var keys = destinations.map(\.key)
-        guard canMove(key, to: index), let old = keys.firstIndex(of: key) else { return }
-        keys.insert(keys.remove(at: old), at: index)
-        order = keys
-        host.defaults.set(keys, forKey: orderKey)
+        var visible = destinations.map(\.key)
+        guard canMove(key, to: index), let old = visible.firstIndex(of: key) else { return }
+        let current = Set(visible)
+        visible.insert(visible.remove(at: old), at: index)
+        var moved = visible.makeIterator()
+        order = allShortcuts.map { current.contains($0.key) ? moved.next()! : $0.key }
+        host.defaults.set(order, forKey: orderKey)
+        restoreShortcut = key
     }
 
     func setLibraryPin(_ item: Title, pinned: Bool) {
@@ -729,8 +798,11 @@ struct Query: Hashable {
     func shelvesFailed() { editingShelves = false }
 
     func receiveShelves(_ message: Message) throws {
-        guard !accessDenied, editingShelves, let shelves, message["scope"] as? String == shelves.scope else { return }
-        self.shelves = try decode(message)
+        guard !accessDenied, let shelves, message["scope"] as? String == shelves.scope else { return }
+        let next: HomeShelves = try decode(message)
+        guard editingShelves || next.posterWidth != shelves.posterWidth else { return }
+        self.shelves = next
+        guard editingShelves else { return }
         editingShelves = false
         // Home is the only foreground catalogue read that can be replaced here.
         // Other screens will fetch the new arrangement when Home is opened.

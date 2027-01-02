@@ -293,10 +293,10 @@ impl Library {
         host: &mut Host,
         item: &Value,
         r: Rect,
-        shape: (bool, bool),
+        shape: (bool, bool, bool),
         edge: Option<bool>,
     ) -> Option<Response> {
-        let (wide, row) = shape;
+        let (wide, row, home_poster) = shape;
         // Keep cards in the focus and accessibility order even when their art is clipped.
         let id = ui.auto_id_with(("card", string(&item["id"])));
         ui.skip_ahead_auto_ids(1);
@@ -331,7 +331,7 @@ impl Library {
             item
         };
         if visible {
-            self.photos.paint_card(ui, host, art, img, wide || row, Some(id));
+            self.photos.paint_card(ui, host, art, img, wide || row, Some(id), home_poster);
             if let Some(right) = edge {
                 edges::strip(ui, img, 0, right);
             }
@@ -492,20 +492,23 @@ impl Library {
         wide: bool,
         list: bool,
         shelf: Option<(&str, &str)>,
+        poster_width: Option<f32>,
     ) {
         let width = ui.available_width();
-        let count = if list {
+        let count = if let Some(w) = poster_width {
+            ((width + 15.) / (w + 15.)).floor().max(1.) as usize
+        } else if list {
             1
         } else {
             ((width + 15.) / if wide { 244. } else { 163. })
                 .round()
                 .max(2.) as usize
         };
-        let w = (width + 15.) / count as f32 - 15.;
+        let w = poster_width.unwrap_or_else(|| (width + 15.) / count as f32 - 15.);
         let h = if list {
             74.
         } else {
-            w * if wide { 0.5625 } else { 1.5 } + 49.
+            w * if wide { 0.5625 } else if poster_width.is_some() { 1.6 } else { 1.5 } + 49.
         };
         let mut start = 0;
         let loading = self.page.data.is_null() && self.pending;
@@ -617,7 +620,7 @@ impl Library {
                     host,
                     items.get(i).unwrap_or(&Value::Null),
                     r,
-                    (wide, list),
+                    (wide, list, poster_width.is_some()),
                     if shelf.is_none() || list {
                         None
                     } else if i == start && start > 0 {
@@ -764,7 +767,7 @@ impl Library {
             }
             for item in array(&row["items"]) {
                 let (_, rect) = next.allocate_space(vec2(260., 173.));
-                self.card(&mut next, host, item, rect, (true, false), None);
+                self.card(&mut next, host, item, rect, (true, false, false), None);
                 next.add_space(14.);
             }
             ui.advance_cursor_after_rect(shelves.min_rect().union(next.min_rect()));
@@ -1026,6 +1029,7 @@ impl Library {
                 fg(ui),
             );
         }
+        let poster_width = self.home_poster_size(ui, host);
         for shelf in array(&data["rows"]) {
             let key = string(&shelf["id"]);
             if column && key == "next_up" {
@@ -1048,15 +1052,15 @@ impl Library {
             }
             let items = array(&shelf["items"]);
             if !items.is_empty() {
+                let wide = shelf["wide"].as_bool().unwrap_or(matches!(key, "resume" | "next_up"));
                 self.cards(
                     ui,
                     host,
                     items,
-                    shelf["wide"]
-                        .as_bool()
-                        .unwrap_or(matches!(key, "resume" | "next_up")),
+                    wide,
                     false,
                     Some((key, label)),
+                    (!wide).then_some(poster_width),
                 );
             }
         }
@@ -1069,6 +1073,7 @@ impl Library {
                 false,
                 false,
                 Some(("watchlist", "Watchlist")),
+                Some(poster_width),
             );
         }
     }
@@ -1097,6 +1102,12 @@ impl Library {
                 self.page.filters.clone(),
             );
             ui.horizontal_wrapped(|ui| {
+                if self.page.item["kind"] == "Season" && !data.is_null() {
+                    let episodes: Vec<_> = array(&data["items"]).iter()
+                        .filter(|v| v["kind"] == "Episode")
+                        .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect();
+                    self.season_together.show(ui, host, self.page.id(), &episodes, None);
+                }
                 let order = SORT[self.page.order].1;
                 let viewport = ui.ctx().screen_rect();
                 let y = ui.next_widget_position().y;
@@ -1402,6 +1413,7 @@ impl Library {
                 matches!(self.page.kind.as_str(), "resume" | "next_up" | "episodes"),
                 // Only a library has a View button, so only a library can be a list.
                 library && prefs.list,
+                None,
                 None,
             );
         }

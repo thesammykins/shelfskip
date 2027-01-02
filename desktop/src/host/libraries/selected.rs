@@ -657,7 +657,7 @@ impl Sources {
                 ensure!(
                     !std::iter::once(&*primary)
                         .chain(self.additional())
-                        .any(|v| v.player.syncing || v.player.session.party().is_some()),
+                        .any(|v| v.player.in_group()),
                     "Leave the party before switching servers."
                 );
                 self.active(primary).dispatch("stop", &Value::Null)?;
@@ -676,7 +676,7 @@ impl Sources {
         }
         if play && let Some(old) = self.selected.playing.take() {
             let player = &mut self.selected.lanes[old].viewer;
-            if player.player.session.party().is_some() {
+            if player.player.in_group() {
                 self.selected.playing = Some(old);
                 anyhow::bail!("Leave the party before switching servers.");
             }

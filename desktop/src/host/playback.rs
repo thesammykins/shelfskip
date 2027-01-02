@@ -19,6 +19,7 @@ pub(super) struct Player {
     pub receivers: Vec<cast::Receiver>,
     pub direct: bool,
     pub syncing: bool,
+    pub season_party_pending: bool,
     ticket: Option<u64>,
     epoch: Instant,
     next_status: Instant,
@@ -49,6 +50,7 @@ impl Player {
             receivers: vec![],
             direct: false,
             syncing: false,
+            season_party_pending: false,
             ticket: None,
             epoch: Instant::now(),
             next_status: Instant::now(),
@@ -59,6 +61,51 @@ impl Player {
 
     pub fn rebound(&mut self) {
         self.hold.rebound();
+    }
+
+    pub(super) fn in_group(&self) -> bool {
+        self.season_party_pending || self.syncing || self.session.party().is_some()
+    }
+
+    fn party_command(m: &Value, start: Option<crate::session::Start>) -> Result<Command> {
+        let invite = m["invite"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let direct = m["direct"] == true
+            || invite
+                .as_deref()
+                .is_some_and(|s| s.starts_with("shelfskip:"));
+        Ok(Command::Party {
+            endpoint: if direct {
+                None
+            } else {
+                Some(field(m, "endpoint")?.trim().into())
+            },
+            start: if invite.is_none() { start } else { None },
+            invite,
+        })
+    }
+
+    pub(super) fn season_party(&mut self, m: &Value, start: crate::session::Start) -> Result<()> {
+        self.session.send(Self::party_command(m, Some(start))?);
+        self.season_party_pending = true;
+        Ok(())
+    }
+
+    pub(super) fn season_sync(&mut self, m: &Value, start: crate::session::Start) -> Result<()> {
+        if m["name"] == "create" {
+            let name = field(m, "value")?.to_owned();
+            self.session.send(Command::Group(
+                syncplay::Action::Create(name),
+                Some(start.id),
+            ));
+            self.syncing = true;
+        } else {
+            self.dispatch("sync", m)?;
+        }
+        Ok(())
     }
 
     pub fn dispatch(&mut self, action: &str, m: &Value) -> Result<Option<Value>> {
@@ -157,30 +204,22 @@ impl Player {
                 };
                 Command::Control(ticket()?, control)
             }
-            "sync" => Command::Group(match field(m, "name")? {
-                "list" => syncplay::Action::List,
-                "create" => syncplay::Action::Create(field(m, "value")?.to_owned()),
-                "join" => syncplay::Action::Join(field(m, "value")?.to_owned()),
-                "leave" => syncplay::Action::Leave,
-                "next" => syncplay::Action::Next,
-                _ => bail!("Unknown SyncPlay action"),
-            }),
-            "party" => {
-                let invite = m["invite"].as_str().map(str::trim).map(str::to_owned);
-                let direct = m["direct"] == true
-                    || invite
-                        .as_deref()
-                        .is_some_and(|s| s.starts_with("shelfskip:"));
-                Command::Party {
-                    endpoint: if direct {
-                        None
-                    } else {
-                        Some(field(m, "endpoint")?.into())
-                    },
-                    invite,
-                }
+            "sync" => Command::Group(
+                match field(m, "name")? {
+                    "list" => syncplay::Action::List,
+                    "create" => syncplay::Action::Create(field(m, "value")?.to_owned()),
+                    "join" => syncplay::Action::Join(field(m, "value")?.to_owned()),
+                    "leave" => syncplay::Action::Leave,
+                    "next" => syncplay::Action::Next,
+                    _ => bail!("Unknown SyncPlay action"),
+                },
+                None,
+            ),
+            "party" => Self::party_command(m, None)?,
+            "leave_party" => {
+                self.season_party_pending = false;
+                Command::LeaveParty
             }
-            "leave_party" => Command::LeaveParty,
             "party_action" => Command::PartyAction(
                 i32::try_from(m["sequence"].as_i64().context("Missing room state")?)?,
                 match field(m, "name")? {
@@ -197,7 +236,7 @@ impl Player {
         };
         if matches!(
             cmd,
-            Command::Group(syncplay::Action::Join(_) | syncplay::Action::Create(_))
+            Command::Group(syncplay::Action::Join(_) | syncplay::Action::Create(_), _)
         ) {
             self.syncing = true;
         }
@@ -258,7 +297,10 @@ impl Player {
                 }
                 Update::Saved(id) => json!({"event":"saved","id":id}),
                 Update::Pending(id) => json!({"event":"pending","id":id}),
-                Update::Error(msg) => error("playback", &Value::Null, anyhow::Error::msg(msg)),
+                Update::Error(msg) => {
+                    self.season_party_pending = false;
+                    error("playback", &Value::Null, anyhow::Error::msg(msg))
+                }
                 Update::Notice(msg) => {
                     json!({"event":"error","action":"playback","message":msg,"brief":true})
                 }
@@ -296,6 +338,9 @@ impl Player {
             }
             json!({"event":"party","active":true,"host":p.host,"invite":p.invite,"timeline":timeline})
         });
+        if party.is_some() {
+            self.season_party_pending = false;
+        }
         if self.last_party != party {
             self.last_party = party.clone();
             return Some(party.unwrap_or_else(

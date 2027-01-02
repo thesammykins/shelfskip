@@ -12,7 +12,9 @@ enum VideoShader: String, CaseIterable {
     case art16 = "ArtCnnC4F16", art32 = "ArtCnnC4F32"
 
     static func family(for choice: String) -> String {
-        AnimePreset.all.contains { $0.id == choice } ? anime.rawValue : choice
+        // A profile moved from Windows can still carry this choice. Do not rewrite it.
+        if choice == "RtxVsr" { return original.rawValue }
+        return AnimePreset.all.contains { $0.id == choice } ? anime.rawValue : choice
     }
 
     var name: String {
@@ -119,7 +121,7 @@ struct UpNext: Decodable {
 
 enum PlayerPanel: String {
     case audio = "Audio", subtitles = "Subtitles", settings = "Playback", cast = "Cast", party = "Watch Together"
-    case library = "Library defaults", shortcuts = "Keyboard shortcuts"
+    case library = "Library defaults", shortcuts = "Keyboard shortcuts", tracks = "Audio and Subtitles"
 }
 
 /// A held action, by its ID in the shared list.

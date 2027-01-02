@@ -42,7 +42,11 @@ struct Slot {
     shown: u32,
 }
 fn paint(pic: &gtk::Picture, texture: &gdk::Texture) {
-    pic.set_paintable(Some(texture));
+    if pic.content_fit() == gtk::ContentFit::Fill {
+        pic.set_paintable(Some(&super::home_settings::TopCrop::new(texture)));
+    } else {
+        pic.set_paintable(Some(texture));
+    }
     if let Some(frame) = pic.parent().and_downcast::<gtk::AspectFrame>() {
         frame.set_ratio(texture.width() as f32 / texture.height() as f32);
     }
@@ -77,6 +81,31 @@ impl Art {
         base.set_size_request(w, h);
         layer.set_child(Some(&base));
         layer.add_overlay(&self.artwork(id, revision, wide, preload, None));
+        layer
+    }
+
+    pub(super) fn home_poster(&mut self, id: &str, revision: &str, scale: &gtk::Adjustment) -> gtk::Overlay {
+        let layer = gtk::Overlay::new();
+        layer.set_overflow(gtk::Overflow::Hidden);
+        layer.add_css_class("media");
+        let base = col(0);
+        let resize = |base: &gtk::Box, value: f64| {
+            let width = (108. + ((value - 108.) / 4.).round() * 4.) as i32;
+            base.set_size_request(width, (width * 8 + 2) / 5);
+        };
+        resize(&base, scale.value());
+        scale.connect_closure("value-changed", false, glib::closure_local!(
+            #[watch]
+            base,
+            move |scale: gtk::Adjustment| resize(&base, scale.value())
+        ));
+        layer.set_child(Some(&base));
+        layer.add_overlay(&self.artwork(id, revision, false, false, None));
+        let stack = layer.last_child().and_downcast::<gtk::Stack>().unwrap();
+        if let Some(pic) = stack.child_by_name("art").and_downcast::<gtk::Picture>() {
+            pic.set_content_fit(gtk::ContentFit::Fill);
+            if let Some(texture) = pic.paintable().and_downcast::<gdk::Texture>() { paint(&pic, &texture); }
+        }
         layer
     }
     pub(super) fn guide(&mut self, id: &str) -> gtk::Stack {
@@ -642,7 +671,7 @@ impl Ui {
                 p.add_css_class("hero");
                 page.append(&p);
                 for wide in [true, false] {
-                    self.shelf(&page, "", "", wide, &[const { Value::Null }; 6]);
+                    self.shelf(&page, "", "", wide, &[const { Value::Null }; 6], None);
                 }
             } else if self.route["action"] == "page" {
                 self.grid(&page, &d);
@@ -657,6 +686,8 @@ impl Ui {
         } else {
             match s(&self.route["action"]) {
                 "home" => {
+                    let slider = self.home_poster_size();
+                    let scale = slider.adjustment();
                     let mut pool = vec![];
                     for key in ["resume", "next_up", "recent"] {
                         for item in list(&d[key]) {
@@ -672,6 +703,7 @@ impl Ui {
                     } else {
                         page.append(&text("No titles yet", "heading"));
                     }
+                    page.append(&slider);
                     for shelf in list(&d["rows"]) {
                         let key = s(&shelf["id"]);
                         let label = s(&shelf["title"]);
@@ -709,6 +741,7 @@ impl Ui {
                                     .as_bool()
                                     .unwrap_or(matches!(key, "resume" | "next_up")),
                                 items,
+                                Some(&scale),
                             );
                         }
                     }
@@ -719,6 +752,7 @@ impl Ui {
                             "Watchlist",
                             false,
                             list(&d["watchlist"]),
+                            Some(&scale),
                         );
                     }
                     self.launch.populate(&mut self.art, &d);
@@ -753,7 +787,7 @@ impl Ui {
             self.restore = 0.
         }
     }
-    fn shelf(&mut self, page: &gtk::Box, key: &str, label: &str, wide: bool, items: &[Value]) {
+    fn shelf(&mut self, page: &gtk::Box, key: &str, label: &str, wide: bool, items: &[Value], scale: Option<&gtk::Adjustment>) {
         let h = heading("");
         if key.is_empty() {
             let line = row(0);
@@ -769,7 +803,7 @@ impl Ui {
         }
         let r = row(16);
         for item in items.iter().take(if key.starts_with("view.") { 20 } else { 18 }) {
-            let card = self.tile(item, wide);
+            let card = self.tile_with_scale(item, wide, scale);
             let motion = gtk::EventControllerMotion::new();
             let bus = self.bus.clone();
             let page = self.generation;
@@ -825,10 +859,15 @@ impl Ui {
         self.carousel = Some(carousel);
     }
     fn tile(&mut self, item: &Value, wide: bool) -> gtk::Button {
+        self.tile_with_scale(item, wide, None)
+    }
+
+    fn tile_with_scale(&mut self, item: &Value, wide: bool, scale: Option<&gtk::Adjustment>) -> gtk::Button {
         let w = tile_width(&self.win, wide);
         let b = self.bus.btn("", "", "flat tile", open(item));
         let body = col(5);
-        body.set_width_request(w);
+        let scale = scale.filter(|_| !wide);
+        if scale.is_none() { body.set_width_request(w); }
         let hidden = item["spoilers_hidden"] == true;
         let poster = if hidden {
             &item["series"]
@@ -839,9 +878,7 @@ impl Ui {
                 .filter(|x| x.is_string())
                 .unwrap_or(&item["id"])
         };
-        let img = self.art.image(
-            s(poster),
-            if hidden {
+        let revision = if hidden {
                 ""
             } else {
                 s(&item[if wide {
@@ -849,12 +886,12 @@ impl Ui {
                 } else {
                     "poster_revision"
                 }])
-            },
-            wide,
-            w,
-            if wide { w * 9 / 16 } else { w * 3 / 2 },
-            false,
-        );
+            };
+        let img = if let Some(scale) = scale {
+            self.art.home_poster(s(poster), revision, scale)
+        } else {
+            self.art.image(s(poster), revision, wide, w, if wide { w * 9 / 16 } else { w * 3 / 2 }, false)
+        };
         let mut t = title(item);
         let total = n(&item["total_episodes"]);
         if let Some(left) = item["unwatched_episodes"].as_u64().filter(|&n| n > 0) {
@@ -1396,6 +1433,20 @@ impl Ui {
             _ => s(&m["title"]),
         };
         let h = heading(label);
+        self.season_together = None;
+        if kind == "libraries" {
+            let customize = self.shortcut_customize_button("library");
+            self.shortcuts.customize = customize.downgrade();
+            h.append(&customize);
+        } else if kind == "children" && m["item"]["kind"] == "Season" && !d.is_null() {
+            let ids: Vec<_> = list(&d["items"]).iter().filter(|v| v["kind"] == "Episode")
+                .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect();
+            let together = super::panels::SeasonTogether::new(&self.bus, s(&m["id"]), &ids, None);
+            together.receive(&self.party);
+            together.receive(&json!({"event":"group", "group":self.group}));
+            h.append(together.button());
+            self.season_together = Some(together);
+        }
         page.append(&h);
         let groups = list(&d["groups"]);
         for (kind, label, icon) in [
@@ -1460,16 +1511,12 @@ impl Ui {
             list(&d["items"])
         };
         if kind == "libraries" {
-            for item in items {
-                let b = self
-                    .bus
-                    .btn(s(&item["title"]), "library", "provider", open(item));
-                b.set_sensitive(!item.is_null());
-                page.append(&b)
-            }
-            for (name, icon, m) in self.destinations().into_iter().take(6) {
-                page.append(&self.bus.btn(name, icon, "flat", m))
-            }
+            let shortcuts = col(4);
+            shortcuts.set_halign(Align::Start);
+            shortcuts.add_css_class("library-shortcuts");
+            page.append(&shortcuts);
+            self.shortcuts.list = shortcuts.downgrade();
+            self.refresh_library_shortcuts(None);
             return;
         }
         let library = m["item"]["kind"] == "Library";

@@ -17,6 +17,7 @@ thread_local! {
     // egui exposes only the final modifier state for a frame. Remember a
     // chord even if both edges arrived between two paints.
     static INTERRUPTED: Cell<bool> = const { Cell::new(false) };
+    static MENU_KEY: Cell<bool> = const { Cell::new(false) };
     static MINIMIZED: Cell<bool> = const { Cell::new(false) };
     static PLAYING: Cell<bool> = const { Cell::new(false) };
     // Width over height of the picture-in-picture video.
@@ -38,6 +39,15 @@ unsafe extern "system" fn frame(
     unsafe {
         if msg == WM_SETTINGCHANGE {
             crate::edges::settings_changed();
+        }
+        // egui 0.32 does not expose the Windows Context Menu key.
+        if msg == WM_KEYDOWN
+            && wp == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_APPS as usize
+            && lp & (1 << 30) == 0
+        {
+            MENU_KEY.set(true);
+        } else if msg == WM_KILLFOCUS {
+            MENU_KEY.set(false);
         }
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(frame), id);
@@ -345,6 +355,10 @@ impl Placement {
 
 pub fn key_down(key: u8) -> bool {
     unsafe { GetAsyncKeyState(key.into()) < 0 }
+}
+
+pub fn take_menu_key() -> bool {
+    MENU_KEY.replace(false)
 }
 
 pub fn hold_interrupted() -> bool {

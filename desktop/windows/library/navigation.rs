@@ -1,7 +1,8 @@
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shelfskip_core::atomic_write;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -20,10 +21,46 @@ pub(super) const SORT: [(&str, &str); 12] = [
     ("LastWatched:ascending", "Last watched ↑"),
 ];
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub(super) struct Sidebar {
+    pub(super) order: Vec<String>,
+    hidden: BTreeSet<String>,
+}
+
+impl Sidebar {
+    pub(super) fn group(id: &str) -> u8 {
+        match id {
+            "home" => 0,
+            "resume" | "watchlist" | "downloads" | "live" | "together" => 1,
+            id if id.starts_with("lib:") => 2,
+            _ => 3,
+        }
+    }
+
+    pub(super) fn rank(&self, id: &str) -> (u8, usize) {
+        (
+            Self::group(id),
+            self.order
+                .iter()
+                .position(|key| key == id)
+                .unwrap_or(usize::MAX),
+        )
+    }
+
+    pub(super) fn shown(&self, id: &str, watchlist: bool) -> bool {
+        match id {
+            "home" => true,
+            "watchlist" => watchlist,
+            _ => !self.hidden.contains(id),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Navigation {
     file: PathBuf,
-    pub(super) order: Vec<String>,
+    pub(super) sidebar: Sidebar,
     sorts: BTreeMap<String, Value>,
     pub(super) denied: bool,
     pub(super) replacement: Option<u64>,
@@ -41,18 +78,24 @@ impl Navigation {
                 .take(100)
                 .collect::<String>()
         ));
-        let order = std::fs::read(&file)
+        let sidebar = std::fs::read(file.with_extension("sidebar.json"))
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default();
-        // Keep the existing sidebar file readable by older builds.
+            .unwrap_or_else(|| Sidebar {
+                // Import the original order on the first customization. Do not rewrite it.
+                order: std::fs::read(&file)
+                    .ok()
+                    .and_then(|v| serde_json::from_slice(&v).ok())
+                    .unwrap_or_default(),
+                ..Sidebar::default()
+            });
         let sorts = std::fs::read(file.with_extension("sorts.json"))
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
         Self {
             file,
-            order,
+            sidebar,
             sorts,
             denied: viewer["denied"] == true,
             replacement: None,
@@ -94,9 +137,74 @@ impl Navigation {
         !self.denied
     }
 
-    pub(super) fn reorder(&mut self, order: Vec<String>) {
-        self.order = order;
-        let _ = atomic_write(&self.file, &serde_json::to_vec(&self.order).unwrap());
+    pub(super) fn set_sidebar(&mut self, sidebar: Sidebar) {
+        self.sidebar = sidebar;
+        let _ = atomic_write(
+            &self.file.with_extension("sidebar.json"),
+            &serde_json::to_vec(&self.sidebar).unwrap(),
+        );
+    }
+
+    pub(super) fn set_shown(&mut self, id: &str, shown: bool) {
+        if matches!(id, "home" | "watchlist") {
+            return;
+        }
+        let mut sidebar = self.sidebar.clone();
+        if shown {
+            sidebar.hidden.remove(id);
+        } else {
+            sidebar.hidden.insert(id.to_owned());
+        }
+        if sidebar != self.sidebar {
+            self.set_sidebar(sidebar);
+        }
+    }
+
+    pub(super) fn move_shortcut(
+        &mut self,
+        ids: &[&str],
+        id: &str,
+        target: &str,
+        watchlist: bool,
+    ) -> bool {
+        let group = Sidebar::group(id);
+        if group == 0 || group != Sidebar::group(target) || id == target {
+            return false;
+        }
+        let mut sidebar = self.sidebar.clone();
+        // Reorder just the visible members, leaving hidden shortcuts and IDs
+        // absent from this server response where they were.
+        let mut order: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+        for (index, key) in sidebar.order.iter().enumerate() {
+            if !ids.contains(&key.as_str()) {
+                order.insert(index.min(order.len()), key.clone());
+            }
+        }
+        let slots: Vec<_> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| {
+                Sidebar::group(key) == group
+                    && ids.contains(&key.as_str())
+                    && sidebar.shown(key, watchlist)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let mut keys: Vec<_> = slots.iter().map(|&index| order[index].clone()).collect();
+        let (Some(from), Some(to)) = (
+            keys.iter().position(|key| key == id),
+            keys.iter().position(|key| key == target),
+        ) else {
+            return false;
+        };
+        let key = keys.remove(from);
+        keys.insert(to, key);
+        for (slot, key) in slots.into_iter().zip(keys) {
+            order[slot] = key;
+        }
+        sidebar.order = order;
+        self.set_sidebar(sidebar);
+        true
     }
 
     pub(super) fn sort(&self, library: &str) -> usize {

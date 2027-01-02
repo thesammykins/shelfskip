@@ -2,6 +2,205 @@ use super::*;
 use eframe::egui::accesskit::{HasPopup, Live, Role};
 use shelfskip_core::profiles::Shader;
 
+#[derive(Default)]
+pub(super) struct SeasonTogether {
+    ticket: Option<String>,
+    sources: Vec<Value>,
+    source: usize,
+    form: Option<&'static str>,
+    endpoint: String,
+    invite: String,
+    name: String,
+    error: Option<String>,
+    busy: bool,
+    party: Value,
+    group: Value,
+}
+
+impl SeasonTogether {
+    pub(super) fn is_open(&self) -> bool {
+        self.ticket.is_some()
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        host: &mut Host,
+        season: &str,
+        episodes: &[String],
+        copy: Option<&str>,
+    ) {
+        use eframe::egui::{Key, Modifiers, Popup, PopupCloseBehavior};
+        let anchor = ui.button("Watch Together");
+        if anchor.clicked() && self.ticket.is_none() {
+            static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let ticket = TICKETS
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_string();
+            host.send(json!({"action":"season_together_open","ticket":ticket,"season":season,"episodes":episodes,"copy":copy}));
+            self.ticket = Some(ticket);
+        }
+        let Some(ticket) = self.ticket.clone() else {
+            return;
+        };
+        let mut open = true;
+        let picking = Popup::is_any_open(ui.ctx());
+        // Popup also dismisses on an outside click. Consume Escape first so a form can back out in place.
+        if !picking && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.form.is_some() && !self.busy {
+                self.form = None;
+            } else {
+                open = false;
+            }
+        }
+        let mut close = false;
+        let mut command = None;
+        let mut active_command = None;
+        let max_height = (ui.ctx().screen_rect().height() - 130.).max(100.);
+        let dismissal = if picking { PopupCloseBehavior::IgnoreClicks } else { PopupCloseBehavior::CloseOnClickOutside };
+        Popup::from_response(&anchor).open_bool(&mut open).close_behavior(dismissal).show(|ui| {
+            ui.set_width(310.);
+            ui.set_max_height(max_height);
+            eframe::egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Watch Together");
+                close = ui.button("×").on_hover_text("Close Watch Together").clicked();
+            });
+            if let Some(error) = &self.error { ui.label(error); }
+            if self.party["active"] == true {
+                let room = &self.party["timeline"];
+                if room.is_null() { ui.label("Connecting to party…"); }
+                else { ui.label(format!("{} of {} ready", number(&room["ready"]), number(&room["seats"]))); }
+                if self.party["host"] == true {
+                    if let Some(invite) = self.party["invite"].as_str() && ui.button("Copy invite").clicked() {
+                        ui.ctx().copy_text(invite.to_owned());
+                    }
+                    if !room["item"].is_null() {
+                        let (label, name) = if room["requested"] == true { ("Pause", "pause") } else { ("Play together", "play") };
+                        if ui.button(label).clicked() { active_command = Some(json!({"action":"party_action","name":name,"sequence":room["sequence"]})); }
+                    }
+                } else if room["request"] == "Pending" { ui.label("Asked to pause"); }
+                else if room["requested"] == true && ui.button("Ask to pause").clicked() {
+                    active_command = Some(json!({"action":"party_action","name":"request","sequence":room["sequence"]}));
+                }
+                if ui.button("Leave party").clicked() { active_command = Some(json!({"action":"leave_party"})); close = true; }
+                return;
+            }
+            if let Some(name) = self.group["name"].as_str() {
+                ui.label(name);
+                if ui.button("Leave SyncPlay").clicked() { active_command = Some(json!({"action":"sync","name":"leave"})); close = true; }
+                return;
+            }
+            let Some(source) = self.sources.get(self.source) else {
+                if self.error.is_none() { ui.spinner(); }
+                return;
+            };
+            let jellyfin = source["provider"] == "Jellyfin";
+            if let Some(show) = source["episode"]["series_name"].as_str() { ui.strong(show); }
+            let ep = &source["episode"];
+            let name = string(&ep["name"]);
+            if let (Some(season), Some(episode)) = (ep["season"].as_u64(), ep["episode"].as_u64()) {
+                ui.label(format!("S{season:02} E{episode:02} · {name}"));
+            } else { ui.label(name); }
+            let label = |source: &Value| format!("{} · {}", string(&source["provider"]), string(&source["server"]));
+            if self.sources.len() > 1 {
+                ui.add_enabled_ui(!self.busy && self.form.is_none(), |ui| {
+                    eframe::egui::ComboBox::from_label("Play from").selected_text(label(source)).show_ui(ui, |ui| {
+                        for (i, source) in self.sources.iter().enumerate() {
+                            ui.selectable_value(&mut self.source, i, label(source));
+                        }
+                    });
+                });
+            } else { ui.label(format!("Play from: {}", label(source))); }
+            ui.add_enabled_ui(!self.busy, |ui| match self.form {
+                None => {
+                    if ui.button("Host directly").clicked() { command = Some(json!({"action":"party","direct":true})); }
+                    if ui.button("Host a party").clicked() { self.form = Some("host"); }
+                    if ui.button("Join a party").clicked() { self.form = Some("guest"); }
+                    if jellyfin && ui.button("Jellyfin SyncPlay").clicked() { self.form = Some("sync"); }
+                }
+                Some("sync") => {
+                    let field = ui.add(TextEdit::singleline(&mut self.name).hint_text("Group name"));
+                    style::name(&field, "Group name");
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!self.name.trim().is_empty(), Button::new("Create")).clicked() {
+                            command = Some(json!({"action":"sync","name":"create","value":self.name.trim()}));
+                        }
+                        if ui.button("Cancel").clicked() { self.form = None; }
+                    });
+                }
+                Some(form) => {
+                    let guest = form == "guest";
+                    if guest {
+                        let label = "Direct invite or server code";
+                        let field = ui.add(TextEdit::singleline(&mut self.invite).hint_text(label));
+                        style::name(&field, label);
+                    }
+                    let direct = guest && self.invite.trim().starts_with("shelfskip:");
+                    if !direct {
+                        let label = "Party server address";
+                        let field = ui.add(TextEdit::singleline(&mut self.endpoint).hint_text(label));
+                        style::name(&field, label);
+                    }
+                    ui.horizontal(|ui| {
+                        let valid = (!guest || !self.invite.trim().is_empty()) && (direct || !self.endpoint.trim().is_empty());
+                        if ui.add_enabled(valid, Button::new(if guest { "Join party" } else { "Start party" })).clicked() {
+                            command = Some(json!({"action":"party","endpoint":self.endpoint.trim(),"invite":guest.then(|| self.invite.trim())}));
+                        }
+                        if ui.button("Cancel").clicked() { self.form = None; }
+                    });
+                }
+            });
+            });
+        });
+        if let Some(active) = active_command { host.send(active); }
+        if let Some(command) = command
+            && let Some(source) = self.sources.get(self.source)
+        {
+            self.busy = true;
+            self.error = None;
+            host.send(json!({"action":"season_together_run","ticket":ticket,"source":source["id"],"command":command}));
+        }
+        if close || !open {
+            self.close(host);
+            anchor.request_focus();
+        }
+    }
+
+    pub(super) fn receive(&mut self, event: &Value) {
+        match string(&event["event"]) {
+            "party" => { self.party = event.clone(); self.busy = false; return; }
+            "group" => { self.group = event["group"].clone(); self.busy = false; return; }
+            "error" if self.busy && matches!(string(&event["action"]), "sync" | "playback") => {
+                self.error = event["message"].as_str().map(str::to_owned);
+                self.busy = false;
+                return;
+            }
+            "season_together" => {}
+            _ => return,
+        }
+        if self.ticket.as_deref() != event["ticket"].as_str() || self.ticket.is_none() {
+            return;
+        }
+        if let Some(rows) = event["sources"].as_array() {
+            self.sources = rows.clone();
+            self.source = 0;
+        }
+        self.error = event["error"].as_str().map(str::to_owned);
+        self.busy = event["submitted"] == true && self.party["active"] != true && self.group.is_null();
+        if event["submitted"] == true { self.form = None; }
+    }
+
+    pub(super) fn close(&mut self, host: &mut Host) {
+        if let Some(ticket) = &self.ticket {
+            host.send(json!({"action":"season_together_close","ticket":ticket}));
+        }
+        let party = std::mem::take(&mut self.party);
+        let group = std::mem::take(&mut self.group);
+        *self = Self { party, group, ..Self::default() };
+    }
+}
+
 pub(super) fn size(bytes: &Value) -> String {
     let n = number(bytes) as f64;
     if n > 1e9 {
@@ -227,7 +426,10 @@ impl Library {
             host.send(json!({"action":"profile","library":self.library}));
         }
     }
-    pub fn defaults(&mut self, ui: &mut Ui, host: &mut Host) {
+    pub fn defaults(&mut self, ui: &mut Ui, host: &mut Host, prefs: &Preferences) {
+        self.library_defaults(ui, host, prefs, false);
+    }
+    fn library_defaults(&mut self, ui: &mut Ui, host: &mut Host, prefs: &Preferences, focus: bool) {
         let mut id = json!(self.library);
         let sources = self
             .home
@@ -257,7 +459,11 @@ impl Library {
         if choices.is_empty() {
             ui.label("No libraries available");
         } else {
-            setting(ui, "Library", &mut id, &choices);
+            let selector = setting(ui, "Library", &mut id, &choices);
+            if focus {
+                selector.request_focus();
+                selector.scroll_to_me(Some(Align::Center));
+            }
             if id != self.library {
                 self.load_profile(host, id.as_str());
             }
@@ -272,14 +478,15 @@ impl Library {
             } else {
                 let before = self.profile.clone();
                 let current = Shader::deserialize(&before["shader"]).unwrap_or_default();
-                let mut family = json!(player::family(current));
-                setting(
-                    ui,
-                    "Video shader",
-                    &mut family,
-                    &player::SHADERS.map(|(v, label)| (json!(v), label)),
-                );
-                if family != json!(player::family(current)) {
+                let prior_family = json!(player::family(prefs.effective_shader(current)));
+                let mut family = prior_family.clone();
+                let choices: Vec<_> = player::SHADERS.into_iter()
+                    .filter(|(shader, _)| *shader != Shader::RtxVsr || prefs.rtx_vsr_supported())
+                    .map(|(shader, label)| (json!(shader), label))
+                    .collect();
+                setting(ui, "Video shader", &mut family, &choices);
+                // Displaying the fallback must not change the stored preference.
+                if family != prior_family {
                     self.profile["shader"] = family.clone();
                 }
                 if family == json!(Shader::Anime4K) {
@@ -353,85 +560,78 @@ impl Library {
         entering: bool,
     ) {
         match self.dialog {
-            Dialog::Settings => {
-                for (label, page) in [
-                    ("Home", Dialog::Home),
-                    ("Libraries", Dialog::Libraries),
-                    ("Playback", Dialog::Playback),
-                    ("Accessibility", Dialog::Accessibility),
-                    ("Keyboard shortcuts", Dialog::Shortcuts),
-                    ("Accounts", Dialog::Account),
-                ] {
-                    let (row, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
-                    response.widget_info(|| {
-                        WidgetInfo::labeled(WidgetType::Button, response.enabled(), label)
-                    });
-                    if entering && matches!(page, Dialog::Libraries) {
-                        response.request_focus();
-                    }
-                    ui.painter().rect_filled(
-                        row,
-                        8,
-                        if response.hovered() || response.has_focus() {
-                            ui.visuals().widgets.hovered.bg_fill
-                        } else {
-                            soft(ui)
-                        },
-                    );
-                    text_line(ui, row.shrink(13.), label, heading(16.), fg(ui));
-                    icon(
-                        ui,
-                        "chevron",
-                        row.right_center() - vec2(22., 0.),
-                        16.,
-                        fg(ui),
-                    );
-                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        if matches!(page, Dialog::Libraries) {
-                            self.load_profile(host, None);
-                        } else if matches!(page, Dialog::Shortcuts) {
-                            self.edit_shortcuts(None);
-                        } else if matches!(page, Dialog::Home)
-                            && !self.navigation.denied
-                            && !self.shelves_pending
-                        {
-                            self.shelves_pending = true;
-                            host.send(json!({"action":"home_shelves"}));
-                        }
-                        self.dialog = page;
-                    }
-                }
-                CollapsingHeader::new("Release notes")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.add(Label::new(include_str!("../../release-notes.txt")).wrap());
-                    });
-                let update = host.updates();
-                if update["available"] == true {
-                    ui.horizontal(|ui| {
-                        let click = ui.add_enabled_ui(update["checking"] != true, |ui| {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.), Sense::hover());
-                            style::action_icon(ui, rect, "refresh", "Check for update", fg(ui))
-                        });
-                        if click.inner {
-                            host.send(json!({"action":"check_update"}));
-                        }
-                        if let Some(status) = update["status"].as_str() {
-                            let label = ui.add(Label::new(status).wrap());
-                            ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(Live::Polite));
-                        }
-                    });
-                }
+            Dialog::ReleaseNotes => {
+                ui.add(Label::new(include_str!("../../release-notes.txt")).wrap());
             }
             Dialog::Home => self.home_settings(ui, host),
+            Dialog::Customization => {
+                ui.heading("Appearance");
+                let mut theme = json!(prefs.theme);
+                setting(
+                    ui,
+                    "Theme",
+                    &mut theme,
+                    &["System", "Light", "Dark"].map(|v| (json!(v), v)),
+                );
+                prefs.theme = string(&theme).into();
+                let mut view = json!(prefs.list);
+                setting(ui, "Library view", &mut view, &[(json!(false), "Grid"), (json!(true), "List")]);
+                prefs.list = view == true;
+                ui.checkbox(&mut prefs.show_watchlist, "Show Watchlist");
+                if !self.navigation.denied {
+                    let customize = ui.button("Customize sidebar…");
+                    if std::mem::take(&mut self.sidebar_settings_return) {
+                        customize.request_focus();
+                        customize.scroll_to_me(None);
+                    }
+                    if customize.clicked() {
+                        self.dialog = Dialog::Sidebar(SidebarMenu {
+                            owner: None,
+                            anchor: customize.rect.left_bottom() + vec2(0., 6.),
+                            compact: false,
+                            entering: true,
+                            editor: true,
+                            reset: None,
+                        });
+                    }
+                }
+                if self.shelves["scope"].is_string() && !self.navigation.denied {
+                    let width = ui.horizontal(|ui| {
+                        ui.label("Poster size");
+                        self.home_poster_size(ui, host)
+                    }).inner;
+                    let mut seen = std::collections::HashSet::new();
+                    let mut titles = ["resume", "next_up", "recent"].into_iter()
+                        .flat_map(|key| array(&self.home[key]))
+                        .filter(|item| seen.insert(string(&item["id"]))).take(5).peekable();
+                    if titles.peek().is_some() {
+                        let (_, strip) = ui.allocate_space(vec2(ui.available_width(), width * 1.6));
+                        let mut preview = at(ui, strip, "poster-preview");
+                        preview.shrink_clip_rect(strip);
+                        for (index, item) in titles.enumerate() {
+                            let x = strip.left() + index as f32 * (width + 12.);
+                            let poster = bounds(x, strip.top(), width, strip.height());
+                            self.photos.paint_card(&preview, host, item, poster, false, None, true);
+                            if poster.right() >= strip.right() {
+                                edges::strip(&preview, strip, 0, true);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             Dialog::Libraries => {
                 if entering { host.send(json!({"action":"player_settings"})); }
-                ui.checkbox(&mut prefs.show_watchlist, "Show Watchlist");
+                ui.heading("Shelfskip Default");
                 let folder = prefs.player["download_folder"].as_str();
                 ui.horizontal(|ui| {
                     ui.label("Download folder");
-                    if ui.button("Choose…").clicked() {
+                    let choose = ui.button("Choose…");
+                    if entering && self.sidebar_settings_from.as_deref() == Some("downloads") {
+                        choose.request_focus();
+                        choose.scroll_to_me(None);
+                    }
+                    if choose.clicked() {
                         use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
                         let mut name = [0u16; 260];
                         let picker = BROWSEINFOW {
@@ -501,7 +701,8 @@ impl Library {
                         host.send(json!({"action":"player_settings","clear_artwork":true}));
                     }
                 });
-                self.defaults(ui, host);
+                ui.heading("Library defaults");
+                self.library_defaults(ui, host, prefs, entering && self.sidebar_settings_from.as_ref().is_some_and(|id| Sidebar::group(id) == 2));
             }
             Dialog::Playback => {
                 let mut output = json!(prefs.output);
@@ -523,14 +724,6 @@ impl Library {
                 player_settings(ui, host, prefs);
             }
             Dialog::Accessibility => {
-                let mut theme = json!(prefs.theme);
-                setting(
-                    ui,
-                    "Theme",
-                    &mut theme,
-                    &["System", "Light", "Dark"].map(|v| (json!(v), v)),
-                );
-                prefs.theme = string(&theme).into();
                 ui.checkbox(&mut prefs.large, "Larger text");
                 ui.checkbox(&mut prefs.reduced, "Reduce motion");
                 hold_time(ui, "Hold time", &mut prefs.seconds);
@@ -554,119 +747,6 @@ impl Library {
                 }
             }
             _ => {}
-        }
-    }
-    fn home_settings(&mut self, ui: &mut Ui, host: &mut Host) {
-        if self.navigation.denied {
-            ui.label("Home shelves are unavailable");
-            return;
-        }
-        if self.shelves.is_null() {
-            ui.label("Loading Home shelves…");
-            return;
-        }
-        let shelves = self.shelves.clone();
-        let rows = array(&shelves["rows"]);
-        let scope = &shelves["scope"];
-        if rows.is_empty() {
-            ui.label("No Home shelves available");
-        }
-        for (index, row) in rows.iter().enumerate() {
-            let id = &row["id"];
-            let title = string(&row["title"]);
-            ui.push_id(string(id), |ui| {
-                ui.spacing_mut().item_spacing.y = 4.;
-                ui.add_enabled_ui(!self.shelves_pending, |ui| {
-                    let mut visible = row["visible"] == true;
-                    if ui.checkbox(&mut visible, title).changed() {
-                        self.shelves_pending = true;
-                        self.shelves_edit = true;
-                        host.send(json!({"action":"home_shelf_visibility","scope":scope,"id":id,"visible":visible}));
-                    }
-                    ui.horizontal(|ui| {
-                        for (direction, enabled) in [("up", index > 0), ("down", index + 1 < rows.len())] {
-                            let glyph = if direction == "up" { "↑" } else { "↓" };
-                            let label = format!("Move {title} {direction}");
-                            let response = ui.add_enabled(enabled && !self.shelves_pending, Button::new(glyph)).on_hover_text(&label);
-                            style::name(&response, &label);
-                            if response.clicked() {
-                                self.shelves_pending = true;
-                                self.shelves_edit = true;
-                                host.send(json!({"action":"home_shelf_move","scope":scope,"id":id,"direction":direction}));
-                            }
-                        }
-                    });
-                    if id == "live.channels" {
-                        return;
-                    }
-                    if row["pinned_view"] == true {
-                        let label = format!("Unpin {title} from Home");
-                        let action = ui.add_enabled(!self.shelves_pending, Button::new("−")).on_hover_text(&label);
-                        style::name(&action, &label);
-                        if action.clicked() {
-                            self.shelves_pending = true;
-                            self.shelves_edit = true;
-                            host.send(json!({"action":"unpin_home_view","scope":scope,"id":id}));
-                        }
-                    }
-                    ui.add_enabled_ui(!self.shelves_pending, |ui| {
-                        let mut wide = row["wide"].clone();
-                        let response = setting(ui, "Style", &mut wide, &[(json!(true), "Wide"), (json!(false), "Posters")]);
-                        style::name(&response, &format!("Style for {title}"));
-                        if wide != row["wide"] {
-                            self.shelves_pending = true;
-                            self.shelves_edit = true;
-                            host.send(json!({"action":"home_shelf_style","scope":scope,"id":id,"wide":wide}));
-                        }
-                    });
-                    ui.add_enabled_ui(!self.shelves_pending, |ui| {
-                        let mut limit = row["limit"].clone();
-                        let mut choices = vec![(json!(5), "5"), (json!(10), "10"), (json!(15), "15"), (json!(20), "20")];
-                        if row["sort"].is_null() && row["pinned_view"] != true {
-                            choices.push((Value::Null, "All"));
-                        }
-                        let response = setting(ui, "Limit", &mut limit, &choices);
-                        style::name(&response, &format!("Limit for {title}"));
-                        if limit != row["limit"] {
-                            self.shelves_pending = true;
-                            self.shelves_edit = true;
-                            host.send(json!({"action":"home_shelf_limit","scope":scope,"id":id,"limit":limit}));
-                        }
-                    });
-                    if !row["sort"].is_null() {
-                        ui.add_enabled_ui(!self.shelves_pending, |ui| {
-                            let mut sort = row["sort"].clone();
-                            let response = setting(ui, "Sort", &mut sort, &[
-                                (json!("added"), "Recently added"),
-                                (json!("released"), "Recently released"),
-                                (json!("unwatched"), "Unwatched"),
-                                (json!("title"), "A–Z"),
-                            ]);
-                            style::name(&response, &format!("Sort {title}"));
-                            if sort != row["sort"] {
-                                self.shelves_pending = true;
-                                self.shelves_edit = true;
-                                host.send(json!({"action":"home_shelf_sort","scope":scope,"id":id,"sort":sort}));
-                            }
-                        });
-                    }
-                });
-            });
-        }
-        let undo = shelves["can_undo"] == true;
-        let enabled = !self.shelves_pending && (undo || shelves["can_reset"] == true);
-        let label = if undo { "Undo reset" } else { "Reset Home shelves" };
-        let reset = ui.add_enabled(enabled, Button::new(if undo { "↶" } else { "↻" })).on_hover_text(label);
-        style::name(&reset, label);
-        if reset.clicked() {
-            self.shelves_pending = true;
-            self.shelves_edit = true;
-            let action = if undo {
-                "undo_home_shelf_reset"
-            } else {
-                "reset_home_shelves"
-            };
-            host.send(json!({"action":action,"scope":scope}));
         }
     }
     fn source_buttons(&mut self, ui: &mut Ui, host: &mut Host, account: &mut account::Account) {
@@ -696,26 +776,32 @@ impl Library {
     fn sources(&mut self, ui: &mut Ui, host: &mut Host) {
         let primary = array(&self.sources["primary"]);
         let secondary = array(&self.sources["secondary"]);
-        if secondary.is_empty() {
-            ui.label("No second server connected");
-            return;
+        let primary_name = self.sources["primary_name"].as_str().unwrap_or("First server");
+        let primary_provider = self.sources["primary_provider"].as_str().unwrap_or(string(&self.viewer["provider"]));
+        let secondary_name = string(&self.sources["name"]);
+        let secondary_provider = string(&self.sources["provider"]);
+        ui.label(bold(format!("{primary_name} · {primary_provider}"), 16.));
+        if primary.is_empty() {
+            ui.label("No libraries available");
         }
-        ui.label(format!(
-            "{} · {}",
-            string(&self.sources["provider"]),
-            string(&self.sources["name"])
-        ));
         for item in primary {
-            ui.push_id(string(&item["id"]), |ui| {
+            ui.push_id(("primary library", string(&item["id"])), |ui| {
                 let k = &item["id"];
+                let kind = string(&item["library_type"]);
+                let title = string(&item["title"]);
+                if !matches!(kind, "Movies" | "Shows")
+                    || !secondary.iter().any(|i| i["library_type"] == kind)
+                {
+                    ui.label(title);
+                    ui.label(RichText::new("No compatible library").color(subtle(ui)));
+                    return;
+                }
                 let mut choices = vec![(Value::Null, "Separate")];
                 choices.extend(
                     secondary
                         .iter()
                         .filter(|i| {
-                            !self
-                                .pairs
-                                .iter()
+                            i["library_type"] == kind && !self.pairs.iter()
                                 .any(|p| p["secondary"] == i["id"] && &p["primary"] != k)
                         })
                         .map(|i| (i["id"].clone(), string(&i["title"]))),
@@ -726,12 +812,15 @@ impl Library {
                     .find(|p| &p["primary"] == k)
                     .map_or(Value::Null, |p| p["secondary"].clone());
                 let mut selected = old.clone();
-                setting(ui, string(&item["title"]), &mut selected, &choices);
-                if selected != old {
+                let label = ui.add(Label::new(title).wrap());
+                setting(ui, "Match with", &mut selected, &choices).labelled_by(label.id);
+                if selected != old && (selected.is_null() || choices.iter().any(|(id, _)| *id == selected)) {
+                    let prefer = self.pairs.iter().find(|p| &p["primary"] == k)
+                        .map_or(json!("best"), |p| p["prefer"].clone());
                     self.pairs.retain(|p| &p["primary"] != k);
                     if !selected.is_null() {
                         self.pairs
-                            .push(json!({"primary":k,"secondary":selected,"prefer":"best"}));
+                            .push(json!({"primary":k,"secondary":selected,"prefer":prefer}));
                     }
                 }
                 if let Some(pair) = self.pairs.iter_mut().find(|p| &p["primary"] == k) {
@@ -749,7 +838,24 @@ impl Library {
                 }
             });
         }
-        if ui.button("Save pairs").clicked() {
+        ui.separator();
+        ui.label(bold(format!("{secondary_name} · {secondary_provider}"), 16.));
+        if secondary.is_empty() {
+            ui.label("No libraries available");
+        }
+        // Keep all second-server libraries visible, not just dropdown choices.
+        for item in secondary {
+            ui.label(string(&item["title"]));
+        }
+        let mut used_primary = std::collections::HashSet::new();
+        let mut used_secondary = std::collections::HashSet::new();
+        let unique = self.pairs.iter().all(|p| {
+            used_primary.insert(string(&p["primary"])) && used_secondary.insert(string(&p["secondary"]))
+        });
+        if !unique {
+            ui.label("Each library can be used in only one pair.");
+        }
+        if ui.add_enabled(unique, Button::new("Save pairs")).clicked() {
             host.send(json!({"action":"set_pairs","pairs":self.pairs}));
         }
         if self.viewer["paired"] == true && ui.button("Disconnect second server").clicked() {
@@ -1026,7 +1132,7 @@ impl Library {
                         return;
                     }
                     if choose("Settings", "settings", false) {
-                        self.dialog = Dialog::Settings;
+                        self.dialog = Dialog::Home;
                         return;
                     }
                     if choose("Account", "account", false) {
@@ -1179,6 +1285,371 @@ impl Library {
     pub(super) fn watch(&self, host: &mut Host, item: &Value) {
         host.send(json!({"action":"watchlist","id":item["id"],"value":!self.listed(item)}));
     }
+
+    pub(super) fn set_sidebar_shown(&mut self, prefs: &mut Preferences, id: &str, shown: bool) {
+        if id == "watchlist" {
+            prefs.show_watchlist = shown;
+        } else {
+            self.navigation.set_shown(id, shown);
+        }
+    }
+
+    fn sidebar_panel(
+        &mut self,
+        ui: &mut Ui,
+        host: &mut Host,
+        prefs: &mut Preferences,
+        mut menu: SidebarMenu,
+    ) {
+        #[derive(Clone, Copy)]
+        enum Action {
+            Settings,
+            Hide,
+            Up,
+            Down,
+            Customize,
+            Done,
+        }
+
+        let ctx = ui.ctx().clone();
+        let nav_key = self.sidebar_menu_nav.take();
+        let entries = self.entries();
+        let visible: Vec<_> = entries
+            .iter()
+            .filter(|row| self.navigation.sidebar.shown(&row.0, prefs.show_watchlist))
+            .collect();
+        let owner_index = menu
+            .owner
+            .as_ref()
+            .and_then(|id| visible.iter().position(|row| &row.0 == id));
+        let owner = owner_index.map(|index| visible[index]);
+        let mut action = None;
+        if self.navigation.denied || !menu.editor && owner.is_none() {
+            self.sidebar_focus = menu.owner;
+            self.dialog = Dialog::Closed;
+            return;
+        }
+        let adjacent = |up| {
+            owner_index.and_then(|index| {
+                let next = if up { index.checked_sub(1)? } else { index + 1 };
+                visible
+                    .get(next)
+                    .filter(|row| Sidebar::group(&row.0) == Sidebar::group(&visible[index].0))
+            })
+        };
+        let title = if menu.editor {
+            "Customize sidebar".to_owned()
+        } else {
+            owner.map_or_else(String::new, |row| Self::sidebar_name(&row.1, &row.3.item))
+        };
+        let id = Id::new(("sidebar panel", menu.editor));
+        let group = id.with("accessible panel");
+        ctx.accesskit_node_builder(group, |node| {
+            node.set_role(if menu.editor {
+                Role::Dialog
+            } else {
+                Role::Menu
+            });
+            node.set_label(title.as_str());
+            if menu.editor {
+                node.set_modal();
+            }
+        });
+        let width = if menu.editor { 292. } else { 240. };
+        let area = Area::new(id)
+            .order(Order::Foreground)
+            .sense(Sense::hover())
+            .fixed_pos(menu.anchor)
+            .default_width(width);
+        let modal = ctx.with_accessibility_parent(group, || {
+            Modal::new(id)
+                .area(area)
+                .backdrop_color(Color32::TRANSPARENT)
+                .show(&ctx, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    let mut items = Vec::new();
+                    if menu.editor {
+                        let done = ui
+                            .horizontal(|ui| {
+                                ui.label(bold(&title, 16.));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.button("Done")
+                                })
+                                .inner
+                            })
+                            .inner;
+                        if done.clicked() {
+                            action = Some(Action::Done);
+                        }
+                        let checks = ScrollArea::vertical()
+                            .id_salt("sidebar checkboxes")
+                            .auto_shrink([false, true])
+                            .max_height((ctx.screen_rect().height() - 130.).clamp(50., 420.))
+                            .show(ui, |ui| {
+                                for libraries in [false, true] {
+                                    let rows = entries.iter().filter(|row| {
+                                        row.0 != "home"
+                                            && (Sidebar::group(&row.0) == 2) == libraries
+                                    });
+                                    if libraries && rows.clone().next().is_some() {
+                                        ui.label(bold("Libraries", 13.).color(subtle(ui)));
+                                    }
+                                    for (id, name, _, page) in rows {
+                                        let mut shown =
+                                            self.navigation.sidebar.shown(id, prefs.show_watchlist);
+                                        let row = ui
+                                            .push_id(id, |ui| {
+                                                ui.style_mut().wrap_mode =
+                                                    Some(TextWrapMode::Truncate);
+                                                ui.add_sized(
+                                                    [
+                                                        ui.available_width()
+                                                            - if libraries { 40. } else { 0. },
+                                                        34.,
+                                                    ],
+                                                    Checkbox::new(&mut shown, name),
+                                                )
+                                            })
+                                            .inner;
+                                        style::name(&row, &Self::sidebar_name(name, &page.item));
+                                        Self::sidebar_marks(
+                                            ui,
+                                            pos2(ui.max_rect().right() - 13., row.rect.center().y),
+                                            &page.item,
+                                        );
+                                        if row.gained_focus() {
+                                            row.scroll_to_me(None);
+                                        }
+                                        if row.changed() {
+                                            self.set_sidebar_shown(prefs, id, shown);
+                                            self.sidebar_undo = None;
+                                            menu.reset = None;
+                                        }
+                                        items.push(row);
+                                    }
+                                }
+                            });
+                        edges::scroll(ui, &checks, 1);
+                        scroll_names(&ctx, checks.id, "Sidebar shortcuts");
+                        let default_watchlist = Preferences::default().show_watchlist;
+                        let changed = self.navigation.sidebar != Sidebar::default()
+                            || prefs.show_watchlist != default_watchlist;
+                        let reset = ui.add_enabled(
+                            changed || menu.reset.is_some(),
+                            Button::new(if menu.reset.is_some() {
+                                "Undo reset"
+                            } else {
+                                "Reset to defaults"
+                            }),
+                        );
+                        if reset.clicked() {
+                            if let Some((sidebar, watchlist)) = menu.reset.take() {
+                                self.navigation.set_sidebar(sidebar);
+                                prefs.show_watchlist = watchlist;
+                                announce(&ctx, "Sidebar customization restored");
+                            } else {
+                                menu.reset =
+                                    Some((self.navigation.sidebar.clone(), prefs.show_watchlist));
+                                self.navigation.set_sidebar(Sidebar::default());
+                                prefs.show_watchlist = default_watchlist;
+                                announce(&ctx, "Sidebar reset to defaults");
+                            }
+                            self.sidebar_undo = None;
+                        }
+                        items.extend([done, reset]);
+                    } else if let Some(row) = owner {
+                        if menu.compact {
+                            ui.label(bold(&row.1, 13.).color(subtle(ui)));
+                        }
+                        let up = host.shortcuts().label("sidebar_up").unwrap_or_default();
+                        let down = host.shortcuts().label("sidebar_down").unwrap_or_default();
+                        let mut item = |ui: &mut Ui, op, label, glyph, hint: &str, enabled| {
+                            let rect = ui.allocate_exact_size(vec2(width, 32.), Sense::hover()).0;
+                            let button = ui
+                                .add_enabled_ui(enabled, |ui| hit(ui, rect, label, label))
+                                .inner;
+                            ctx.accesskit_node_builder(button.id, |node| {
+                                node.set_role(Role::MenuItem);
+                                if !hint.is_empty() {
+                                    node.set_keyboard_shortcut(hint);
+                                }
+                            });
+                            if button.hovered() || button.has_focus() {
+                                ui.painter().rect_filled(rect.shrink(1.), 5, soft(ui));
+                            }
+                            if button.has_focus() {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    5,
+                                    Stroke::new(2_f32, key(ui)),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            let color = if enabled {
+                                fg(ui)
+                            } else {
+                                subtle(ui).gamma_multiply(0.62)
+                            };
+                            icon(ui, glyph, rect.left_center() + vec2(15., 0.), 16., color);
+                            text_line(
+                                ui,
+                                bounds(
+                                    rect.left() + 32.,
+                                    rect.top(),
+                                    width - if hint.is_empty() { 32. } else { 100. },
+                                    rect.height(),
+                                ),
+                                label,
+                                FontId::proportional(14.),
+                                color,
+                            );
+                            ui.painter().text(
+                                rect.right_center() - vec2(9., 0.),
+                                Align2::RIGHT_CENTER,
+                                hint,
+                                FontId::proportional(12.),
+                                if enabled { subtle(ui) } else { color },
+                            );
+                            if button.clicked() {
+                                action = Some(op);
+                            }
+                            items.push(button);
+                        };
+                        let label = match row.0.as_str() {
+                            "home" => Some(("Arrange Home…", "edit")),
+                            "downloads" => Some(("Download settings…", "settings")),
+                            id if Sidebar::group(id) == 2 => {
+                                Some(("Library settings…", "settings"))
+                            }
+                            _ => None,
+                        };
+                        if let Some((label, glyph)) = label {
+                            item(ui, Action::Settings, label, glyph, "", true);
+                        }
+                        if row.0 != "home" {
+                            item(
+                                ui,
+                                Action::Hide,
+                                "Hide from sidebar",
+                                "hide-password",
+                                "",
+                                true,
+                            );
+                            ui.separator();
+                            item(
+                                ui,
+                                Action::Up,
+                                "Move up",
+                                "up",
+                                &up,
+                                adjacent(true).is_some(),
+                            );
+                            item(
+                                ui,
+                                Action::Down,
+                                "Move down",
+                                "down",
+                                &down,
+                                adjacent(false).is_some(),
+                            );
+                        }
+                        ui.separator();
+                        item(
+                            ui,
+                            Action::Customize,
+                            "Customize sidebar…",
+                            "edit",
+                            "",
+                            true,
+                        );
+                    }
+                    let enabled: Vec<_> = items.iter().filter(|r| r.enabled()).collect();
+                    let focused = enabled.iter().position(|r| r.has_focus());
+                    let n = enabled.len();
+                    let focus = if !ui.is_enabled() {
+                        // A new Area measures itself in a disabled sizing pass.
+                        None
+                    } else if std::mem::take(&mut menu.entering) {
+                        Some(0)
+                    } else {
+                        match nav_key {
+                            Some((Key::Home, _)) => Some(0),
+                            Some((Key::End, _)) => n.checked_sub(1),
+                            Some((Key::Tab, true) | (Key::ArrowUp, _)) => focused
+                                .and_then(|index| index.checked_sub(1))
+                                .or_else(|| n.checked_sub(1)),
+                            Some((Key::Tab, false) | (Key::ArrowDown, _)) => {
+                                Some(focused.map_or(0, |i| if i + 1 == n { 0 } else { i + 1 }))
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(next) = focus.and_then(|i| enabled.get(i)) {
+                        next.request_focus();
+                        ctx.request_repaint();
+                    }
+                })
+        });
+
+        if matches!(action, Some(Action::Customize)) {
+            menu.editor = true;
+            menu.entering = true;
+            self.dialog = Dialog::Sidebar(menu);
+            ctx.request_repaint();
+        } else if action.is_some()
+            || modal.should_close()
+            || modal.backdrop_response.secondary_clicked()
+        {
+            self.sidebar_focus = menu.owner.clone();
+            self.dialog = Dialog::Closed;
+            if let Some(row) = owner {
+                match action {
+                    Some(Action::Up | Action::Down) => {
+                        if let Some(target) = adjacent(matches!(action, Some(Action::Up))) {
+                            self.move_sidebar(&ctx, &row.0, &target.0, prefs.show_watchlist);
+                        }
+                    }
+                    Some(Action::Hide) => {
+                        let i = owner_index.unwrap();
+                        self.sidebar_focus = visible
+                            .get(i + 1)
+                            .or_else(|| i.checked_sub(1).and_then(|i| visible.get(i)))
+                            .map(|entry| entry.0.clone());
+                        self.set_sidebar_shown(prefs, &row.0, false);
+                        self.sidebar_undo =
+                            Some((row.0.clone(), row.1.clone(), elapsed(&ctx) + 8.));
+                        announce(
+                            &ctx,
+                            format!("{} hidden from sidebar. Undo available.", title),
+                        );
+                    }
+                    Some(Action::Settings) => {
+                        self.sidebar_focus = None;
+                        self.sidebar_settings_from = Some(row.0.clone());
+                        self.dialog = if row.0 == "home" {
+                            if !self.shelves_pending {
+                                self.shelves_pending = true;
+                                host.send(json!({"action":"home_shelves"}));
+                            }
+                            Dialog::Home
+                        } else {
+                            self.load_profile(host, (row.0 != "downloads").then_some(row.3.id()));
+                            Dialog::Libraries
+                        };
+                    }
+                    _ => {}
+                }
+            } else if menu.owner.is_none() {
+                self.sidebar_settings_return = true;
+                self.dialog = Dialog::Customization;
+            }
+            ctx.request_repaint();
+        } else {
+            self.dialog = Dialog::Sidebar(menu);
+        }
+    }
+
     pub(super) fn dialog(
         &mut self,
         ui: &mut Ui,
@@ -1193,11 +1664,12 @@ impl Library {
                 ui.data_mut(|d| d.remove::<&'static str>(title_id));
                 return;
             }
-            Dialog::Settings => "Settings",
             Dialog::Home => "Home",
+            Dialog::Customization => "Customization",
             Dialog::Libraries => "Libraries",
             Dialog::Playback => "Playback",
             Dialog::Accessibility => "Accessibility",
+            Dialog::ReleaseNotes => "Release Notes",
             Dialog::Commands => "Commands",
             Dialog::Describe => "Describe a title",
             Dialog::Cast => "Cast to a device",
@@ -1223,7 +1695,11 @@ impl Library {
             Dialog::RemoveReady(_) => "Remove completed downloads?",
             Dialog::Account => "Account",
             Dialog::More(_) => "More",
-            Dialog::Move(_) => "Move",
+            Dialog::Sidebar(ref menu) => {
+                ui.data_mut(|d| d.remove::<&'static str>(title_id));
+                self.sidebar_panel(ui, host, prefs, menu.clone());
+                return;
+            }
             Dialog::Setup => "Add another server?",
             Dialog::Sources => "Combine libraries",
         };
@@ -1238,17 +1714,41 @@ impl Library {
         };
         let mut close = false;
         let commands = matches!(self.dialog, Dialog::Commands);
-        let width = (if commands { 525_f32 } else { 420. }).min(ui.max_rect().width() - 72.);
-        let height = ui.max_rect().height() - 165.;
+        let pages = [
+            ("Home", "home", Dialog::Home),
+            ("Customization", "appearance", Dialog::Customization),
+            ("Libraries", "library", Dialog::Libraries),
+            ("Playback", "play", Dialog::Playback),
+            ("Accessibility", "settings", Dialog::Accessibility),
+            ("Accounts", "account", Dialog::Account),
+            ("Release Notes", "info", Dialog::ReleaseNotes),
+        ];
+        let selected = pages.iter().position(|(_, _, page)| {
+            std::mem::discriminant(page) == std::mem::discriminant(&self.dialog)
+        }).filter(|_| self.sidebar_settings_from.is_none());
+        let settings = selected.is_some();
+        let wide = settings && ui.max_rect().width() >= 638.;
+        let width = (if settings { 688_f32 } else if commands { 525. } else { 420. }).min(ui.max_rect().width() - 72.);
+        let update = settings.then(|| host.updates()).filter(|u| u["available"] == true);
+        let height = if settings {
+            let reserve = if wide { 200. } else { 246. } + if update.is_some() { 48. } else { 0. };
+            (ui.max_rect().height() - reserve).clamp(100., 512.)
+        } else { ui.max_rect().height() - 165. };
         // The two in-flight phases have the same heading but different focus targets.
         let cancelling = matches!(self.dialog, Dialog::CastCancelling(_));
         let phase = if cancelling { "Cancelling Cast" } else { title };
-        let mut entering = ui.data_mut(|d| {
+        let changed_page = ui.data_mut(|d| {
             let entering = d.get_temp::<&'static str>(title_id) != Some(phase);
             d.insert_temp(title_id, phase);
             entering
-        }) && (description.is_some() || cancelling || style::reading(ui.ctx()));
-        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        });
+        if changed_page && matches!(self.dialog, Dialog::Home | Dialog::Customization)
+            && !self.navigation.denied && !self.shelves_pending
+        {
+            self.shelves_pending = true;
+            host.send(json!({"action":"home_shelves"}));
+        }
+        let mut entering = changed_page && (description.is_some() || cancelling || self.sidebar_settings_from.is_some() || style::reading(ui.ctx()));
         let group = id.with("accessible dialog");
         ui.ctx().accesskit_node_builder(group, |node| {
             node.set_role(Role::Dialog);
@@ -1263,23 +1763,94 @@ impl Library {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 12.;
             ui.horizontal(|ui| {
-                if matches!(self.dialog,Dialog::Home|Dialog::Libraries|Dialog::Playback|Dialog::Accessibility|Dialog::Account|Dialog::Shortcuts) {
+                if matches!(self.dialog, Dialog::Shortcuts) && self.shortcuts_from_settings.is_some() {
                     let back = ui.button("‹");
                     style::name(&back, "Back to Settings");
-                    if entering && !matches!(self.dialog, Dialog::Shortcuts) {
-                        back.request_focus();
-                    }
-                    entering = false;
                     if back.clicked() {
-                        self.dialog = Dialog::Settings;
+                        close = true;
                     }
                 }
-                ui.heading(title);
+                ui.heading(if settings { "Settings" } else { title });
+                if settings {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+                        let shortcuts = hit(ui, rect, "settings keyboard shortcuts", "Keyboard shortcuts")
+                            .on_hover_text("Keyboard shortcuts");
+                        let keyboard = Rect::from_center_size(rect.center(), vec2(20., 13.));
+                        let stroke = Stroke::new(1.3_f32, fg(ui));
+                        ui.painter().rect_stroke(keyboard, 2, stroke, StrokeKind::Inside);
+                        for y in [-2.5, 0.5] {
+                            for x in [-6., -2., 2., 6.] {
+                                ui.painter().circle_filled(keyboard.center() + vec2(x, y), 0.7, fg(ui));
+                            }
+                        }
+                        ui.painter().hline(keyboard.center().x - 3. ..=keyboard.center().x + 3., keyboard.center().y + 3.5, stroke);
+                        if ui.is_enabled() && std::mem::take(&mut self.focus_settings_shortcuts) {
+                            shortcuts.request_focus();
+                            entering = false;
+                        }
+                        if shortcuts.clicked() {
+                            self.edit_shortcuts(None);
+                            self.shortcuts_from_settings = Some(self.dialog.clone());
+                            self.dialog = Dialog::Shortcuts;
+                        }
+                    });
+                }
             });
-            let scroll = ScrollArea::vertical().max_height(height).id_salt(title).show(ui, |ui| {
-                ui.set_width(width);
+            let mut body = None;
+            if let Some(current) = selected {
+                let mut choice = current;
+                if wide {
+                    let (_, mut area) = ui.allocate_space(vec2(width, height));
+                    let mut left = area;
+                    left.max.x = left.min.x + 174.;
+                    let mut side = at(ui, left, "settings-pages");
+                    side.spacing_mut().item_spacing.y = 4.;
+                    let list = ScrollArea::vertical().max_height(height).show(&mut side, |ui| {
+                        for (index, (name, glyph, _)) in pages.iter().enumerate() {
+                            let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::click());
+                            let active = index == current;
+                            response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, response.enabled(), active, *name));
+                            if entering && active { response.request_focus(); response.scroll_to_me(None); }
+                            if active || response.hovered() || response.has_focus() {
+                                ui.painter().rect_filled(r, 7, if active { ui.visuals().selection.bg_fill } else { soft(ui) });
+                            }
+                            if response.has_focus() {
+                                ui.painter().rect_stroke(r, 7, Stroke::new(2_f32, key(ui)), StrokeKind::Inside);
+                            }
+                            icon(ui, glyph, r.left_center() + vec2(18., 0.), 16., fg(ui));
+                            ui.painter().text(r.left_center() + vec2(36., 0.), Align2::LEFT_CENTER, name, FontId::proportional(15.), fg(ui));
+                            if response.clicked() { choice = index; }
+                        }
+                    });
+                    edges::scroll(&side, &list, 1);
+                    area.min.x = left.right() + 24.;
+                    body = Some(at(ui, area, "settings-page"));
+                } else {
+                    let combo = ComboBox::from_id_salt("settings-page").width(width).height(330.)
+                        .selected_text(pages[current].0).show_ui(ui, |ui| {
+                            for (index, (name, _, _)) in pages.iter().enumerate() {
+                                ui.selectable_value(&mut choice, index, *name);
+                            }
+                        });
+                    style::combo_name(&combo, "Settings page");
+                    if entering { combo.response.request_focus(); }
+                }
+                entering = false;
+                if choice != current {
+                    self.dialog = pages[choice].2.clone();
+                    if matches!(self.dialog, Dialog::Libraries) {
+                        self.load_profile(host, None);
+                        host.send(json!({"action":"player_settings"}));
+                    }
+                }
+            }
+            let content = body.as_mut().unwrap_or(ui);
+            let scroll = ScrollArea::vertical().max_height(height).id_salt(title).show(content, |ui| {
+                ui.set_width(if wide { width - 198. } else { width });
+                if settings && !wide { ui.set_min_height(height); }
                 match self.dialog.clone() {
-                    Dialog::Closed => {}
+                    Dialog::Closed | Dialog::Sidebar(_) => {}
                     Dialog::Describe => close = self.describe_panel(ui, host),
                     Dialog::Commands => {
                         ui.spacing_mut().item_spacing.y = 3.;
@@ -1333,20 +1904,8 @@ impl Library {
                         ui.set_min_height(height);
                         self.shortcut_list(ui, host, false);
                     }
-                    Dialog::Settings|Dialog::Home|Dialog::Libraries|Dialog::Playback|Dialog::Accessibility => self.preferences(ui,host,prefs,entering),
+                    Dialog::Home|Dialog::Customization|Dialog::Libraries|Dialog::Playback|Dialog::Accessibility|Dialog::ReleaseNotes => self.preferences(ui,host,prefs,entering),
                     Dialog::Sources => self.sources(ui, host),
-                    Dialog::Move(id) => {
-                        let entries = self.entries();
-                        if let Some(index) = entries.iter().position(|entry| entry.0 == id) {
-                            ui.label(&entries[index].1);
-                            for (label, to) in [("Move up", index.saturating_sub(1)), ("Move down", (index + 1).min(entries.len() - 1))] {
-                                if ui.add_enabled(to != index, Button::new(label)).clicked() {
-                                    self.reorder(&id, to);
-                                    close = true;
-                                }
-                            }
-                        }
-                    }
                     Dialog::Playlist(e) => {
                         ui.spacing_mut().item_spacing.y = 5.;
                         let adding = e["event"] == "playlist_choices";
@@ -1533,8 +2092,23 @@ impl Library {
                     }
                 }
             });
-            edges::scroll(ui, &scroll, 1);
+            edges::scroll(content, &scroll, 1);
             scroll_names(ui.ctx(), scroll.id, title);
+            if let Some(update) = update {
+                ui.horizontal(|ui| {
+                    let click = ui.add_enabled_ui(update["checking"] != true, |ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.), Sense::hover());
+                        style::action_icon(ui, rect, "refresh", "Check for update", fg(ui))
+                    });
+                    if click.inner {
+                        host.send(json!({"action":"check_update"}));
+                    }
+                    if let Some(status) = update["status"].as_str() {
+                        let label = ui.add(Label::new(status).wrap());
+                        ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(Live::Polite));
+                    }
+                });
+            }
             let dismiss = match self.dialog {
                 Dialog::Setup if self.viewer["provider"] == "Plex" => "Continue with Plex",
                 Dialog::Setup => "Continue with Jellyfin",
@@ -1545,11 +2119,12 @@ impl Library {
                 _ => "Done",
             };
             let done = ui.add_sized([width, 36.], primary(dismiss));
-            if entering && !commands && !matches!(self.dialog, Dialog::Shortcuts | Dialog::Settings) {
+            if entering && !commands && !matches!(self.dialog, Dialog::Shortcuts)
+                && self.sidebar_settings_from.as_deref().is_none_or(|id| id == "home") {
                 done.request_focus();
             }
             close |= done.clicked();
-            if matches!(self.dialog, Dialog::Settings) {
+            if settings {
                 ui.vertical_centered(|ui| {
                     let version = concat!("Shelfskip ", env!("CARGO_PKG_VERSION"));
                     ui.label(RichText::new(version).size(12.).color(subtle(ui)));
@@ -1565,14 +2140,9 @@ impl Library {
             if matches!(self.dialog, Dialog::CastCancelling(_)) {
                 return;
             }
-            if !close
-                && matches!(
-                    self.dialog,
-                    Dialog::Home | Dialog::Libraries | Dialog::Playback | Dialog::Accessibility
-                )
-                && escape
-            {
-                self.dialog = Dialog::Settings;
+            if matches!(self.dialog, Dialog::Shortcuts) && let Some(page) = self.shortcuts_from_settings.take() {
+                self.focus_settings_shortcuts = true;
+                self.dialog = page;
                 return;
             }
             if matches!(self.dialog, Dialog::Sources) {
@@ -1583,6 +2153,9 @@ impl Library {
             } else if matches!(self.dialog, Dialog::Plan) {
                 host.send(json!({"action":"cancel_plan"}));
                 self.plan = Value::Null;
+            }
+            if let Some(id) = self.sidebar_settings_from.take() {
+                self.sidebar_focus = Some(id);
             }
             self.dialog = Dialog::Closed;
             ui.data_mut(|d| d.remove::<&'static str>(title_id));

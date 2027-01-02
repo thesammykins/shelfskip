@@ -1,18 +1,29 @@
 import SwiftUI
 
 struct Preferences: View {
-    enum Page: String, CaseIterable { case home = "Home", libraries = "Libraries", playback = "Playback", accessibility = "Accessibility", accounts = "Accounts" }
+    enum Page: String, CaseIterable {
+        case home = "Home", customization = "Customization", libraries = "Libraries", playback = "Playback"
+        case accessibility = "Accessibility", accounts = "Accounts", notes = "Release Notes"
+    }
     @Environment(Catalog.self) private var catalog
     @Environment(Viewer.self) private var viewer
     @State private var shortcuts = false
+    @State private var posterWidth = 148.0
+    @FocusState private var shortcutsFocused: Bool
     @State private var unpair = false
+    @FocusState private var folderFocused: Bool
     @Environment(Host.self) private var host
     @Environment(\.layout) private var layout
 
     var body: some View {
         @Bindable var host = host
         VStack(alignment: .leading, spacing: 26) {
-            Text("Settings").font(.cue(30, .bold))
+            HStack {
+                Text("Settings").font(.cue(30, .bold))
+                Spacer()
+                Tool("keyboard", "Keyboard shortcuts") { shortcuts = true }
+                    .focusable().focused($shortcutsFocused)
+            }
             ViewThatFits(in: .horizontal) {
                 pages.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
                 pages.pickerStyle(.menu)
@@ -20,8 +31,38 @@ struct Preferences: View {
             switch catalog.settingsPage {
             case .home:
                 HomeShelfSettings()
-            case .libraries:
+            case .customization:
+                Picker("Library view", selection: $host.list) {
+                    Text("Grid").tag(false)
+                    Text("List").tag(true)
+                }.pickerStyle(.segmented)
+                Picker("Theme", selection: $host.appearance) {
+                    ForEach(["Dark", "Light", "System"], id: \.self) { Text($0) }
+                }.pickerStyle(.segmented)
+                Button("Customize Sidebar…") { catalog.customizeSidebar = true }
                 Toggle("Show Watchlist", isOn: $host.showWatchlist)
+                if let shelves = catalog.shelves, !catalog.accessDenied {
+                    LabeledContent("Poster size") { HomePosterSize(preview: $posterWidth) }
+                        .onChange(of: shelves.scope, initial: true) { posterWidth = Double(shelves.posterWidth ?? 148) }
+                    if let titles = catalog.home?.featured, !titles.isEmpty {
+                        GeometryReader { geometry in
+                            HStack(spacing: 12) {
+                                ForEach(titles) { item in
+                                    Thumbnail(item: item, wide: false, topAligned: true)
+                                        .frame(width: 204, height: 204 * 1.6)
+                                        .scaleEffect(posterWidth / 204)
+                                        .frame(width: posterWidth, height: posterWidth * 1.6)
+                                }
+                            }
+                            .frame(width: geometry.size.width, alignment: .leading)
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.91), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                        }
+                        .frame(height: posterWidth * 1.6)
+                        .accessibilityHidden(true)
+                    }
+                }
+            case .libraries:
+                Text("Shelfskip Default").font(.cue(21, .bold)).accessibilityAddTraits(.isHeader)
                 if let player = host.player {
                     HStack {
                         Text("Download folder")
@@ -34,7 +75,10 @@ struct Preferences: View {
                             if panel.runModal() == .OK, let url = panel.url {
                                 host.send("player_settings", ["download_folder": url.path])
                             }
-                        }
+                        }.focused($folderFocused)
+                            .onChange(of: catalog.settingsTarget, initial: true) {
+                                if catalog.settingsTarget == "" { folderFocused = true; catalog.settingsTarget = nil }
+                            }
                         Button("Use default") { host.send("player_settings", ["download_folder": NSNull()]) }
                             .disabled(player.downloadFolder == nil)
                     }
@@ -63,16 +107,9 @@ struct Preferences: View {
                     }
                 }
                 LibraryDefaults().onAppear { host.send("player_settings") }
-                Picker("Library view", selection: $host.list) {
-                    Text("Grid").tag(false)
-                    Text("List").tag(true)
-                }.pickerStyle(.segmented)
             case .playback:
                 playback
             case .accessibility:
-                Picker("Theme", selection: $host.appearance) {
-                    ForEach(["Dark", "Light", "System"], id: \.self) { Text($0) }
-                }.pickerStyle(.segmented)
                 Stepper("Hold keys for \(host.holdSeconds) s", value: $host.holdSeconds, in: 1...5)
                 if let options = host.player?.subtitleChoices {
                     ForEach(options) { option in
@@ -81,21 +118,18 @@ struct Preferences: View {
                         }
                     }
                 }
-                DisclosureGroup(isExpanded: $shortcuts) { ShortcutEditor().padding(.top, 12) } label: {
-                    Text("Keyboard shortcuts").font(.cue(21, .bold))
-                }
             case .accounts:
                 Text(viewer.name).font(.cue(21, .bold))
                 Text(viewer.paired ? "Plex + Jellyfin" : viewer.provider)
                 AccountActions(unpair: $unpair)
-            }
-            if let url = Bundle.main.url(forResource: "release-notes", withExtension: "txt"),
-               let notes = try? String(contentsOf: url, encoding: .utf8) {
-                DisclosureGroup("Release notes") {
+            case .notes:
+                if let url = Bundle.main.url(forResource: "release-notes", withExtension: "txt"),
+                   let notes = try? String(contentsOf: url, encoding: .utf8) {
                     Text(notes.trimmingCharacters(in: .whitespacesAndNewlines))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .padding(.top, 6)
+                } else {
+                    Text("Release notes unavailable")
                 }
             }
             if let update = host.updates, update.available {
@@ -119,7 +153,20 @@ struct Preferences: View {
                 Button("Disconnect", role: .destructive) { host.authenticate("unpair") }
             }
             .onChange(of: host.capturing, initial: true) {
-                if host.capturing != nil { catalog.settingsPage = .accessibility; shortcuts = true }
+                if host.capturing != nil && !viewer.player.shown { shortcuts = true }
+            }
+            .sheet(isPresented: $shortcuts, onDismiss: { shortcutsFocused = true }) {
+                VStack {
+                    HStack {
+                        Text("Keyboard shortcuts").font(.cue(21, .bold))
+                        Spacer()
+                        Button("Done") { shortcuts = false }
+                    }
+                    ScrollViewReader { proxy in
+                        ScrollView { ShortcutEditor().environment(\.scroller, proxy) }.modifier(ScrollEdges())
+                    }
+                }.padding(18).frame(minWidth: 380, idealWidth: 490, minHeight: 300, idealHeight: 480)
+                    .onExitCommand { shortcuts = false }
             }
     }
 
@@ -204,86 +251,12 @@ struct Preferences: View {
     }
 }
 
-struct HomeShelfSettings: View {
-    @Environment(Viewer.self) private var viewer
-
-    var body: some View {
-        let catalog = viewer.catalog
-        VStack(alignment: .leading, spacing: 8) {
-            if let shelves = catalog.shelves {
-                if shelves.rows.isEmpty {
-                    Text("No shelves available").foregroundStyle(.secondary)
-                }
-                ForEach(shelves.rows) { row in
-                    let index = shelves.rows.firstIndex(where: { $0.id == row.id }) ?? 0
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Toggle(row.title, isOn: Binding(get: { row.visible }, set: { visible in
-                                catalog.editShelves("home_shelf_visibility", fields: ["id": row.id, "visible": visible])
-                            })).toggleStyle(.checkbox)
-                            Spacer()
-                            if row.pinnedView == true {
-                                let label = "Unpin \(row.title) from Home"
-                                Button {
-                                    catalog.editShelves("unpin_home_view", fields: ["id": row.id])
-                                } label: { Image(systemName: "pin.slash") }
-                                    .help(label).accessibilityLabel(label)
-                            }
-                            Button {
-                                catalog.editShelves("home_shelf_move", fields: ["id": row.id, "direction": "up"])
-                            } label: { Image(systemName: "arrow.up") }
-                                .disabled(index == 0).help("Move \(row.title) up").accessibilityLabel("Move \(row.title) up")
-                            Button {
-                                catalog.editShelves("home_shelf_move", fields: ["id": row.id, "direction": "down"])
-                            } label: { Image(systemName: "arrow.down") }
-                                .disabled(index + 1 == shelves.rows.count).help("Move \(row.title) down").accessibilityLabel("Move \(row.title) down")
-                        }
-                        if row.id != "live.channels" { HStack {
-                            Picker("Card shape for \(row.title)", selection: Binding(get: { row.wide }, set: { wide in
-                                catalog.editShelves("home_shelf_style", fields: ["id": row.id, "wide": wide])
-                            })) {
-                                Text("Wide").tag(true)
-                                Text("Posters").tag(false)
-                            }.labelsHidden().accessibilityLabel("Card shape for \(row.title)")
-                            Picker("Limit for \(row.title)", selection: Binding(get: { row.limit ?? 0 }, set: { limit in
-                                let value: Any = limit == 0 ? NSNull() : limit
-                                catalog.editShelves("home_shelf_limit", fields: ["id": row.id, "limit": value])
-                            })) {
-                                if row.sort == nil && row.pinnedView != true { Text("All").tag(0) }
-                                ForEach([5, 10, 15, 20], id: \.self) { Text("\($0)").tag($0) }
-                            }.labelsHidden().accessibilityLabel("Limit for \(row.title)")
-                            if let sort = row.sort {
-                                Picker("Sort \(row.title)", selection: Binding(get: { sort }, set: { choice in
-                                    catalog.editShelves("home_shelf_sort", fields: ["id": row.id, "sort": choice])
-                                })) {
-                                    Text("Recently added").tag("added")
-                                    Text("Recently released").tag("released")
-                                    Text("Unwatched").tag("unwatched")
-                                    Text("A–Z").tag("title")
-                                }.labelsHidden().accessibilityLabel("Sort \(row.title)")
-                            }
-                        }.pickerStyle(.menu).controlSize(.small) }
-                    }
-                }
-                let label = shelves.canUndo ? "Undo reset" : "Reset Home shelves"
-                Button {
-                    catalog.editShelves(shelves.canUndo ? "undo_home_shelf_reset" : "reset_home_shelves")
-                } label: { Image(systemName: shelves.canUndo ? "arrow.uturn.backward" : "arrow.clockwise") }
-                    .disabled(!shelves.canUndo && !shelves.canReset).help(label).accessibilityLabel(label)
-            } else if catalog.refreshing {
-                Placeholder().frame(height: 28)
-            } else {
-                Text("No shelves available").foregroundStyle(.secondary)
-            }
-        }.disabled(catalog.editingShelves)
-    }
-}
-
 struct LibraryDefaults: View {
     @Environment(Viewer.self) private var viewer
     @Environment(Host.self) private var host
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var library = ""
+    @FocusState private var libraryFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -293,9 +266,16 @@ struct LibraryDefaults: View {
                     ForEach(libraries) { source in
                         Text(viewer.paired ? source.title + " · " + viewer.provider(for: source.id) : source.title).tag(source.id)
                     }
-                }.onChange(of: libraries.map(\.id), initial: true) { _, ids in
-                    let target = viewer.player.item?.library ?? viewer.profileLibrary
+                }.focused($libraryFocused).onChange(of: libraries.map(\.id), initial: true) { _, ids in
+                    let target = viewer.player.shown ? viewer.player.item?.library : viewer.profileLibrary
                     library = target.flatMap { ids.contains($0) ? $0 : nil } ?? ids[0]
+                }.onChange(of: viewer.catalog.settingsTarget, initial: true) {
+                    guard !viewer.player.shown, let target = viewer.catalog.settingsTarget, !target.isEmpty else { return }
+                    viewer.catalog.settingsTarget = nil
+                    guard libraries.contains(where: { $0.id == target }) else { return }
+                    libraryFocused = true
+                    if library == target { host.send("profile", ["library": target]) }
+                    library = target
                 }.onChange(of: library) {
                     if viewer.profileLibrary != library { viewer.profile = nil }
                     viewer.profileLibrary = library
@@ -354,7 +334,6 @@ struct ShaderPicker: View {
         })
         Picker("Video shader", selection: family) {
             ForEach(VideoShader.allCases, id: \.rawValue) { shader in Text(shader.name).tag(shader.rawValue) }
-            Text("RTX Video Super Resolution · Windows only").tag("RtxVsr").disabled(true)
         }
         if family.wrappedValue == VideoShader.anime.rawValue {
             if playback {

@@ -245,6 +245,9 @@ impl Host {
     }
 
     fn dispatch(&mut self, action: &str, m: &Value) -> Result<()> {
+        if self.season_together(action, m) {
+            return Ok(());
+        }
         if matches!(action, "home" | "page" | "details") {
             for v in self.viewer.iter_mut().chain(self.sources.additional_mut()) {
                 v.images.home = action == "home";
@@ -401,6 +404,7 @@ impl Host {
                 self.step = Login::Out;
             }
             "sources"=>{
+                self.step = Login::Out;
                 let other=self.sources.server()?.clone();let primary=server()?;
                 let cache = self.cache.clone();
                 self.login(action,move |_|libraries::choices(primary,Box::new(other), &cache));
@@ -429,7 +433,7 @@ impl Host {
                     Ok(Login::Out)
                 });
             }
-            "home_shelves" | "home_shelf_visibility" | "home_shelf_move" | "home_shelf_style" | "home_shelf_limit" | "home_shelf_sort" | "reset_home_shelves" | "undo_home_shelf_reset" => {
+            "home_shelves" | "home_shelf_visibility" | "home_shelf_move" | "home_shelf_reorder" | "home_poster_width" | "home_shelf_style" | "home_shelf_limit" | "home_shelf_sort" | "reset_home_shelves" | "undo_home_shelf_reset" => {
                 let shelves = self.home_shelves.as_mut().context("Connect a server first")?;
                 self.events.push_back(shelves.edit(m)?);
             }
@@ -496,6 +500,7 @@ impl Host {
                 }
                 let mut event = serde_json::to_value(settings)?;
                 event["event"] = json!("player_settings");
+                event["rtx_vsr_supported"] = json!(crate::mpv::rtx_vsr_supported());
                 event["artwork_bytes"] = json!(shelfskip_core::artwork_bytes(&self.cache));
                 event["artwork_busy"] = json!(self.artwork_job.is_some());
                 event["download_folder"] = json!(Downloads::folder(&self.data)?);
@@ -702,7 +707,10 @@ impl Host {
                 json!({"event":"users","users":rows.iter().map(|u|json!({"title":u.title,"protected":u.protected})).collect::<Vec<_>>()})
             }
             Login::Sources(other, primary, secondary) => {
-                json!({"event":"sources","provider":other.provider(),"name":other.name(),"primary":primary,"secondary":secondary,"pairs":self.sources.rules})
+                let server = &self.viewer.as_ref().context("Connect a server first")?.server;
+                let pairs: Vec<_> = self.sources.rules.iter().filter(|p| p.validate(primary, secondary).is_ok()).collect();
+                json!({"event":"sources","primary_name":server.name(),"primary_provider":server.provider(),
+                    "provider":other.provider(),"name":other.name(),"primary":primary,"secondary":secondary,"pairs":pairs})
             }
             Login::Connected(..) => {
                 let Login::Connected(s, extra, warning) = login else {
@@ -956,6 +964,7 @@ impl Host {
             {
                 self.sources.decorate(viewer, event);
             }
+            self.sources.sidebar_labels(self.viewer.as_ref(), &mut event["data"]);
             shelves.present_navigation(&mut event["data"], |id| {
                 let (viewer, raw) = self.sources.resume_owner(self.viewer.as_ref(), id)?;
                 (!viewer.denied).then(|| format!("{}/{raw}", viewer.server.scope()))
@@ -1541,6 +1550,7 @@ impl Viewer {
                 self.player.session.send(Command::Open(start, queue));
             }
             "stop" => {
+                self.player.season_party_pending = false;
                 self.player.session.send(Command::Close);
             }
             "offline" => self

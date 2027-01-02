@@ -91,7 +91,12 @@ pub fn icon(name: &str, size: i32, dark: bool) -> gtk::Image {
         "close-player",
         "clock",
         "format-dolby",
-        "appearance"
+        "appearance",
+        "plex",
+        "jellyfin",
+        "handle",
+        "edit",
+        "hide-password"
     );
     if !svg.is_empty()
         && let Ok(loader) = PixbufLoader::with_type("svg")

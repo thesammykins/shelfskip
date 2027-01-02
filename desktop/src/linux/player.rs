@@ -1708,6 +1708,9 @@ impl Ui {
             if w.visible_dialog().is_some()
                 || options.upgrade().is_some_and(|p| p.is_active())
                 || !nav.upgrade().is_some_and(|p| p.is_visible())
+                || gtk::prelude::GtkWindowExt::focus(&w)
+                    .and_then(|focus| focus.ancestor(gtk::Popover::static_type()))
+                    .is_some_and(|popover| popover.has_css_class("shortcut-menu"))
             {
                 return Propagation::Proceed;
             }

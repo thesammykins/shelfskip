@@ -23,6 +23,8 @@ struct Saved {
     #[serde(flatten)]
     arrangement: Arrangement,
     #[serde(default)]
+    poster_width: Value,
+    #[serde(default)]
     channels: Vec<String>,
     #[serde(default)]
     libraries: Vec<String>,
@@ -51,6 +53,11 @@ struct Shelf {
 }
 
 const LIMITS: [usize; 4] = [5, 10, 15, 20];
+const DEFAULT_POSTER_WIDTH: u16 = 148;
+
+fn valid_poster_width(width: u16) -> bool {
+    (108..=204).contains(&width) && width % 4 == 0
+}
 
 fn defaults_wide(id: &str) -> bool {
     matches!(id, "resume" | "next_up" | "live.channels")
@@ -77,6 +84,8 @@ enum Edit {
     HomeShelves,
     HomeShelfVisibility { id: String, visible: bool },
     HomeShelfMove { id: String, direction: Direction },
+    HomeShelfReorder { expected: Vec<String>, order: Vec<String> },
+    HomePosterWidth { width: u16 },
     HomeShelfStyle { id: String, wide: bool },
     HomeShelfLimit { id: String, limit: Option<usize> },
     HomeShelfSort { id: String, sort: HomeOrder },
@@ -88,6 +97,7 @@ pub(super) struct HomeShelves {
     path: PathBuf,
     scope: String,
     arrangement: Arrangement,
+    poster_width: u16,
     pub(super) channels: Vec<String>,
     libraries: Vec<String>,
     pub(super) views: Vec<SavedView>,
@@ -131,6 +141,7 @@ impl HomeShelves {
         let path = data.join(&scope).join("home-shelves.json");
         let Saved {
             mut arrangement,
+            poster_width,
             mut channels,
             mut libraries,
             mut views,
@@ -153,6 +164,8 @@ impl HomeShelves {
             path,
             scope,
             arrangement,
+            poster_width: poster_width.as_u64().and_then(|width| u16::try_from(width).ok())
+                .filter(|&width| valid_poster_width(width)).unwrap_or(DEFAULT_POSTER_WIDTH),
             channels,
             libraries,
             views,
@@ -173,6 +186,7 @@ impl HomeShelves {
             &self.path,
             &serde_json::to_vec(&Saved {
                 arrangement: arrangement.clone(),
+                poster_width: json!(self.poster_width),
                 channels: channels.to_vec(),
                 libraries: libraries.to_vec(),
                 views: views.to_vec(),
@@ -344,6 +358,7 @@ impl HomeShelves {
         json!({
             "event": "home_shelves",
             "scope": self.scope,
+            "poster_width": self.poster_width,
             "rows": self.ordered().into_iter().map(|shelf| json!({
                 "id": shelf.id, "title": shelf.title,
                 "visible": !self.arrangement.hidden.contains(&shelf.id),
@@ -368,6 +383,16 @@ impl HomeShelves {
         let mut undo = None;
         match edit {
             Edit::HomeShelves => unreachable!(),
+            Edit::HomePosterWidth { width } => {
+                ensure!(valid_poster_width(width), "Choose a poster width from 108 to 204");
+                if width != self.poster_width {
+                    let previous = std::mem::replace(&mut self.poster_width, width);
+                    if let Err(error) = self.save(&next, &self.channels, &self.libraries, &self.views) {
+                        self.poster_width = previous;
+                        return Err(error);
+                    }
+                }
+            }
             Edit::HomeShelfVisibility { id, visible } => {
                 ensure!(
                     self.available.iter().any(|row| row.id == id),
@@ -396,6 +421,21 @@ impl HomeShelves {
                 if let Some(to) = to {
                     ids.swap(from, to);
                     next.arranged(ids);
+                }
+            }
+            Edit::HomeShelfReorder { expected, order } => {
+                ensure!(
+                    self.ordered().iter().map(|shelf| &shelf.id).eq(&expected),
+                    "Home shelves changed; reopen the arrangement"
+                );
+                ensure!(
+                    order.len() == expected.len()
+                        && order.iter().collect::<BTreeSet<_>>()
+                            == expected.iter().collect::<BTreeSet<_>>(),
+                    "Arrange the current Home shelves"
+                );
+                if order != expected {
+                    next.arranged(order);
                 }
             }
             Edit::HomeShelfStyle { id, wide } => {

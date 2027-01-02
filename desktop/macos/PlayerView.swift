@@ -302,7 +302,7 @@ private struct PlayerOptions: View {
     let limit: CGFloat
     @State private var trackHeight: CGFloat = 0
 
-    private var fitsContent: Bool { panel == .audio || panel == .subtitles || panel == .settings }
+    private var fitsContent: Bool { panel == .audio || panel == .subtitles || panel == .tracks || panel == .settings }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -323,7 +323,12 @@ private struct PlayerOptions: View {
                 ScrollViewReader { proxy in ScrollView {
                 VStack(alignment: .leading, spacing: panel == .settings ? 7 : 12) {
                     switch panel {
-                    case .audio, .subtitles: tracks
+                    case .audio, .subtitles: tracks(audio: panel == .audio)
+                    case .tracks:
+                        Text("Audio").font(.cue(14, .semibold)).accessibilityAddTraits(.isHeader)
+                        tracks(audio: true)
+                        Text("Subtitles").font(.cue(14, .semibold)).accessibilityAddTraits(.isHeader)
+                        tracks(audio: false)
                     case .settings: settings
                     case .library: LibraryDefaults()
                     case .shortcuts: ShortcutEditor()
@@ -353,13 +358,12 @@ private struct PlayerOptions: View {
             .frame(maxHeight: panel == .party ? limit : nil)
     }
 
-    @ViewBuilder private var tracks: some View {
-        let audio = panel == .audio
+    @ViewBuilder private func tracks(audio: Bool) -> some View {
         let choices = player.tracks.filter { $0.kind == (audio ? "Audio" : "Subtitle") }
-        if !audio { trackRow("Off", id: 0, selected: status.subtitles == nil || status.subtitles == 0) }
+        if !audio { trackRow("Off", id: 0, selected: status.subtitles == nil || status.subtitles == 0, audio: false) }
         if audio && choices.isEmpty { Text("No audio tracks") }
         ForEach(choices) { track in
-            trackRow(track.label, id: track.id, selected: track.id == (audio ? status.audio : status.subtitles))
+            trackRow(track.label, id: track.id, selected: track.id == (audio ? status.audio : status.subtitles), audio: audio)
         }
         if audio {
             if !status.casting, status.seriesAudioAvailable {
@@ -404,8 +408,8 @@ private struct PlayerOptions: View {
         }
     }
 
-    private func trackRow(_ label: String, id: Int, selected: Bool) -> some View {
-        Button { player.control(panel == .audio ? "audio" : "subtitles", id) } label: {
+    private func trackRow(_ label: String, id: Int, selected: Bool, audio: Bool) -> some View {
+        Button { player.control(audio ? "audio" : "subtitles", id) } label: {
             HStack {
                 Text(label).multilineTextAlignment(.leading)
                 Spacer()

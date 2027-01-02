@@ -16,6 +16,8 @@ use std::{
 mod ordered;
 mod ordered_browse;
 mod selected;
+#[path = "season_together.rs"]
+mod season_together;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +25,18 @@ pub(super) struct Pair {
     primary: String,
     secondary: String,
     prefer: String,
+}
+
+impl Pair {
+    pub(super) fn validate(&self, primary: &[Item], secondary: &[Item]) -> Result<()> {
+        let left = primary.iter().find(|i| i.id == self.primary && i.kind == Kind::Library)
+            .context("Refresh available libraries")?;
+        let right = secondary.iter().find(|i| i.id == self.secondary && i.kind == Kind::Library)
+            .context("Refresh available libraries")?;
+        ensure!(left.library_type.is_some() && left.library_type == right.library_type,
+            "Choose libraries of the same type");
+        Ok(())
+    }
 }
 
 pub(super) struct Link {
@@ -35,13 +49,29 @@ pub(super) fn choices(primary: Server, second: Box<Server>, cache: &Path) -> Res
         primary.provider() != second.provider(),
         "Choose the other provider"
     );
-    let q = Query::new(Browse::Libraries);
-    let left = match primary.browse(&q) {
-        Ok(page) => page.items,
+    let read = |server: &Server| -> Result<Vec<Item>> {
+        let mut query = Query::new(Browse::Libraries);
+        let mut libraries = Vec::new();
+        let mut seen = HashSet::new();
+        loop {
+            let page = server.browse(&query)?;
+            libraries.extend(
+                page.items.into_iter().filter(|item| {
+                    item.kind == Kind::Library && seen.insert(item.id.clone())
+                }),
+            );
+            let Some(next) = page.next else { break };
+            ensure!(next > query.offset, "Invalid library continuation");
+            query.offset = next;
+        }
+        Ok(libraries)
+    };
+    let left = match read(&primary) {
+        Ok(items) => items,
         Err(error) => return Login::recovery_error(&primary, cache, error),
     };
-    let right = match second.browse(&q) {
-        Ok(page) => page.items,
+    let right = match read(&second) {
+        Ok(items) => items,
         Err(error) => return Login::recovery_error(&second, cache, error),
     };
     Ok(Login::Sources(second, left, right))
@@ -78,10 +108,7 @@ impl Link {
     pub fn new(server: Server, left: &[Item], right: &[Item], input: &Value) -> Result<Self> {
         let rules = Self::rules(input)?;
         for p in &rules {
-            ensure!(
-                left.iter().any(|i| i.id == p.primary) && right.iter().any(|i| i.id == p.secondary),
-                "Refresh available libraries"
-            );
+            p.validate(left, right)?;
         }
         Ok(Self { server, rules })
     }
@@ -144,6 +171,7 @@ struct WatchlistRead {
 pub(super) struct Sources {
     pub other: Option<Viewer>,
     pub rules: Vec<Pair>,
+    season_together: season_together::SeasonTogether,
     playing_other: bool,
     cast_origin: Option<Value>,
     plan_other: bool,
@@ -787,6 +815,28 @@ impl Sources {
         Ok(Some(&rule.secondary))
     }
 
+    pub(super) fn sidebar_labels(&self, primary: Option<&Viewer>, data: &mut Value) {
+        // Only mark a combined row when both libraries are in this response.
+        let paired: HashSet<_> = data["source_libraries"].as_array().into_iter().flatten()
+            .filter_map(|row| row["id"].as_str()?.strip_prefix("b:").map(str::to_owned))
+            .collect();
+        for key in ["libraries", "source_libraries"] {
+            for row in data.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+                let Some(id) = row["id"].as_str() else { continue };
+                let Some((owner, _)) = self.resume_owner(primary, id) else { continue };
+                if owner.denied { continue }
+                let mut providers = vec![owner.server.provider()];
+                if let Some(other) = self.other.as_ref().filter(|v| !v.denied)
+                    && self.rules.iter().any(|r| r.primary == id && paired.contains(&r.secondary))
+                {
+                    providers.push(other.server.provider());
+                }
+                row["sidebar_providers"] = json!(providers);
+                row["sidebar_server"] = json!(owner.server.name());
+            }
+        }
+    }
+
     pub(super) fn decorate(&self, primary: &Viewer, e: &mut Value) {
         if e["event"] == "details" {
             let data = &mut e["data"];
@@ -1211,6 +1261,10 @@ impl Sources {
             } else {
                 &mut *primary
             };
+            ensure!(
+                !old.player.in_group(),
+                "Leave the party before switching servers."
+            );
             old.dispatch("stop", &Value::Null)?;
             self.playing_other = use_other;
         }

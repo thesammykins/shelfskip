@@ -165,10 +165,11 @@ pub enum Command {
     Settings(Settings),
     #[cfg(unix)]
     Display(Option<u32>),
-    Group(syncplay::Action),
+    Group(syncplay::Action, Option<String>),
     Party {
         endpoint: Option<String>,
         invite: Option<String>,
+        start: Option<Start>,
     },
     PartyAction(i32, party::Action),
     LeaveParty,
@@ -387,6 +388,7 @@ impl Session {
                     party_status,
                     party_index: 0,
                     matched_series: None,
+                    season_group_seed: None,
                 };
                 match engine.journal.pending(&engine.server) {
                     Ok(pending) => {
@@ -407,7 +409,8 @@ impl Session {
                             let joining = matches!(
                                 command,
                                 Command::Group(
-                                    syncplay::Action::Join(_) | syncplay::Action::Create(_)
+                                    syncplay::Action::Join(_) | syncplay::Action::Create(_),
+                                    _
                                 )
                             );
                             if let Err(e) = engine.command(command) {
@@ -804,6 +807,7 @@ struct Engine {
     party_status: Arc<Mutex<Option<PartyStatus>>>,
     party_index: u32,
     matched_series: Option<(String, String)>,
+    season_group_seed: Option<String>,
 }
 
 impl Engine {
@@ -1423,6 +1427,7 @@ impl Engine {
         self.party = None;
         *self.party_status.lock().unwrap() = None;
         self.matched_series = None;
+        self.season_group_seed = None;
         self.party_index = 0;
         if self.joined
             && let Some(room) = &self.room
@@ -1520,22 +1525,33 @@ impl Engine {
                 }
             }
             Command::LibraryQueue(items, shuffle, unwatched, refusals) => {
-                ensure!(!self.joined && self.party.is_none(), "Leave the group before playing a library");
+                ensure!(
+                    !self.joined && self.party.is_none(),
+                    "Leave the group before playing a library"
+                );
                 self.input = Instant::now();
                 let refusals = Arc::new(refusals);
-                self.queue = items.into_iter().map(|item| QueueTitle {
-                    id: item.id,
-                    show_unwatched: (item.kind == shelfskip_core::Kind::Series).then_some(unwatched),
-                    from_start: shuffle,
-                    refusals: Some(refusals.clone()),
-                }).collect();
+                self.queue = items
+                    .into_iter()
+                    .map(|item| QueueTitle {
+                        id: item.id,
+                        show_unwatched: (item.kind == shelfskip_core::Kind::Series)
+                            .then_some(unwatched),
+                        from_start: shuffle,
+                        refusals: Some(refusals.clone()),
+                    })
+                    .collect();
                 self.next_title(false);
             }
             Command::Close => {
                 self.leave();
                 self.stop(State::Stopped);
             }
-            Command::Party { endpoint, invite } => {
+            Command::Party {
+                endpoint,
+                invite,
+                start,
+            } => {
                 ensure!(
                     !self.joined
                         && self.party.is_none()
@@ -1549,6 +1565,10 @@ impl Engine {
                     Some(endpoint) => Party::connect(&endpoint, invite.as_deref())?,
                     None => Party::direct(invite.as_deref())?,
                 });
+                if let Some(start) = start {
+                    self.queue.clear();
+                    self.load(start);
+                }
             }
             Command::PartyAction(sequence, action) => {
                 if let Some(party) = &mut self.party {
@@ -1561,7 +1581,7 @@ impl Engine {
                     self.stop(State::Stopped);
                 }
             }
-            Command::Group(action) => {
+            Command::Group(action, seed) => {
                 ensure!(
                     self.party.is_none()
                         && self.direct.is_none()
@@ -1575,6 +1595,14 @@ impl Engine {
                     self.room = Some(Room::start(&self.server)?);
                 }
                 if let Some(room) = &self.room {
+                    if matches!(
+                        action,
+                        syncplay::Action::Create(_)
+                            | syncplay::Action::Join(_)
+                            | syncplay::Action::Leave
+                    ) {
+                        self.season_group_seed = seed;
+                    }
                     room.send(action);
                 }
             }
@@ -1969,7 +1997,7 @@ impl Engine {
                     Control::Shader(shader) => {
                         active.save_shader = false;
                         active.video = player.shader(shader, &self.cache)?;
-                        active.save_shader = true;
+                        active.save_shader = shader != Shader::RtxVsr || active.video.configured() == shader;
                         active.last_sample = Instant::now() - Duration::from_millis(50);
                     }
                 }
@@ -1979,6 +2007,9 @@ impl Engine {
     }
 
     fn group(&mut self, update: syncplay::Update) -> Result<()> {
+        if matches!(update, syncplay::Update::Error) {
+            self.season_group_seed = None;
+        }
         if let syncplay::Update::Group(event) = &update {
             match event {
                 Event::Joined(_) => {
@@ -1995,8 +2026,16 @@ impl Engine {
                     }
                     self.joined = true;
                     self.queue.clear();
+                    if let (Some(id), Some(room)) =
+                        (self.season_group_seed.take(), self.room.as_ref())
+                    {
+                        room.send(syncplay::Action::Queue(vec![id], 0, 0));
+                    }
                 }
-                Event::Left => self.joined = false,
+                Event::Left => {
+                    self.joined = false;
+                    self.season_group_seed = None;
+                }
                 Event::Queue(ids) if ids.is_empty() => self.stop(State::Stopped),
                 Event::Load {
                     item_id,
@@ -2315,6 +2354,11 @@ impl Engine {
             return Ok(());
         }
         if let Some(rx) = &self.loading {
+            // A local episode can resolve before the relay assigns the host a seat.
+            // Keep polling the room and leave the result cancellable until then.
+            if self.party.as_ref().is_some_and(|p| p.host() && p.timeline().is_none()) {
+                return Ok(());
+            }
             match rx.try_recv() {
                 Ok(Err(error)) if self.library_loading && !self.queue.is_empty()
                     && !matches!(error.downcast_ref::<RequestError>(), Some(RequestError::Http(401 | 403) | RequestError::ViewerChanged)) => {

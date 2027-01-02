@@ -143,7 +143,7 @@ import MediaPlayer
     }
 }
 
-@MainActor final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@MainActor final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
     let host: Host
     private(set) var window: NSWindow!
     private(set) var video: VideoSurface?
@@ -209,8 +209,14 @@ import MediaPlayer
         app.addItem(withTitle: "About Shelfskip", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(action("settings", title: "Settings…"))
+        app.addItem(action("accounts", title: "Accounts…"))
         app.addItem(withTitle: "Hide Shelfskip", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Shelfskip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = NSMenu(title: "File")
+        bar.addItem(withTitle: "File", action: nil, keyEquivalent: "").submenu = file
+        for (id, title) in [("search", "Search"), ("commands", "Commands"), ("refresh", "Refresh"), ("downloads", "Downloads")] {
+            file.addItem(action(id, title: title))
+        }
         let edit = NSMenu(title: "Edit")
         bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         for (name, key, selector) in [("Undo", "z", "undo:"), ("Cut", "x", "cut:"), ("Copy", "c", "copy:"),
@@ -219,20 +225,33 @@ import MediaPlayer
         }
         let view = NSMenu(title: "View")
         bar.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = view
-        for (id, title) in [("commands", "Commands"), ("shortcuts", "Keyboard Shortcuts"), ("search", "Search"), ("back", "Back"),
-                            ("forward", "Forward"), ("refresh", "Refresh")] {
+        for (id, title) in [("sidebar", "Show Sidebar"), ("grid", "Grid"), ("list", "List"),
+                            ("appearance", "Switch to Light Mode"), ("back", "Back"), ("forward", "Forward")] {
             view.addItem(action(id, title: title))
         }
         // With its own action, macOS would add a second full-screen item.
-        let fullScreen = action("fullscreen", title: "Toggle Full Screen")
+        let fullScreen = action("fullscreen", title: "Enter Full Screen")
         fullScreen.target = nil
         fullScreen.action = #selector(NSWindow.toggleFullScreen(_:))
         view.addItem(fullScreen)
+        let playback = NSMenu(title: "Playback")
+        playback.delegate = self
+        bar.addItem(withTitle: "Playback", action: nil, keyEquivalent: "").submenu = playback
+        for (id, title) in [("featured_play", "Play"), ("library_settings", "Library Settings…"), ("pause", "Pause"),
+                            ("playback_options", "Playback Options…"), ("tracks", "Audio and Subtitles…"),
+                            ("chapter_previous", "Previous Chapter"), ("chapter_next", "Next Chapter"), ("mute", "Mute")] {
+            playback.addItem(action(id, title: title))
+        }
         let windows = NSMenu(title: "Window")
         bar.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = windows
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let help = NSMenu(title: "Help")
+        bar.addItem(withTitle: "Help", action: nil, keyEquivalent: "").submenu = help
+        help.addItem(action("shortcuts", title: "Keyboard Shortcuts"))
+        help.addItem(action("release_notes", title: "Release Notes"))
         NSApp.windowsMenu = windows
+        NSApp.helpMenu = help
         NSApp.mainMenu = bar
     }
 
@@ -258,8 +277,92 @@ import MediaPlayer
     }
 
     @objc private func choose(_ item: NSMenuItem) {
-        guard let id = item.representedObject as? String else { return }
-        perform(id)
+        guard let id = item.representedObject as? String, validateMenuItem(item), let viewer = host.viewer else { return }
+        let catalog = viewer.catalog
+        let player = viewer.player
+        switch id {
+        case "accounts": catalog.settingsPage = .accounts; catalog.go(.settings)
+        case "downloads": catalog.go(.downloads)
+        case "sidebar":
+            if compactSidebar { catalog.drawer.toggle() } else { host.sidebar.toggle() }
+        case "grid", "list": host.list = id == "list"
+        case "appearance": host.appearance = lightAppearance ? "Dark" : "Light"
+        case "featured_play": if let title = menuTitle { catalog.play(title) }
+        case "library_settings":
+            if case let .children(library) = catalog.screen, library.kind == .library {
+                viewer.showSettings(for: library.id)
+            } else if let library = menuTitle?.library {
+                viewer.showSettings(for: library)
+            } else {
+                catalog.settingsPage = .libraries; catalog.go(.settings)
+            }
+        case "playback_options": player.panel = .settings
+        case "tracks": player.panel = .tracks
+        case "pause", "chapter_previous", "chapter_next", "mute":
+            if let shortcut = host.shortcut(id) { player.perform(shortcut) }
+        case "release_notes": catalog.settingsPage = .notes; catalog.go(.settings)
+        default: perform(id)
+        }
+    }
+
+    private var compactSidebar: Bool { (window.contentView?.bounds.width ?? 0) < 990 }
+    private var lightAppearance: Bool {
+        host.appearance == "System" ? NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua : host.appearance == "Light"
+    }
+
+    private var menuTitle: Title? {
+        guard let catalog = host.viewer?.catalog else { return nil }
+        switch catalog.screen {
+        case .home: return catalog.featured
+        case let .details(title): return catalog.detail?.item ?? title
+        default: return nil
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let playing = host.viewer?.player.shown == true
+        for item in menu.items {
+            let browsing = ["featured_play", "library_settings"].contains(item.representedObject as? String ?? "")
+            item.isHidden = playing == browsing
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let id = item.representedObject as? String else { return true }
+        guard host.login == nil, let viewer = host.viewer, !viewer.planning, viewer.plan == nil,
+              viewer.titleCast == nil, viewer.opening == nil, viewer.playlistPanel == nil,
+              window.attachedSheet == nil, host.capturing == nil else { return false }
+        let catalog = viewer.catalog
+        let player = viewer.player
+        switch id {
+        case "commands", "shortcuts": return true
+        case "pause", "chapter_previous", "chapter_next", "mute":
+            if id == "pause" { item.title = player.status?.paused == true ? "Play" : "Pause" }
+            if id == "mute" { item.title = player.status?.muted == true ? "Unmute" : "Mute" }
+            if id.hasPrefix("chapter_"), player.chapters.isEmpty { return false }
+            return player.shown && host.shortcut(id).map(player.available) == true
+        case "playback_options", "tracks": return player.shown && player.status?.casting == false
+        default: break
+        }
+        guard !player.shown else { return false }
+        switch id {
+        case "sidebar":
+            item.title = (compactSidebar ? catalog.drawer : host.sidebar) ? "Hide Sidebar" : "Show Sidebar"
+            return true
+        case "grid", "list":
+            item.state = host.list == (id == "list") ? .on : .off
+            if case let .children(library) = catalog.screen { return !catalog.accessDenied && library.kind == .library }
+            return false
+        case "appearance": item.title = lightAppearance ? "Switch to Dark Mode" : "Switch to Light Mode"; return true
+        case "back": return !catalog.history.isEmpty
+        case "forward": return !catalog.forward.isEmpty
+        case "search", "library_settings": return !catalog.accessDenied
+        case "featured_play":
+            let title = menuTitle
+            item.title = title.map { "\($0.action) \($0.title)" } ?? "Play"
+            return !catalog.accessDenied && title?.playable == true
+        default: return true
+        }
     }
 
     /// Actions that work everywhere or while browsing. The player runs its own.
@@ -293,6 +396,9 @@ import MediaPlayer
     }
 
     private func handle(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown, host.capturing != nil, let sheet = window.attachedSheet, event.window == sheet {
+            return host.capture(event)
+        }
         guard window.isKeyWindow, event.window == window, let viewer = host.viewer,
               host.login == nil, viewer.opening == nil else { return false }
         let catalog = viewer.catalog
@@ -321,7 +427,13 @@ import MediaPlayer
             if !player.shown, event.buttonNumber == 4 { catalog.advance(); return true }
             return false
         }
+        if event.type == .keyDown, !player.shown, !catalog.palette, !catalog.accessDenied,
+           let key = catalog.sidebarFocus, event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)) {
+            catalog.sidebarMenu = key
+            return true
+        }
         if event.type == .keyDown, event.keyCode == 53 {
+            if let key = catalog.sidebarMenu { catalog.sidebarMenu = nil; catalog.restoreShortcut = key; return true }
             if catalog.palette { catalog.palette = false; return true }
             if catalog.drawer { catalog.drawer = false; return true }
             if host.notice != nil { host.notice = nil; return true }
@@ -492,7 +604,7 @@ import MediaPlayer
     func windowDidExitFullScreen(_ notification: Notification) { host.viewer?.player.fullScreen = false }
     func windowDidResignKey(_ notification: Notification) {
         host.viewer?.player.blurred()
-        if host.capturing != nil { host.startCapture(nil) }
+        if host.capturing != nil && window.attachedSheet == nil { host.startCapture(nil) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { pictureInPicture == nil }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

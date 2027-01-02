@@ -26,23 +26,8 @@ struct Libraries: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Library").font(.cue(30, .bold))
-            ForEach(catalog.destinations.filter { !Destination.tabs.contains($0) }, id: \.key) { destination in
-                Button { catalog.go(destination) } label: {
-                    HStack(spacing: 16) {
-                        CueIcon(name: destination.icon, size: 23).foregroundStyle(.blue)
-                        Text(destination.name).font(.cue(17, .medium))
-                        Spacer()
-                        CueIcon(name: "chevron", size: 17).foregroundStyle(.secondary)
-                    }.frame(height: 37).contentShape(Rectangle())
-                }.buttonStyle(.plain).contextMenu {
-                    if case let .children(item) = destination, item.kind == .library, catalog.home?.navigationScope != nil {
-                        let pinned = catalog.home?.navigationLibraries?.contains(where: { $0.id == item.id }) == true
-                        Button(pinned ? "Unpin from Navigation" : "Pin to Navigation") {
-                            catalog.setLibraryPin(item, pinned: !pinned)
-                        }.disabled(catalog.pinningLibrary)
-                    }
-                }
-            }
+            ShortcutRows(indexOnly: true)
+            Button("Customize Shortcuts…") { catalog.customizeSidebar = true }
         }.padding(.horizontal, layout.inset)
     }
 }
@@ -317,6 +302,10 @@ struct TitlesView: View {
                 HStack {
                     Action("Play", "play") { catalog.play(title) }
                     Action("Download", "download") { viewer.download(title) }
+                    if title.kind == .season, let items {
+                        SeasonTogetherButton(season: title.id, episodes: items.filter { $0.kind == .episode }.map(\.id),
+                                             copy: nil, response: viewer.seasonTogether).id(title.id)
+                    }
                     if title.kind == .playlist {
                         Menu("More actions") {
                             Button("Shuffle") { catalog.play(title, fields: ["id": title.id, "shuffle": true]) }

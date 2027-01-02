@@ -5,6 +5,7 @@ struct HomeView: View {
     @Environment(\.layout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var preview: Title?
+    @State private var posterWidth = 148.0
 
     var body: some View {
         let home = catalog.home
@@ -16,6 +17,12 @@ struct HomeView: View {
                     Spotlight(titles: home?.featured ?? [], preview: preview).frame(height: layout.banner)
                 }
                 VStack(alignment: .leading, spacing: 21) {
+                    if catalog.shelves != nil {
+                        HStack {
+                            Spacer()
+                            HomePosterSize(preview: $posterWidth)
+                        }
+                    }
                     if let rows = home?.rows {
                         ForEach(rows) { row in
                             if row.failed {
@@ -40,12 +47,15 @@ struct HomeView: View {
                     if let home, home.featured.isEmpty { Libraries() }
                 }.padding(.horizontal, layout.inset)
                     .environment(\.bannerPreview, $preview)
+                    .environment(\.homePosterWidth, CGFloat(posterWidth))
                     // A first connection has no shelf order yet. Fade the group
                     // into place rather than sliding rows past one another.
                     .id(home != nil).transition(.opacity)
             }
         }
         .environment(\.openingHome, true)
+        .onChange(of: catalog.shelves?.scope, initial: true) { posterWidth = Double(catalog.shelves?.posterWidth ?? 148) }
+        .onChange(of: catalog.shelves?.posterWidth) { posterWidth = Double(catalog.shelves?.posterWidth ?? 148) }
         .animation(reduced ? nil : .easeInOut(duration: 0.28), value: home != nil || catalog.failed)
     }
 }
@@ -110,14 +120,13 @@ private struct Spotlight: View {
     @Environment(Viewer.self) private var viewer
     @Environment(\.layout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var selection: String?
     @State private var rotating = true
     @State private var hovering = false
     @FocusState private var focused: Bool
     let titles: [Title]
     let preview: Title?
 
-    private var index: Int { titles.firstIndex { $0.id == selection } ?? 0 }
+    private var index: Int { titles.firstIndex { $0.id == catalog.featuredSelection } ?? 0 }
     private var running: Bool {
         titles.count > 1 && preview == nil && !reduced && rotating && !hovering && !focused && !viewer.player.shown && !catalog.palette && viewer.opening == nil
     }
@@ -133,7 +142,7 @@ private struct Spotlight: View {
                             Tool(rotating ? "pause" : "play", rotating ? "Pause banner" : "Rotate banner", size: 12) { rotating.toggle() }
                         }
                         ForEach(titles.indices, id: \.self) { i in
-                            Button { selection = titles[i].id } label: {
+                            Button { catalog.featuredSelection = titles[i].id } label: {
                                 Circle().fill(.white.opacity(titles[i].id == title.id ? 1 : 0.43)).frame(width: 7, height: 7)
                                     .frame(width: 18, height: 28).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel(titles[i].name)
@@ -164,7 +173,7 @@ private struct Spotlight: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 guard titles.count > 1 else { return }
-                selection = titles[(index + 1) % titles.count].id
+                catalog.featuredSelection = titles[(index + 1) % titles.count].id
             }
         }
     }
@@ -298,6 +307,7 @@ struct Banner: View {
 struct Shelf: View {
     @Environment(Catalog.self) private var catalog
     @Environment(\.layout) private var layout
+    @Environment(\.homePosterWidth) private var posterWidth
     @Environment(\.accessibilityReduceMotion) private var reduced
     let destination: Destination?
     let items: [Title]?
@@ -305,6 +315,9 @@ struct Shelf: View {
     var heading: String?
     @State private var offset = 0
     @State private var edges: HorizontalEdge.Set = []
+
+    private var tileWidth: CGFloat { (!wide ? posterWidth : nil) ?? layout.tile(wide: wide) }
+    private var visibleCount: Int { max(1, Int((layout.inner + layout.gap) / (tileWidth + layout.gap))) }
 
     var body: some View {
         if items?.isEmpty != true {
@@ -324,7 +337,7 @@ struct Shelf: View {
                             Text(heading).font(.cue(layout.phone ? 19 : 21, .bold)).accessibilityAddTraits(.isHeader)
                         }
                         Spacer()
-                        let count = layout.columns(wide: wide)
+                        let count = visibleCount
                         if let items, items.count > count {
                             if edges.contains(.leading) { Tool("chevron.left", "Scroll left", size: 14) { scroll(proxy, by: -count, limit: items.count - count) } }
                             if edges.contains(.trailing) { Tool("chevron", "Scroll right", size: 14) { scroll(proxy, by: count, limit: items.count - count) } }
@@ -332,14 +345,14 @@ struct Shelf: View {
                     }.frame(height: 30)
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: layout.gap) {
-                            ForEach(0..<(items?.count ?? layout.columns(wide: wide)), id: \.self) { index in
-                                Tile(item: items?[index], wide: wide).frame(width: layout.tile(wide: wide)).id(index)
+                            ForEach(0..<(items?.count ?? visibleCount), id: \.self) { index in
+                                Tile(item: items?[index], wide: wide).frame(width: tileWidth).id(index)
                             }
                         }
                     }.frame(width: layout.inner)
                         .modifier(ScrollEdges(horizontal: true, visible: $edges))
                         .onScrollGeometryChange(for: Int.self) { geo in
-                            Int((geo.contentOffset.x / (layout.tile(wide: wide) + layout.gap)).rounded())
+                            Int((geo.contentOffset.x / (tileWidth + layout.gap)).rounded())
                         } action: { _, value in offset = max(0, value) }
                 }
             }
@@ -354,12 +367,14 @@ struct Shelf: View {
 
 extension EnvironmentValues {
     @Entry var bannerPreview: Binding<Title?>? = nil
+    @Entry var homePosterWidth: CGFloat? = nil
 }
 
 struct Tile: View {
     @Environment(Catalog.self) private var catalog
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.bannerPreview) private var preview
+    @Environment(\.homePosterWidth) private var posterWidth
     let item: Title?
     let wide: Bool
     @State private var hovering = false
@@ -367,7 +382,8 @@ struct Tile: View {
     var body: some View {
         Button { if let item { catalog.open(item) } } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Thumbnail(item: item, wide: wide).aspectRatio(wide ? 16 / 9 : 2 / 3, contentMode: .fit)
+                Thumbnail(item: item, wide: wide, topAligned: !wide && posterWidth != nil)
+                    .aspectRatio(wide ? 16 / 9 : posterWidth == nil ? 2 / 3 : 5 / 8, contentMode: .fit)
                     .overlay {
                         if hovering && item?.playable == true {
                             CueIcon(name: "play", size: 22).padding(13).background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white)
@@ -400,12 +416,13 @@ struct Tile: View {
 struct Thumbnail: View {
     let item: Title?
     let wide: Bool
+    var topAligned = false
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             if let item {
                 Picture(id: wide && item.spoilersHidden != true ? item.id : item.homePoster, wide: wide,
                         revision: wide && item.spoilersHidden != true ? item.backdropRevision : item.homePosterRevision,
-                        openingTile: true)
+                        openingTile: true, topAligned: topAligned)
                     .overlay(alignment: .topTrailing) {
                         if let remaining = item.unwatchedEpisodes, remaining > 0 {
                             Text(remaining, format: .number).font(.cue(14, .bold)).monospacedDigit()
